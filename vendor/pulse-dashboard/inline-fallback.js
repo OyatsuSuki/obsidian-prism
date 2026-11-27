@@ -158,7 +158,7 @@ if(d&&isFn(d.getElementById)&&e.id&&!isFn(d.querySelectorAll)){const b=d.getElem
 return true;
 };
 const gPI=()=>{const d=gD();let f=null;for(const it of IS.values()){if(!iC(d,it.host))continue;if(!f)f=it;if(it.host.id===PI)return it;}return f;};
-const iCO=it=>!!(it&&((it.xCard&&!it.xCard.hidden)||(it.sCard&&!it.sCard.hidden)));
+const iCO=it=>!!(it&&it.xCard&&!it.xCard.hidden);
 const actIn=()=>{
 const d=gD();
 for(const it of IS.values())if(iC(d,it.host)&&iCO(it))return it;
@@ -398,7 +398,7 @@ hHost=true;
 const cHv=it=>{if(it){it.hOpenTm=cT(it.hOpenTm);it.hCloseTm=cT(it.hCloseTm);}};
 const dIn=(it,nb=true)=>{
 if(!it)return;cHv(it);it.pinned=null;it.hoverOpen=false;dtT(it);
-try{if(it.xCard)it.xCard.hidden=true;if(it.sCard)it.sCard.hidden=true;if(nb)emitB(gW(),{event:'dispose',host:it.host});}catch{}
+try{if(it.xCard)it.xCard.hidden=true;if(nb)emitB(gW(),{event:'dispose',host:it.host});}catch{}
 try{it.host.remove();}catch{}
 if(aH===it.host)aH=null;
 IH.delete(it.host);IS.delete(it.anc);
@@ -558,8 +558,8 @@ anc.appendChild(el);return true;
 const aCh=it=>[it.fChip,it.wChip,it.cChip,it.sChip,it.xChip];
 const clC=(it,nt=false)=>{
 if(!it)return false;cHv(it);it.pinned=null;it.hoverOpen=false;
-if((!it.xCard||it.xCard.hidden)&&(!it.sCard||it.sCard.hidden))return false;
-if(it.xCard){it.xCard.hidden=true;clrCF(it.xCard);}if(it.sCard){it.sCard.hidden=true;clrCF(it.sCard);}
+if(!it.xCard||it.xCard.hidden)return false;
+it.xCard.hidden=true;clrCF(it.xCard);
 for(const c of aCh(it))sA(c,AE_A,'false');
 if(nt)emitB(gW(),{event:'card',host:it.host,open:false});
 if(pTm!==null)sPl();
@@ -568,7 +568,7 @@ return true;
 const opC=(it,cd,b,pn)=>{
 if(!it||!cd)return;cHv(it);aH=it.host;
 for(const o of IS.values())if(o!==it)clC(o,false);
-it.sCard.hidden=it.xCard.hidden=true;
+it.xCard.hidden=true;
 for(const c of aCh(it))sA(c,AE_A,'false');
 cd.hidden=false;if(b)sA(b,AE_A,'true');
 it.pinned=pn?cd:null;it.hoverOpen=!pn;fitC(it,cd);void rIn(it);
@@ -598,21 +598,21 @@ const sr=host.attachShadow({mode:'open'});sr.appendChild(E('style',{text:SHADOW_
 const t0=gStr(),btn=(c,k,ex)=>E('button',{type:'button',cls:'chip','data-card':c,...ex},k),dl=rows=>E('dl',null,rows.flatMap(([k,id])=>[E('dt',{'data-fb-i18n':k,text:t0[k]}),E('dd',{id,text:'—'})]));
 const qChip=(k,k2,id)=>btn(k,[E('span',{'data-i18n':k,'data-fb-i18n':k2,text:t0[k2]}),E('strong',{id,text:'—'})],{[AE_A]:'false',hidden:true});
 const fChip=qChip('five','fiveShort','five-balance'),wChip=qChip('week','weekShort','week-balance'),
-sChip=btn('speed',[E('span',{cls:'rounds dim',id:'rounds',text:'—'}),E('strong',{id:'tps',text:'—'}),E('span',{cls:'dim',text:'tok/s'})]),
+sChip=btn('speed',[E('span',{cls:'rounds dim',id:'rounds',text:'—'}),E('strong',{id:'tps',text:'—'}),E('span',{cls:'dim',text:'tok/s'})],{[AE_A]:'false'}),
 cChip=btn('cache',[E('span',{cls:'cache-total',id:'cache-total',text:'—'}),E('span',{cls:'sub-badge',id:'subagent-badge',hidden:true,text:''}),E('span',{cls:'dim',text:'·'}),E('span',{'data-i18n':'cache','data-fb-i18n':'cache',text:t0.cache}),E('strong',{id:'cache-rate',text:'—'})],{[AE_A]:'false'}),
 xChip=btn('context',[E('span',{cls:'context-ring',id:'context-ring'}),E('span',{cls:'context-label dim','data-i18n':'contextShort',text:'Ctx'}),E('strong',{id:'context-percent',text:'0%'})],{[AE_A]:'false'}),
-sCard=E('section',{cls:'card',id:'speed-card',hidden:true},[E('div',{cls:'heading'},[E('span',{'data-fb-i18n':'speedHeading',text:t0.speedHeading})]),dl([['ttft','ttft'],['latestRate','latest-rate']])]),
+sMeta=E('div',{hidden:true},[E('span',{id:'ttft',text:'—'}),E('span',{id:'latest-rate',text:'—'})]),
 xCard=E('section',{cls:'card context-card',id:'context-card',hidden:true},[E('div',{cls:'heading'},[E('span',{'data-fb-i18n':'ctxHeading',text:t0.ctxHeading})]),E('strong',{id:'context-summary',text:t0.summary(0,100)}),E('p',{id:'context-tokens',text:'— / 512K tok'}),E('div',{cls:'track',id:'context-track'},[E('i',{id:'context-fill'})]),dl([['curModel','context-model'],['fiveQuota','context-five-quota'],['weekQuota','context-week-quota'],['speedHeading','context-speed'],['cache','context-cache']]),E('p',{cls:'footnote',id:'context-note',hidden:true,text:''})]);
-sr.appendChild(E('div',{cls:'bar'},[fChip,wChip,sChip,cChip,xChip]));sr.appendChild(sCard);sr.appendChild(xCard);
+sr.appendChild(E('div',{cls:'bar'},[fChip,wChip,sChip,cChip,xChip]));sr.appendChild(sMeta);sr.appendChild(xCard);
 
-const it={...mkTier(anc,host),sr,fChip,wChip,sChip,cChip,xChip,sCard,xCard,pinned:null,hoverOpen:false,hOpenTm:null,hCloseTm:null,cid:null,snap:null,lastGroups:null,reqGen:0};
+const it={...mkTier(anc,host),sr,fChip,wChip,sChip,cChip,xChip,xCard,pinned:null,hoverOpen:false,hOpenTm:null,hCloseTm:null,cid:null,snap:null,lastGroups:null,reqGen:0};
 const mA=()=>{aH=host;};on(host,'pointerdown',mA);on(host,'focusin',mA);
 const tg=(cd,b)=>{if(!cd.hidden&&it.pinned===cd)clC(it,true);else opC(it,cd,b,true);};
 const oE=b=>{it.hCloseTm=cT(it.hCloseTm);if(!it.pinned&&xCard.hidden&&it.hOpenTm===null&&md!=='off')it.hOpenTm=stTm(()=>{it.hOpenTm=null;if(md!=='off'&&iC(gD(),it.host)&&!it.pinned&&xCard.hidden)opC(it,xCard,b,false);},HOM);};
 const oL=()=>{it.hOpenTm=cT(it.hOpenTm);if(!it.pinned&&it.hoverOpen&&!xCard.hidden&&it.hCloseTm===null)it.hCloseTm=stTm(()=>{it.hCloseTm=null;if(!it.pinned&&it.hoverOpen&&!xCard.hidden)clC(it,true);},HCM);};
 const oCE=()=>{it.hCloseTm=cT(it.hCloseTm);};
 const oCD=()=>{if(it.hoverOpen&&!xCard.hidden){cHv(it);it.pinned=xCard;it.hoverOpen=false;}};
-for(const c of aCh(it)){for(const ev of['pointerenter','mouseenter'])on(c,ev,()=>oE(c));for(const ev of['pointerleave','mouseleave'])on(c,ev,oL);on(c,'click',e=>{e?.stopPropagation?.();tg(c===sChip?sCard:xCard,c);});}
+for(const c of aCh(it)){for(const ev of['pointerenter','mouseenter'])on(c,ev,()=>oE(c));for(const ev of['pointerleave','mouseleave'])on(c,ev,oL);on(c,'click',e=>{e?.stopPropagation?.();tg(xCard,c);});}
 for(const ev of['pointerenter','mouseenter'])on(xCard,ev,oCE);for(const ev of['pointerleave','mouseleave'])on(xCard,ev,oL);on(xCard,'pointerdown',oCD);on(xCard,'click',()=>stTm(()=>fitC(it,xCard),0));
 
 sIn(anc,host);IS.set(anc,it);IH.set(host,it);syH(host);atT(it);
