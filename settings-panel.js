@@ -3051,52 +3051,27 @@
               .catch(() => {});
           };
           probeStorageRef = probeStorageSilently;
-          const runStorage = (btn, action, payload, onOk, keepDis) => {
+          const runStorage = (btn, act, pay, onOk, keepDis) => {
             if (storageBusy) return;
-            storageBusy = true;
-            runGuardedMut(() => { btn.disabled = true; });
-            void invokePrismRepoAction(action, version, payload)
-              .then(onOk)
-              .catch((err) => applyStorageView({ ok: false, error: String(err?.message || err) }, false))
-              .finally(() => {
-                storageBusy = false;
-                runGuardedMut(() => { if (btn[K_IC]) btn.disabled = Boolean(keepDis?.()); });
-              });
+            storageBusy = true; runGuardedMut(() => { btn.disabled = true; });
+            void invokePrismRepoAction(act, version, pay).then(onOk).catch((err) => applyStorageView({ ok: false, error: String(err?.message || err) }, false)).finally(() => { storageBusy = false; runGuardedMut(() => { if (btn[K_IC]) btn.disabled = Boolean(keepDis?.()); }); });
           };
           const handleConfirmRes = (r, okKey, box) => {
             if (!archActionChip[K_IC]) return;
             const uNow = uiText(getLang()) || ui;
-            runGuardedMut(() => {
-              setVis(archActionChip, true);
-              if (r && r.ok) {
-                setChip(archActionChip, 'updated', uNow[okKey] || 'OK');
-                setVis(box, false);
-              } else {
-                setChip(archActionChip, 'error', r?.code === 'HOST_BUSY' ? (uNow.storageGuardBusyMsg || r.error) : (r?.error || 'Err'));
-              }
-            });
+            runGuardedMut(() => { setVis(archActionChip, true); if (r && r.ok) { setChip(archActionChip, 'updated', uNow[okKey] || 'OK'); setVis(box, false); } else setChip(archActionChip, 'error', r?.code === 'HOST_BUSY' ? (uNow.storageGuardBusyMsg || r.error) : (r?.error || 'Err')); });
           };
           const loadStorageDetail = (force) => {
             if (storageBusy) return;
-            const wl = getStorageWbUi(getLang());
-            if (!detailLoaded) runGuardedMut(() => { stPre[K_TC] = wl.loading; });
+            if (!detailLoaded) runGuardedMut(() => { stPre[K_TC] = getStorageWbUi(getLang()).loading; });
             runStorage(stRefBtn, 'storage-detail', { lang: getLang(), ...(force ? { force: true } : null) }, (st) => st && applyStorageView(st, false));
           };
           on(stWb, 'toggle', () => { if (stWb.open && !detailLoaded) loadStorageDetail(false); });
           onClk(stRefBtn, () => loadStorageDetail(true));
           onClk(stOldBtn, () => toggleConfirmBox(oldMainConfirmBox));
           onClk(oldMainConfirmCancel, () => runGuardedMut(() => setVis(oldMainConfirmBox, false)));
-          onClk(oldMainConfirmOk, () => {
-            runStorage(oldMainConfirmOk, 'prepare-archive', { mode: 'subagents+old-main', oldMain: true, confirm: true, lang: getLang() }, (st) => {
-              if (!st) return;
-              applyStorageView(st, true);
-              if (st.ok !== false) runGuardedMut(() => setVis(oldMainConfirmBox, false));
-            });
-          });
-          on(restoreBatchSelect, 'change', () => {
-            selectedBatchName = restoreBatchSelect.value || '';
-            runGuardedMut(() => syncRestoreDesc());
-          });
+          onClk(oldMainConfirmOk, () => runStorage(oldMainConfirmOk, 'prepare-archive', { mode: 'subagents+old-main', oldMain: true, confirm: true, lang: getLang() }, (st) => { if (!st) return; applyStorageView(st, true); if (st.ok !== false) runGuardedMut(() => setVis(oldMainConfirmBox, false)); }));
+          on(restoreBatchSelect, 'change', () => { selectedBatchName = restoreBatchSelect.value || ''; runGuardedMut(() => syncRestoreDesc()); });
           onClk(archiveBtn, () => runStorage(archiveBtn, 'prepare-archive', { lang: getLang() }, (st) => st && applyStorageView(st, true)));
           const applyStoragePolicy = (pol) => {
             const enabled = pol === 'auto', sg = pol === 'remind' ? 'auto' : 'off';
@@ -3126,42 +3101,21 @@
           });
           onClk(restoreBtn, () => {
             if (toggleConfirmBox(restoreConfirmBox)) {
-              void invokePrismRepoAction('restore-archive', version, { listOnly: true }).then((r) => {
-                if (r?.ok && Array.isArray(r.batches) && restoreDescEl[K_IC]) runGuardedMut(() => syncRestoreBatches(r.batches, r.batches[0] || null));
-              });
+              void invokePrismRepoAction('restore-archive', version, { listOnly: true }).then((r) => { if (r?.ok && isArr(r.batches) && restoreDescEl[K_IC]) runGuardedMut(() => syncRestoreBatches(r.batches, r.batches[0] || null)); });
             }
           });
           onClk(restoreCancel, () => runGuardedMut(() => setVis(restoreConfirmBox, false)));
-          onClk(restoreScriptBtn, () => {
-            if (!selectedBatchName) return;
-            runStorage(restoreScriptBtn, 'prepare-restore', { batchName: selectedBatchName, lang: getLang() }, (st) => st && applyStorageView(st, true), () => !selectedBatchName);
-          });
-          onClk(restoreConfirmOk, () => {
-            if (!selectedBatchName) return;
-            runStorage(restoreConfirmOk, 'restore-archive', { confirm: true, batchName: selectedBatchName }, (r) => handleConfirmRes(r, 'storageRestoreScheduled', restoreConfirmBox), () => !selectedBatchName);
-          });
-          const runGoMem = (action, payload) => {
+          onClk(restoreScriptBtn, () => { if (selectedBatchName) runStorage(restoreScriptBtn, 'prepare-restore', { batchName: selectedBatchName, lang: getLang() }, (st) => st && applyStorageView(st, true), () => !selectedBatchName); });
+          onClk(restoreConfirmOk, () => { if (selectedBatchName) runStorage(restoreConfirmOk, 'restore-archive', { confirm: true, batchName: selectedBatchName }, (r) => handleConfirmRes(r, 'storageRestoreScheduled', restoreConfirmBox), () => !selectedBatchName); });
+          const runGoMem = (act, pay) => {
             if (goMemBusy) return;
-            goMemBusy = true;
-            runGuardedMut(() => { goMemApplyBtn.disabled = true; goMemClearBtn.disabled = true; });
-            void invokePrismRepoAction(action, version, payload)
-              .then((st) => st && applyGoMemView(st))
-              .finally(() => {
-                goMemBusy = false;
-                runGuardedMut(() => { if (goMemApplyBtn[K_IC]) goMemApplyBtn.disabled = false; if (goMemClearBtn[K_IC]) goMemClearBtn.disabled = false; });
-              });
+            goMemBusy = true; runGuardedMut(() => { goMemApplyBtn.disabled = goMemClearBtn.disabled = true; });
+            void invokePrismRepoAction(act, version, pay).then((st) => st && applyGoMemView(st)).finally(() => { goMemBusy = false; runGuardedMut(() => { if (goMemApplyBtn[K_IC]) goMemApplyBtn.disabled = false; if (goMemClearBtn[K_IC]) goMemClearBtn.disabled = false; }); });
           };
           onClk(goMemApplyBtn, () => runGoMem('gomemlimit-set', { value: goMemSel.value }));
           onClk(goMemClearBtn, () => runGoMem('gomemlimit-clear'));
-
-          const goMemBox = mkEl('div', 'ag-cs-thought-cfg-box');
-          sa(goMemBox, 'data-ag-cs-gomemlimit-box', '1');
-          ap(
-            goMemBox,
-            ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', U('goMemLimitTitle', 'GOMEMLIMIT')), goMemChip), ap(mkEl('div', 'ag-cs-thought-btn-group'), goMemSel, goMemApplyBtn, goMemClearBtn)),
-            mkEl('p', 'ag-cs-thought-hint', U('goMemLimitDesc'))
-          );
-
+          const goMemBox = mkEl('div', 'ag-cs-thought-cfg-box'); sa(goMemBox, 'data-ag-cs-gomemlimit-box', '1');
+          ap(goMemBox, ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', U('goMemLimitTitle', 'GOMEMLIMIT')), goMemChip), ap(mkEl('div', 'ag-cs-thought-btn-group'), goMemSel, goMemApplyBtn, goMemClearBtn)), mkEl('p', 'ag-cs-thought-hint', U('goMemLimitDesc')));
           const storageCard = mkEl('div', CARD_CLS + ' ag-cs-storage-card'); sa(storageCard, 'data-ag-cs-storage-card', '1');
           const polGrp = ap(mkEl('div', 'ag-cs-seg-group'), autoExitOffBtn, autoExitRemindBtn, autoExitOnBtn); sa(polGrp, 'role', 'group');
           const polT = mkEl('span', '', U('storageAutoExitTitle', 'Auto-Archive')), polD = mkEl('span', 'whitespace-pre-wrap', U('storageAutoExitDesc')); sa(polT, 'data-k', 't'); sa(polD, 'data-k', 'd');
@@ -3173,30 +3127,12 @@
           ap(storageCard, policyRow, healthRow, advDrawer);
           const modGrpEl = groupElsById.get('modules');
           if (modGrpEl) { const stHead = mkEl('div', 'ag-cs-settings-subhead ag-cs-storage-subhead', U('storageCardTitle', 'Storage')); sa(stHead, 'data-ag-cs-storage-subhead', '1'); ap(modGrpEl, stHead, storageCard); } else ap(aboutBox, storageCard);
-
           const creditsGrid = mkEl('div', 'ag-cs-about-credits');
           for (const item of UPSTREAM_CREDITS) {
-            const a = mkEl('a');
-            sa(a, 'href', item.url);
-            sa(a, 'target', '_blank');
-            sa(a, 'rel', 'noopener noreferrer');
-            sa(a, 'data-ag-cs-credit', item.repo);
-            sa(a, 'title', `${item.repo} — ${item.meta}`);
-            ap(
-              creditsGrid,
-              ap(
-                a,
-                ap(mkEl('span', 'ag-cs-credit-top'), mkEl('span', 'ag-cs-credit-repo', item.repo), mkEl('span', 'ag-cs-credit-ext', '↗')),
-                mkEl('span', 'ag-cs-credit-meta', item.meta)
-              )
-            );
+            const a = mkEl('a'); sa(a, 'href', item.url); sa(a, 'target', '_blank'); sa(a, 'rel', 'noopener noreferrer'); sa(a, 'data-ag-cs-credit', item.repo); sa(a, 'title', `${item.repo} — ${item.meta}`);
+            ap(creditsGrid, ap(a, ap(mkEl('span', 'ag-cs-credit-top'), mkEl('span', 'ag-cs-credit-repo', item.repo), mkEl('span', 'ag-cs-credit-ext', '↗')), mkEl('span', 'ag-cs-credit-meta', item.meta)));
           }
-          ap(
-            aboutBox,
-            mkEl('div', 'ag-cs-about-credits-title', U('aboutCreditsTitle', 'Credits')),
-            creditsGrid,
-            ap(mkEl('details', 'ag-cs-about-license'), mkEl('summary', '', U('aboutLicenseTitle', 'GPL-3.0')), mkEl('pre', 'ag-cs-license-pre', LICENSE_SUMMARY_TEXT))
-          );
+          ap(aboutBox, mkEl('div', 'ag-cs-about-credits-title', U('aboutCreditsTitle', 'Credits')), creditsGrid, ap(mkEl('details', 'ag-cs-about-license'), mkEl('summary', '', U('aboutLicenseTitle', 'GPL-3.0')), mkEl('pre', 'ag-cs-license-pre', LICENSE_SUMMARY_TEXT)));
 
           const mkTB = (txt, attr, danger) => {
             const b = mkB('ag-cs-thought-btn', txt, attr);
