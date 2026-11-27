@@ -179,6 +179,7 @@
     thoughtView: mkSp(['immersive', 'bilingual']),
     telemetryModule: S_AUTO,
     telemetryQuotaMode: mkSp(['compact', 'both']),
+    telemetryMetrics: S_STR,
     effortSliderModule: S_AUTO,
     effortMemory: S_ON,
     periodicModelPicker: mkSp(['standard', 'keyboard3d', 'off'], null, { on: 'standard', '2d': 'standard', '3d': 'keyboard3d', lowpower: 'standard', true: 'standard', false: 'off' }),
