@@ -413,6 +413,13 @@
       '3D-Tastatur (hohe Last)',
       '3D Klavye (Yüksek Yük)',
     ],
+    subSecAura: ['主题与版面', '主題與版面', 'Theme & Layout', 'テーマとレイアウト', '테마 및 레이아웃', 'Tema y diseño', 'Thème et mise en page', 'Design & Layout', 'Tema ve Düzen'],
+    subSecEffects: ['背景光晕与涟漪', '背景光暈與漣漪', 'Background Glow & Ripple', '背景グローと波紋', '배경 광채 및 파동', 'Brillo de fondo y ondas', 'Lueur de fond et ondes', 'Hintergrundleuchten & Wellen', 'Arka Plan Işığı ve Dalgalar'],
+    subSecMotion: ['动效与性能', '動效與效能', 'Motion & Performance', 'モーションと性能', '모션 및 성능', 'Movimiento y rendimiento', 'Animation et performance', 'Bewegung & Leistung', 'Hareket ve Performans'],
+    subSecLang: ['语言与本地化', '語言與在地化', 'Language', '言語とローカライズ', '언어 및 현지화', 'Idioma', 'Langue', 'Sprache', 'Dil'],
+    subSecEditor: ['输入与阅读', '輸入與閱讀', 'Composer & Reading', '入力と閲覧', '입력 및 읽기', 'Editor y lectura', 'Saisie et lecture', 'Eingabe & Lesen', 'Düzenleyici ve Okuma'],
+    subSecTypo: ['字体与排版', '字型與排版', 'Typography', 'フォントと組版', '글꼴 및 타이포그래피', 'Tipografía', 'Typographie', 'Typografie', 'Tipografi'],
+    subSecChrome: ['侧栏与桌面宠物', '側欄與桌面寵物', 'Sidebar & Mascot', 'サイドバーとマスコット', '사이드바 및 마스코트', 'Barra lateral y mascota', 'Barre latérale et mascotte', 'Seitenleiste & Maskottchen', 'Kenar Çubuğu ve Maskot'],
   });
 
   function normalizeLocale(lang) {
