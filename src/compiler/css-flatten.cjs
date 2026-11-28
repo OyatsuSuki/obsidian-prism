@@ -154,7 +154,7 @@ function computeSelectorSpecificity(sel) {
       let best = -1;
       for (let i = 0; i < parts.length; i++) {
         const sp = computeSelectorSpecificity(parts[i]);
-        if (sp !== sp) {
+        if (Number.isNaN(sp)) {
           failed = true;
           return ' ';
         }
@@ -365,7 +365,7 @@ function flattenNestedCss(rawCss, options = null) {
   const sameSpecificity = (list) => {
     if (!list.length) return false;
     const base = getSpec(list[0]);
-    if (base !== base) return false;
+    if (Number.isNaN(base)) return false;
     for (let i = 1; i < list.length; i++) {
       if (getSpec(list[i]) !== base) return false;
     }
@@ -481,7 +481,7 @@ function flattenNestedCss(rawCss, options = null) {
         const rest = c.slice(2).trim();
         if (rest && !rest.includes('&') && !/^[>+~]/.test(rest) && !PSEUDO_ELEM_RE.test(rest) && isOkSel(rest)) {
           const sp = getSpec(rest);
-          if (sp === sp) {
+          if (!Number.isNaN(sp)) {
             if (curRun && curRun.sp === sp) {
               curRun.bucket.push(rest);
             } else {
@@ -645,7 +645,7 @@ function expandTopLevelIsCss(flatCss, options = null) {
     const sameSpec = (parts) => {
       if (!parts.length) return false;
       const b = getSpec(parts[0]);
-      if (b !== b) return false;
+      if (Number.isNaN(b)) return false;
       for (let i = 1; i < parts.length; i++) if (getSpec(parts[i]) !== b) return false;
       return true;
     };
