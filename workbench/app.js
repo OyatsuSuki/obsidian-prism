@@ -1859,7 +1859,7 @@
         : `${palette.toUpperCase()} · DARK`);
 
     return `
-      <div class="ag-v2-stage" data-palette="${palette}" data-theme="${theme}" data-light-preset="${lightPreset}" ${isLockedStage ? 'data-stage-locked="1"' : ''} data-serif="${state.tokens.editorialSerif ? 'on' : 'off'}">
+      <div class="ag-v2-stage" data-palette="${escapeHtml(palette)}" data-theme="${escapeHtml(theme)}" data-light-preset="${escapeHtml(lightPreset)}" ${isLockedStage ? 'data-stage-locked="1"' : ''} data-serif="${state.tokens.editorialSerif ? 'on' : 'off'}">
         ${buildSidebarHtml(stageOpts && typeof stageOpts.sidebarCollapsed === 'boolean' ? stageOpts.sidebarCollapsed : undefined)}
         <div class="ag-v2-main">
           <div class="ag-v2-ripple-backdrop" data-dormant="${!isHome}">
@@ -1902,7 +1902,7 @@
             : 'Warm Editorial · Dark';
 
     return `
-      <div class="ag-v2-stage wb-matrix-scroll" data-palette="${state.tokens.palette}" data-theme="${theme}" data-light-preset="${lightPreset}" data-serif="${state.tokens.editorialSerif ? 'on' : 'off'}" style="display:block;">
+      <div class="ag-v2-stage wb-matrix-scroll" data-palette="${escapeHtml(state.tokens.palette)}" data-theme="${escapeHtml(theme)}" data-light-preset="${escapeHtml(lightPreset)}" data-serif="${state.tokens.editorialSerif ? 'on' : 'off'}" style="display:block;">
         <div class="wb-matrix-canvas">
           <div class="wb-matrix-header">
             <div>
@@ -3240,11 +3240,11 @@
       host.innerHTML = `
         <div class="wb-split-grid">
           <div class="wb-split-pane">
-            <span class="wb-split-badge">DARK · ${state.tokens.palette.toUpperCase()}</span>
+            <span class="wb-split-badge">DARK · ${escapeHtml(String(state.tokens.palette || 'obsidian').toUpperCase())}</span>
             ${buildSingleStageHtml('dark')}
           </div>
           <div class="wb-split-pane">
-            <span class="wb-split-badge">LIGHT · ${(state.tokens.lightPreset || 'crystal').toUpperCase()}</span>
+            <span class="wb-split-badge">LIGHT · ${escapeHtml(String(state.tokens.lightPreset || 'crystal').toUpperCase())}</span>
             ${buildSingleStageHtml('light')}
           </div>
         </div>`;
@@ -4526,37 +4526,28 @@
     }
   }
 
+  const VALID_PALETTES = ['obsidian', 'titanium', 'warm'];
+  const VALID_THEMES = ['dark', 'light'];
+  const VALID_LIGHT_PRESETS = ['crystal', 'alabaster'];
+  const pickEnum = (v, list, fb) => (list.includes(v) ? v : fb);
+
   function applyUrlParams() {
-    const params = new URLSearchParams(window.location.search);
-    const view = params.get('view');
-    const scene = params.get('scene');
-    const palette = params.get('palette');
-    const theme = params.get('theme');
-    const lightPreset = params.get('lightPreset') || params.get('preset');
-    if (view === 'single' || view === 'split' || view === 'quad' || view === 'matrix') state.viewMode = view;
-    if (scene === 'studio' || scene === 'chat' || scene === 'effort' || scene === 'dashboard' || scene === 'settings' || scene === 'm3lab') {
+    const p = new URLSearchParams(window.location.search);
+    const view = p.get('view'), scene = p.get('scene'), lp = p.get('lightPreset') || p.get('preset');
+    if (['single', 'split', 'quad', 'matrix'].includes(view)) state.viewMode = view;
+    if (['studio', 'chat', 'effort', 'dashboard', 'settings', 'm3lab'].includes(scene)) {
       state.scene = scene;
-      if (scene === 'effort' && state.viewMode !== 'quad') state.openPopover = 'effort';
-      if (scene === 'dashboard' && state.viewMode !== 'quad') state.openPopover = 'dashboard';
+      if ((scene === 'effort' || scene === 'dashboard') && state.viewMode !== 'quad') state.openPopover = scene;
     }
-    if (palette === 'obsidian' || palette === 'titanium' || palette === 'warm') state.tokens.palette = palette;
-    if (theme === 'dark' || theme === 'light') state.tokens.theme = theme;
-    if (lightPreset === 'crystal' || lightPreset === 'alabaster') state.tokens.lightPreset = lightPreset;
-    if (params.get('stream') === '1' || params.get('streaming') === '1') {
-      state.streamPhase = 'streaming';
-      state.convAuraPhase = 'running';
-      state.thinkingOpen = true;
-      state.streamWordProgress = 2;
+    state.tokens.palette = pickEnum(p.get('palette'), VALID_PALETTES, state.tokens.palette);
+    state.tokens.theme = pickEnum(p.get('theme'), VALID_THEMES, state.tokens.theme);
+    state.tokens.lightPreset = pickEnum(lp, VALID_LIGHT_PRESETS, state.tokens.lightPreset);
+    if (p.get('stream') === '1' || p.get('streaming') === '1') {
+      Object.assign(state, { streamPhase: 'streaming', convAuraPhase: 'running', thinkingOpen: true, streamWordProgress: 2 });
     }
-    const auraParam = params.get('aura');
-    if (auraParam === 'idle' || auraParam === 'start' || auraParam === 'running' || auraParam === 'complete') {
-      state.convAuraPhase = auraParam;
-      state.convAuraPhaseAt = performance.now();
-    }
-    const motionParam = params.get('motion');
-    if (motionParam === 'off' || motionParam === 'subtle' || motionParam === 'standard' || motionParam === 'ultra') {
-      state.motionLevel = motionParam;
-    }
+    const aura = p.get('aura'), motion = p.get('motion');
+    if (['idle', 'start', 'running', 'complete'].includes(aura)) { state.convAuraPhase = aura; state.convAuraPhaseAt = performance.now(); }
+    if (['off', 'subtle', 'standard', 'ultra'].includes(motion)) state.motionLevel = motion;
   }
 
   function exposeTestHooks() {
@@ -4796,17 +4787,14 @@
     try {
       const res = await fetch('/api/tokens', { cache: 'no-store' });
       if (res.ok) {
-        const loaded = await res.json();
-        state.tokens = { ...DEFAULT_TOKENS, ...loaded };
+        const l = await res.json();
+        const safe = l && typeof l === 'object' ? l : {};
+        state.tokens = { ...DEFAULT_TOKENS, ...safe, palette: pickEnum(safe.palette, VALID_PALETTES, DEFAULT_TOKENS.palette), theme: pickEnum(safe.theme, VALID_THEMES, DEFAULT_TOKENS.theme), lightPreset: pickEnum(safe.lightPreset, VALID_LIGHT_PRESETS, DEFAULT_TOKENS.lightPreset) };
       }
     } catch {}
-
     hydrateShellIcons();
     syncMotionSpringTokens();
-    if (globalThis.__agMotionEngine && typeof globalThis.__agMotionEngine.bindMicroInteractions === 'function') {
-      globalThis.__agMotionEngine.bindMicroInteractions(document);
-    }
-
+    globalThis.__agMotionEngine?.bindMicroInteractions?.(document);
     applyUrlParams();
     exposeTestHooks();
     bindGlobalEvents();
@@ -4814,18 +4802,9 @@
     bindStageTooltips();
     renderWorkbench();
     bindMascotInspectorControls();
-
-    try {
-      const es = new EventSource('/api/events');
-      es.addEventListener('reload', () => {
-        window.location.reload();
-      });
-    } catch {}
+    try { new EventSource('/api/events').addEventListener('reload', () => window.location.reload()); } catch {}
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init, { once: true });
-  } else {
-    init();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void init().catch(() => {}); }, { once: true });
+  else void init().catch(() => {});
 })();
