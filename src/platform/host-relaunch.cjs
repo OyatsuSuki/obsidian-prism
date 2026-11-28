@@ -208,7 +208,7 @@ function readAntigravitySessionStartHintMs(opts = {}) {
   return 0;
 }
 
-const WIN_NON_MAIN_TITLES_RE = /^(?:|n\/a|暂缺|olemainthreadwndname|default ime|msctfime ui)$/i;
+const WIN_NON_MAIN_TITLES_RE = /^(?:n\/a|暂缺|olemainthreadwndname|default ime|msctfime ui)?$/i;
 
 function isMeaningfulWindowsHostTitle(rawTitle) {
   const t = String(rawTitle || '').trim();
@@ -619,7 +619,7 @@ function createHostRelaunch({ rootDir = path.resolve(__dirname, '..', '..') } = 
               resolve(null);
               return;
             }
-            (async () => {
+            void (async () => {
               try {
                 const preliminary = buildWindowsHostCandidatesFromTasklist(stdout, { ...opts, hasActiveCdp: false });
                 if (preliminary.length === 0) {

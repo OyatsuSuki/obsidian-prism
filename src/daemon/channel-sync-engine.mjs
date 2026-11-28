@@ -57,7 +57,8 @@ function isPersistentChannelEnabled(orch, spec, cfg) {
 
 export function evalFireAndForgetSafe(session, expr, timeoutMs = 0, executionContextId = null) {
   if (!session || session.closed || !expr) return Promise.resolve();
-  const trimmed = String(expr).trim().replace(/;+\s*$/, '');
+  let trimmed = String(expr).trim();
+  while (trimmed.endsWith(';')) trimmed = trimmed.slice(0, -1).trimEnd();
   const expression = `${trimmed};void 0`;
   const hasCtx = typeof executionContextId === 'number' && executionContextId > 0;
   const hasOwnEval = Object.prototype.hasOwnProperty.call(session, 'evaluate') && typeof session.evaluate === 'function';

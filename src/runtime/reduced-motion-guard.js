@@ -83,7 +83,7 @@
   function isReducedMotion(docOverride, winOverride) {
     const doc = resolveDoc(docOverride, winOverride);
     const win = resolveWin(winOverride, doc);
-    if (isMotionLevelOff(doc, win)) return true;
+    if (isMotionLevelOff(doc)) return true;
     if (isIgnoringReducedMotion(doc)) return false;
     return querySystemReducedMotion(win);
   }

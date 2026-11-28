@@ -32,7 +32,7 @@ const INLINE_DIFF_GIT_TTL_MS = 2500;
 const INLINE_DIFF_GIT_META_CACHE_MAX = 128;
 const INLINE_DIFF_GIT_STATUS_MAX_BUFFER = 256 * 1024;
 const INLINE_DIFF_MAX_GIT_CONFIG_BYTES = 64 * 1024;
-const INLINE_DIFF_UNSAFE_GIT_CONFIG_FILTER_RE = /(^|\r?\n)\s*\[filter\s+/i;
+const INLINE_DIFF_UNSAFE_GIT_CONFIG_FILTER_RE = /^[ \t]*\[filter\s+/im;
 const INLINE_DIFF_UNSAFE_GIT_CONFIG_FSMONITOR_RE = /\bfsmonitor\s*=/i;
 
 const inlineDiffLruCache = new Map();
@@ -450,9 +450,9 @@ async function getRepoGitStatusSnapshot(realRepoRoot, indexMtimeMs, { timeoutMs,
   if (!noCache && repoKey) {
     const entry = { startedAt, promise };
     repoStatusInFlight.set(repoKey, entry);
-    promise.finally(() => {
+    void promise.finally(() => {
       if (repoStatusInFlight.get(repoKey) === entry) repoStatusInFlight.delete(repoKey);
-    });
+    }).catch(() => {});
   }
   return promise;
 }

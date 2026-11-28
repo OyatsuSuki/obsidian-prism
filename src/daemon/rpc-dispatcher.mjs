@@ -27,7 +27,8 @@ import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
   if (!session || session.closed || !expr) return Promise.resolve();
-  const trimmed = String(expr).trim().replace(/;+\s*$/, '');
+  let trimmed = String(expr).trim();
+  while (trimmed.endsWith(';')) trimmed = trimmed.slice(0, -1).trimEnd();
   const params = {
     expression: `${trimmed};void 0`,
     returnByValue: false,
