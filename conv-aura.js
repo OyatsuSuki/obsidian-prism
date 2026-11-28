@@ -111,7 +111,7 @@
   }
 
   const OPTICS_BUF = { strength: 0, reach: 0.5, prism: 0, surge: 0, speed: 0, semantic: 'none', frameMs: 110 };
-  const DRAW_EXTRA_BUF = { reach: 0.5, prism: 0, surge: 0, speed: 0, semantic: 'none', ambientIntensity: 1, still: false, spectrum: undefined };
+  const DRAW_EXTRA_BUF = { reach: 0.5, prism: 0, surge: 0, speed: 0, semantic: 'none', ambientIntensity: 1, still: false, mist: true, spectrum: undefined };
 
   function fillOptics(out, strength, reach, prism, surge, speed, semantic, frameMs) {
     out.strength = strength; out.reach = reach; out.prism = prism; out.surge = surge;
@@ -119,18 +119,18 @@
     return out;
   }
 
-  const DA_V = [.62, .76, .88, .68, .9, .24, .28], DA_B = [.46, .6, .74, .5, .8, .2, .25], DA_FD = [0, .31, 0, 0, .7, 0, .22], DA_FL = [0, .64, 0, 0, .7, 0, .22];
+  const DA_V = [.54, .64, .76, .2, .3, .19, .23], DA_B = [.38, .46, .58, .14, .22, .15, .18], DA_FD = [0, .31, 0, 0, .7, 0, .22], DA_FL = [0, .64, 0, 0, .7, 0, .22];
   const gDa = (d, a) => (d ? (a === 'vivid' ? DA_V : a === 'balanced' ? DA_B : 0) : 0);
 
   function computeConvAuraOptics(phase, phaseAt, now, dark, wasRunning, out = {}, da = 'subtle') {
     const dt = gDa(dark, da);
-    const idleStr = dt ? dt[0] : dark ? 0.21 : 0.52;
-    const runBase = dt ? dt[1] : dark ? 0.31 : 0.64;
-    const peakStr = dt ? dt[2] : dark ? 0.46 : 0.78;
-    const idlePrism = dt ? dt[3] : dark ? 0.14 : 0.26;
+    const idleStr = dt ? dt[0] : dark ? 0.22 : 0.44;
+    const runBase = dt ? dt[1] : dark ? 0.30 : 0.54;
+    const peakStr = dt ? dt[2] : dark ? 0.42 : 0.66;
+    const idlePrism = dt ? dt[3] : dark ? 0.08 : 0.16;
     const runPrism = dt ? dt[4] : 0.7;
-    const idleReach = dt ? dt[5] : 0.16;
-    const runReach = dt ? dt[6] : 0.22;
+    const idleReach = dt ? dt[5] : 0.13;
+    const runReach = dt ? dt[6] : 0.17;
     const prog = (ms) => { const v = (now - phaseAt) / ms; return v < 0 ? 0 : v > 1 ? 1 : v; };
     const ep = (ms, pw) => 1 - M.pow(1 - prog(ms), pw);
     const fx = (n) => Number(n.toFixed(4));
@@ -183,7 +183,7 @@
       const extra = DRAW_EXTRA_BUF;
       extra.reach = opt.reach; extra.prism = opt.prism; extra.surge = opt.surge; extra.speed = opt.speed;
       extra.semantic = opt.semantic || 'none'; extra.ambientIntensity = ambientIntensity;
-      extra.still = !!(still); extra.spectrum = spectrum !== undefined && spectrum !== null ? spectrum : undefined;
+      extra.still = !!(still); extra.mist = true; extra.spectrum = spectrum !== undefined && spectrum !== null ? spectrum : undefined;
       if (still && isF(glow.drawStaticSnapshot)) {
         extra.still = true;
         glow.drawStaticSnapshot(now, dark, opt.strength, extra);
@@ -196,6 +196,7 @@
   function createConvAuraController({
     isDestroyed,
     isHomeRippleEnabled,
+    getConvAuraMode,
     isMotionStandardOrUltra,
     isDarkTheme,
     getMinFrameGapMs,
@@ -208,12 +209,17 @@
   }) {
     let convAura = null, preferredView = null, overrideAmbient = null, overrideSpectrum = null;
     let externalAwaiting = null, externalErrorPending = false, wb = false;
-    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode';
+    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode', CA_A = 'data-ag-cs-conv-aura';
     const PP_OPEN = 'data-ag-pp-open';
     const getHtml = () => getD()?.documentElement || null;
     const ga = (k) => getHtml()?.getAttribute?.(k);
     const rw = () => G.__agPrismRippleWorker || null;
     const getPerfMode = () => String(getHtml()?.dataset?.agCsPerfMode || ga(PM_A) || '').trim().toLowerCase();
+    const getAuraMode = () => {
+      const raw = isF(getConvAuraMode) ? getConvAuraMode() : ga(CA_A);
+      return raw === 'off' || raw === 'static' ? raw : 'breathe';
+    };
+    const isAuraEnabled = () => Boolean(isHomeRippleEnabled()) && getAuraMode() !== 'off';
     const isPerf = (m = getPerfMode()) => m === 'performance' || m === 'eco';
     const isAB = () => ga(WB) === '1';
     const isPpOpen = () => ga(PP_OPEN) === '1' && isPerf();
@@ -258,7 +264,7 @@
 
     function findConvAuraView() {
       const d = getD();
-      if (!d || !isHomeRippleEnabled() || d.querySelector('.agy-home')) return null;
+      if (!d || !isAuraEnabled() || d.querySelector('.agy-home')) return null;
       if (isValidConvView(preferredView)) return preferredView;
       preferredView = null;
       const actCv = resolveConvViewTarget(d.activeElement);
@@ -366,7 +372,7 @@
 
     function prime() {
       cacheEpoch += 1; cachedErrorAt = -1;
-      if (isDestroyed() || !isHomeRippleEnabled()) return;
+      if (isDestroyed() || !isAuraEnabled()) return;
       const cv = findConvAuraView();
       if (!cv) return;
       isConvRunning(false, cv);
@@ -375,7 +381,7 @@
 
     function sync(preserveCache = false) {
       if (!preserveCache) { cacheEpoch += 1; cachedErrorAt = -1; }
-      if (isDestroyed() || !isHomeRippleEnabled()) { unmount(); return; }
+      if (isDestroyed() || !isAuraEnabled()) { unmount(); return; }
       const convView = findConvAuraView(), docRef = getD();
       const seatParent = convView ? convView.parentElement || convView : null;
       if (!convView || !seatParent || !docRef) {
@@ -408,9 +414,10 @@
         const prevPhase = a.phase, nextPhase = advancePhase(readNowMs());
         if (!isAB()) wb = false;
         if (isH()) { a.releaseBacking?.(); return; }
-        if (!a.sleeping && (!isMotionStandardOrUltra() || isP())) { a.wake(true); return; }
-        const shouldResume = isMotionStandardOrUltra() && !isP() && a.sleeping && a.sleepReason !== 'settled' && a.sleepReason !== 'ambient-zero';
-        if (nextPhase !== prevPhase || shouldResume || (!isH() && a.backingReleased)) {
+        const am = getAuraMode(), allowF = am !== 'static' && isMotionStandardOrUltra() && !isP();
+        if (!a.sleeping && !allowF) { a.wake(true); return; }
+        const shouldResume = allowF && a.sleeping && a.sleepReason !== 'settled' && a.sleepReason !== 'ambient-zero';
+        if (nextPhase !== prevPhase || shouldResume || (am === 'static' && a.sleepReason !== 'static') || (!isH() && a.backingReleased)) {
           if (shouldResume && nextPhase === 'idle') a.phaseAt = readNowMs();
           a.sleepReason = ''; a.wake(true);
         }
@@ -612,7 +619,9 @@
           return;
         }
 
-        const flow = isMotionStandardOrUltra() && !isP();
+        const am = getAuraMode();
+        if (am === 'off') { if (hasCvBuf()) try { state.glow?.clear?.(); } catch {} return enterAuraSleep('aura-off'); }
+        const isStatic = am === 'static', flow = !isStatic && isMotionStandardOrUltra() && !isP();
         const lEl = state.liftoffAt > 0 ? now - state.liftoffAt : -1, inLift = flow && lEl >= 0 && lEl < 520;
         if (state.liftoffAt > 0 && !inLift) state.liftoffAt = 0;
         const pBefore = state.phase, phase = advancePhase(now, true), pChg = phase !== pBefore;
@@ -670,7 +679,7 @@
         }
         const still = !flow || stIdl;
         state.lastOptics = opt; paint(opt, still);
-        if (isDestroyed() || !flow || stIdl) { enterAuraSleep(!flow ? (isP() ? 'hidden' : 'motion-still') : 'settled'); return; }
+        if (isDestroyed() || !flow || stIdl) { enterAuraSleep(isStatic ? 'static' : !flow ? (isP() ? 'hidden' : 'motion-still') : 'settled'); return; }
         state.sleeping = false; state.sleepReason = '';
         if (host.hasAttribute('data-aura-sleep')) host.removeAttribute('data-aura-sleep');
         const PD = { start: START_MS, complete: COMP_MS, 'awaiting-decision': DEC_MS, 'error-halted': ERR_MS, 'long-task-complete': LONG_C_MS, idle: IDLE_MS };
@@ -738,7 +747,7 @@
       wRef?.addEventListener?.('blur', onBlur);
       wRef?.addEventListener?.('focus', onFocus);
       let bMo = null, unBus = null;
-      const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus), aF = [WB, PP_OPEN, PM_A];
+      const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus), aF = [WB, PP_OPEN, PM_A, CA_A];
       const onAttr = () => { if (!isAB()) wb = false; onVis(); };
       if (dBus?.subscribe) {
         try { unBus = dBus.subscribe('conv-aura-root', onAttr, { priority: 'high', attributes: true, attributeFilter: aF, filter: (m) => m?.type === 'attributes' && m.target === getHtml() && aF.includes(m.attributeName), observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: aF } }); } catch { unBus = null; }
@@ -792,7 +801,7 @@
     }
 
     function triggerStart(target = null) {
-      if (isDestroyed() || !isHomeRippleEnabled()) return;
+      if (isDestroyed() || !isAuraEnabled()) return;
       if (target) { const cv = resolveConvViewTarget(target); if (cv) preferredView = cv; }
       if (!convAura || (preferredView && convAura.convView !== preferredView)) sync();
       if (!convAura) return;
