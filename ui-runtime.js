@@ -106,7 +106,7 @@ for (const [k, s, d] of [
 ['thoughtTranslate', 'machine|ai', 'off'], ['accentTone', 'follow|cobalt|iris|amber|mono', 'follow'],
 ['cornerStyle', 'sharp|balanced|soft', 'balanced'], ['chatFont', 'default|system-sans|noto-sans|inter|harmony|custom', 'default'],
 ['codeFont', 'default|jetbrains|cascadia|sfmono|custom', 'default'], ['ambientIntensity', '0|35|70|100', '100'],
-['darkAura', 'subtle|balanced|vivid', 'balanced'],
+['darkAura', 'subtle|balanced|vivid', 'balanced'], ['convAura', 'breathe|static|off', 'breathe'],
 ]) out[k] = pickOf(out[k], s, d);
 for (const [bKey, sKey] of BOOL_ALIAS_PAIRS) { const v = out[bKey] !== undefined ? out[bKey] : out[sKey], on = v === undefined ? true : v !== false && v !== 'off'; out[bKey] = on; out[sKey] = on ? 'on' : 'off'; }
 if (out.homeGlow === undefined && out.homeRipple === false) out.homeGlow = false;
@@ -226,7 +226,7 @@ const routeConfigDirtyFlags = (prevCfg, nextCfg, patch) => {
 dirtyFlags.g = true;
 for (const [fs, ks] of [
 ['tcr', 'performanceMode'],
-['t', 'palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures'],
+['t', 'palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|convAura|cornerStyle|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures'],
 ['c', 'accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|ignoreReducedMotion|language'],
 ['r', 'homeLayout|homeRipple|homeGlow|convRipple|motionLevel|ignoreReducedMotion|language'],
 ['s', 'sidebarRestyle|sidebarCompact|sidebarNavFold'],
@@ -576,7 +576,7 @@ return resolveManagedCtl(getHomeStudioMod, 'createHomeStudioPanelController', ho
 const homeStudioCtl = mkDel(resolveHomeStudioCtl, HS_KS);
 const refUsage = () => homeStudioCtl.scheduleUsageRollupRefresh(1800);
 const rippleCtl = mkCtl(homeRippleMod?.createHomeRippleController, { rippleCore, isAllowed: () => cfg.homeRipple !== false && cfg.homeLayout !== 'off', isGlowAllowed: () => cfg.homeGlow !== false && cfg.homeLayout !== 'off', isConvAllowed: () => cfg.convRipple !== 'off', getConvLevel: () => cfg.convRipple, isConvRunning, getAmbientIntensity: getAmbientFloat, getAccentTone, getEffectivePalette, onPointerPressMascot: (x) => { if (msRig && msRoot) safe(() => { const mr = rc(msRoot); if (mr) notifyMascot('ripple', { x: x - mr.left }); }); } }, mkStub('sync|refreshTheme|unmount|getMount'));
-const convAuraCtl = mkCtl(convAuraMod?.createConvAuraController, { isHomeRippleEnabled: () => getAmbientFloat() > 0, isMotionStandardOrUltra, getAmbientIntensity: getAmbientFloat, getSpectrumMode: resolveAuraSpectrumMode, isWindowFocused: () => (isFn(D.hasFocus) ? D.hasFocus() : !D.hidden), extPane: true, rippleCore }, mkStub('sync|refreshTheme|unmount|getInstance|setActiveView|setSemanticState|prime|wake|triggerStart', { advancePhase: () => 'off' }));
+const convAuraCtl = mkCtl(convAuraMod?.createConvAuraController, { isHomeRippleEnabled: () => getAmbientFloat() > 0 && cfg.convAura !== 'off', getConvAuraMode: () => cfg.convAura || 'breathe', isMotionStandardOrUltra, getAmbientIntensity: getAmbientFloat, getSpectrumMode: resolveAuraSpectrumMode, isWindowFocused: () => (isFn(D.hasFocus) ? D.hasFocus() : !D.hidden), extPane: true, rippleCore }, mkStub('sync|refreshTheme|unmount|getInstance|setActiveView|setSemanticState|prime|wake|triggerStart', { advancePhase: () => 'off' }));
 const HE_KS = 'sync|onThemeChange|destroy';
 const hostEnhancerFallback = mkStub(HE_KS);
 const heSt = { m: null, i: null };
@@ -763,7 +763,7 @@ safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 
 const markRim = (d) => prismRimCtl.markDirty(d), invRim = () => { prismRimCtl.invalidateMetrics?.(); markRim(); };
 const syncTitleBarOv = (td = false) => safe(() => wMod('__agPrismTitleBarOverlay')?.syncTitleBarOverlay?.({ win: W, doc: D, isDark: isDarkTheme(), palette: getEffectivePalette(), lightPreset: getLightPreset(), teardown: td }));
-const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
+const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${cfg.convAura}|${getCornerStyle()}`;
 function applyRootAttrs(forceAbsorbed = false) {
 const html = de();
 if (!html) return;
@@ -776,7 +776,7 @@ style: '1', theme: dk ? 'dark' : 'light', palette: pal, 'light-preset': lp, moti
 'perf-mode': pm, 'target-fps': tf, telemetry: tel, 'telemetry-quota': cfg.telemetryQuotaMode, 'effort-slider': eff,
 'thought-translate': getThoughtTranslateMode(), accent: acc, corners: cn,
 'scroll-bottom': cfg.scrollBottomMotion, 'code-font': cf, ligatures: lig,
-ambient: String(Number(amb) / 100), 'dark-aura': cfg.darkAura, 'dark-aura-style': cfg.darkAuraStyle, home: cfg.homeLayout,
+ambient: String(Number(amb) / 100), 'dark-aura': cfg.darkAura, 'dark-aura-style': cfg.darkAuraStyle, 'conv-aura': cfg.convAura, home: cfg.homeLayout,
 composer: cfg.composer, 'logo-ink': cfg.logoInk === 'foreground' ? 'foreground' : 'accent',
 sidebar: cfg.sidebar, 'sidebar-compact': cfg.sidebarCompact ? 'on' : 'off', 'sb-fold': cfg.sidebarNavFold, lang,
 };

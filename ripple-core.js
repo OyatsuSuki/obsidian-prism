@@ -1643,12 +1643,39 @@ return mix(uLightA,uLightB,.5*(w+sw));
 vec3 sm(vec3 a,float p){return uPre1.y>.001?mix(a,mix(uSemA,uSemB,.5+.5*sin(p*6.2831853)),uPre1.y):a;}
 void main() {
 highp vec2 uv = gl_FragCoord.xy / max(uRes, vec2(1.0));
+highp float t = uTime;
 float reach = max(uReach, 0.01);
+if (uPre1.x < -0.5) {
+highp float topF = 1.0 - smoothstep(0.38, 0.98, uv.y);
+if (topF < 0.0008) { outColor = vec4(0.0); return; }
+highp float wv = 0.065 * sin(uv.x * 2.15 - t * 0.22) + 0.038 * sin(uv.x * 1.35 + t * 0.14 + 1.3), yE = max(uv.y / max(reach, 0.12) + wv * 0.5, 0.0);
+highp float core = exp(-yE * yE * 2.9), env = (core * 0.76 + exp(-yE * yE * 0.88) * 0.36) * (0.24 + 0.76 * pow(sin(clamp(uv.x, 0.0, 1.0) * 3.14159265), 0.72)) * topF;
+if (env < 0.0008) { outColor = vec4(0.0); return; }
+highp float ph = uv.x * 0.38 + t * 0.045 + 0.07 * sin(uv.x * 1.8 - t * 0.13), w1 = 0.5 + 0.5 * sin(ph * 6.2831853), w2 = 0.5 + 0.5 * sin(ph * 6.2831853 + 2.05);
+highp vec3 col;
+if (uDark > 0.5) {
+col = uSpecModes.x > 0.5 ? lmix(uBaseA, uBaseB, w1) : lmix(lmix(vec3(0.085, 0.175, 0.46), ZENITH_BLUE, w1), lmix(SKY_BLUE, vec3(0.41, 0.42, 0.88), w2), 0.36 + 0.18 * w2);
+if (uSpecModes.y > 1.5) col = lmix(col, lmix(SKY_BLUE, PRISM_IRIS, w2), 0.32);
+col = lmix(col, SKY_BLUE, core * 0.18);
+} else col = uSpecModes.z > 0.5 ? mix(uLightA, uLightB, w1) : mix(DAY_COBALT, mix(DAY_CERULEAN, DAY_IRIS, 0.22 * w2), w1);
+col = sm(col, ph);
+highp float mA = clamp(env * (uDark > 0.5 ? mix(0.34, 0.52, clamp(uIntensity, 0.0, 1.0)) * uPresence : mix(0.22, 0.34, clamp(uIntensity, 0.0, 1.0)) * uPre0.w), 0.0, uDark > 0.5 ? 0.56 : 0.38);
+highp vec3 mRgb = clamp(col, 0.0, 1.0) * mA;
+if (mA > 0.0006) {
+highp vec2 dp = gl_FragCoord.xy + fract(t * 1.7) * vec2(37.0, 19.0);
+highp vec3 d3 = vec3(ign(dp) - ign(dp.yx + vec2(11.3, 27.1)), ign(dp + vec2(17.1, 31.7)) - ign(dp.yx + vec2(43.9, 7.3)), ign(dp + vec2(53.3, 13.9)) - ign(dp.yx + vec2(29.7, 61.1)));
+highp float dF = smoothstep(0.0006, 0.008, mA);
+mA = clamp(mA + d3.x * (0.85 / 255.0) * dF, 0.0, 1.0);
+mRgb = clamp(mRgb + d3 * (1.15 / 255.0) * dF, vec3(0.0), vec3(mA));
+}
+outColor = clamp(vec4(mRgb, mA), 0.0, 1.0);
+return;
+}
 float stretch = uPre1.w;
 float surgeUp = max(uSurge, 0.0);
 highp float y=uv.y/reach,yCut=y-.25*stretch;
 if(yCut>1.6+.22*surgeUp){outColor=vec4(0.);return;}
-highp float topFeather=1.-smoothstep(1.15+.14*surgeUp,1.58+.22*surgeUp,yCut),t=uTime;
+highp float topFeather=1.-smoothstep(1.15+.14*surgeUp,1.58+.22*surgeUp,yCut);
 highp float waveA=sin(uv.x*5.2-t*.68),waveB=sin(uv.x*8.6+t*.46+1.4),curtain=.5+.32*waveA+.18*waveB;
 highp float xEdge=mix(.35,1.,smoothstep(0.,.3,uv.x)*(1.-smoothstep(.7,1.,uv.x))),jutWave=(waveA*.65+waveB*.35)*.24;
 highp float hMin=max(y+stretch*(.36*(-.2975+jutWave)-.048125),0.);
@@ -1786,7 +1813,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
   const _HHA = { 0: [.19956, .36224, .92312], 1: [.635, .247, .141], 5: [.267, .318, .4] };
   const _HG3 = 'baseA,baseB,prismA,prismB,lightA,lightB,surgeLead,chimeLead,hotAnchor,semA,semB'.split(',');
   const _uCap = (k) => 'u' + k[0].toUpperCase() + k.slice(1);
-  function computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode) {
+  function computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode, mist = 0) {
     const sp = surge > 1e-4 ? M.min(1, M.max(0, surge)) : 0, cp = surge < -1e-4 ? M.min(1, M.max(0, -surge)) : 0;
     const p1m = sp > 0 ? M.pow(1 - sp, 1.45) : cp > 0 ? M.pow(1 - cp, 1.35) : 1;
     const sc = M.max(0, M.min(6, M.round(Number(spectrumCode) || 0))), semId = M.floor((Number(semanticCode) || 0) + .001);
@@ -1794,7 +1821,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     const semPair = (dark ? _H_SEM_D : _H_SEM_L)[semId < 1.5 ? 1 : semId < 2.5 ? 2 : 3];
     return {
       pre0: [sp > 0 ? M.sin(sp * M.PI) * (1 - .32 * sp) : cp > 0 ? M.sin(cp * M.PI) * (1 - .28 * cp) : 0, sp > 0 ? 1.15 * (1 - p1m) : cp > 0 ? .04 + .43 * (1 - p1m) : 0, cp > 0 ? .7 * p1m + .04 : 0, M.pow(M.max(0, M.min(1, presence)), .68)],
-      pre1: [semId, semId > .5 ? M.max(0, M.min(1, 1 - (semanticCode - semId) / .98)) : 0, sc === 5 ? prism * .28 : prism, .6 * (1 + .08 * (speed - 1))],
+      pre1: [mist ? -1 : semId, semId > .5 ? M.max(0, M.min(1, 1 - (semanticCode - semId) / .98)) : 0, sc === 5 ? prism * .28 : prism, .6 * (1 + .08 * (speed - 1))],
       modes: [bd[0], pd[0], ld[0], sc === 0 ? 1 : 0],
       baseA: bd[1], baseB: bd[2], prismA: pd[1], prismB: pd[2], lightA: ld[1], lightB: ld[2],
       surgeLead: _HSL[sc] || _HSL[0], chimeLead: _HCL[sc] || _HCL[0], hotAnchor: _HHA[sc] || _HHA[0],
@@ -1818,9 +1845,9 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     return {
       mode: 'webgl2', build, isContextLost: () => Boolean(gl.isContextLost?.()),
       clear() { if (!prog || gl.isContextLost?.()) return; gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); },
-      draw(w, h, dpr, timeSec, dark, intensity, presence, reach = DEFAULT_HORIZON_AURA.reach, prism = 0, surge = 0, speed = 1, spectrumCode = 0, semanticCode = 0) {
+      draw(w, h, dpr, timeSec, dark, intensity, presence, reach = DEFAULT_HORIZON_AURA.reach, prism = 0, surge = 0, speed = 1, spectrumCode = 0, semanticCode = 0, meta = null) {
         if (!prog || gl.isContextLost?.()) return;
-        const hu = computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode);
+        const hu = computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode, meta?.mist ? 1 : 0);
         gl.viewport(0, 0, w, h); gl.useProgram(prog);
         gl.uniform2f(u.uRes, w, h); u1(u.uDpr, dpr); u1(u.uTime, timeSec);
         u1(u.uDark, dark ? 1 : 0); u1(u.uReach, reach); u1(u.uIntensity, intensity);
@@ -2086,7 +2113,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
       const breath = fStatic ? 0.64 : still ? 0.58 : 0.46 + 0.24 * M.sin(flowSec * 1.15) + 0.06 * M.sin(flowSec * 2.05 + 0.9);
       const inten = !ext && str >= 0.999 ? breath * (0.2 + 0.8 * str) : breath * (0.55 + 0.45 * str);
       const pres = baseP * (str <= 0 ? 0 : str >= 0.999 ? 1 : M.pow(str, 0.78));
-      ren.draw(canvas.width || 0, canvas.height || 0, dpr, 12 + flowSec, dark, inten, pres, reach, prism, surge, speed, specC, effSem, { still: Boolean(still), continuous: Boolean(ex?.continuous) });
+      ren.draw(canvas.width || 0, canvas.height || 0, dpr, 12 + flowSec, dark, inten, pres, reach, prism, surge, speed, specC, effSem, { still: Boolean(still), continuous: Boolean(ex?.continuous), mist: Boolean(ex?.mist) });
       clrZ = stale = false;
       lastDraw = nowMs; lDark = dark; lStr = str; lReach = reach; lPrism = prism; lSurge = surge; lSpeed = speed; lSpec = specC; lSem = semC;
       return true;

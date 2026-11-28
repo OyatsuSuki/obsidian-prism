@@ -148,6 +148,7 @@
     cornerStyle: mkSp(['sharp', 'balanced', 'soft'], 'balanced'),
     ambientIntensity: mkSp(['0', '35', '70', '100'], '100'),
     darkAura: mkSp(['subtle', 'balanced', 'vivid'], 'balanced'),
+    convAura: mkSp(['breathe', 'static', 'off'], 'breathe'),
     motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'ultra'),
     performanceMode: mkSp(['balanced', 'performance', 'quality'], null, { auto: 'balanced', eco: 'performance' }),
     ignoreReducedMotion: S_F,
