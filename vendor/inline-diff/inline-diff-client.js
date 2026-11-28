@@ -4,11 +4,11 @@
 const G=root||(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:null);
 if(!G)return;
 
-const INLINE_DIFF_STYLE_ID = 'ag-prism-inline-diff-css';
+const INLINE_DIFF_STYLE_ID='ag-prism-inline-diff-css';
 const PORTAL_ID='ag-prism-overlay-portal',MAX_PENDING=32,TIMEOUT_MS=5500,CACHE_MAX=32,CACHE_TTL=15000,NEG_TTL=8000,MAX_BYTES=196608,MAX_LINE_CHARS=240,MAX_CLIENT_LINES=1200,PREVIEW_LIMIT=120;
 const DET_ERR_RE=/^(?:not_found|blocked|outside_git_repo|invalid_uri|not_a_file|binary)/i;
 
-// Strictly pure ASCII, 0 :has(), balanced braces, zero pseudo-elements inside :is()
+// Pure ASCII, 0 :has()
 const INLINE_DIFF_CSS=[
 '@keyframes ag-cs-diff-unfold{from{opacity:0;transform:translate3d(0,-5px,0) scaleY(.97);}to{opacity:1;transform:translate3d(0,0,0) scaleY(1);}}',
 '@keyframes ag-cs-diff-fold{from{opacity:1;transform:translate3d(0,0,0) scaleY(1);}to{opacity:0;transform:translate3d(0,-4px,0) scaleY(.97);}}',
@@ -28,7 +28,8 @@ const INLINE_DIFF_CSS=[
 '& $Cnote{flex:1 1 auto;min-width:0;$P:0;$J:0;$F;font-size:11px;line-height:1.45;$M;opacity:.88;white-space:normal;word-break:break-word;}',
 '& $Cfloat-acts{position:static;flex:none;$J-left:auto;$K;$A;gap:2px;$P:2px;$R6px;$Zrgba(12,14,18,.68);border:1px solid $W.08);$Sinset 0 1px 0 $W.07);opacity:.78;$Nopacity 140ms ease;&:focus-within{opacity:1;}}',
 '& $Cact-btn{appearance:none;$K;$A;justify-content:center;width:22px;height:22px;$P:0;border:0;$R4px;$Z$T;$M;cursor:pointer;$Nbackground-color 110ms ease,color 110ms ease;& svg{width:12px;height:12px;}&:hover{$B$W.10);color:$G;}}',
-'& $Cbody{flex:1 1 auto;min-height:0;width:100%;max-width:100%;min-width:0;$X;max-height:360px;$Oauto;$P:6px 0;font-family:var(--ag-cs-mono-stack);font-size:12px;line-height:1.62;tab-size:2;}',
+'& $Cbody{flex:1 1 auto;min-height:0;width:100%;max-width:100%;min-width:0;$X;max-height:320px;$Oauto;$P:6px 0 10px;font-family:var(--ag-cs-mono-stack);font-size:12px;line-height:1.62;tab-size:2}',
+'& .bleed-contain $Cbox:not([data-ag-diff-expanded="1"]) $Cbody{max-height:270px}',
 '& $Cwrap-tag{$K;$A;height:15px;$P:0 5px;$J:auto 12px auto 4px;$R3px;$Z$W.05);border:1px solid $W.09);$M;$F;font-size:10px;line-height:1;flex-shrink:0;}',
 '& $Cstep-tag{position:sticky;left:54px;z-index:1;$K;$A;height:16px;$P:0 6px;$J:0 6px 0 10px;$R999px;$Z$U.15);border:1px solid $U.36);color:#93C5FD;$F;font-size:10px;font-weight:500;line-height:1;flex-shrink:0;}',
 '& $Cfocus-sep{display:flex;$A;min-width:100%;width:max-content;height:22px;$J:0 0 2px;$B$U.065);$E:1px solid $U.22);}& :is($Cfocus-sep,$Cline.is-hunk.is-focus-sep){& $Cln{height:100%;$K;$A;justify-content:center;$Brgba(18,26,42,.96);color:$Q.86);$Sinset 2px 0 0 #60A5FA;$P:0 8px;}& $Cgap-rule{$Zlinear-gradient(90deg,$U.32),$U.04));}}',

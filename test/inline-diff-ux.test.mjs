@@ -647,6 +647,10 @@ test('Inline Diff & overlay-scrollbar hygiene: 0 duplicate native scrollbars und
     'INLINE_DIFF_CSS must hide duplicate native webkit scrollbars under html.overlay-scrollbars without setting scrollbar-width:none'
   );
   assert.equal(diffCss.includes('scrollbar-width:none'), false, 'INLINE_DIFF_CSS must not set scrollbar-width:none so host overlay-scrollbars controller still attaches');
+  assert.ok(
+    diffCss.includes('.bleed-contain .ag-cs-inline-diff-box:not([data-ag-diff-expanded="1"]) .ag-cs-inline-diff-body{max-height:270px}'),
+    'Nested .bleed-contain inline diff body must cap height so bottom horizontal scrollbar stays visible without scrolling outer container'
+  );
 
   const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   const sharedThumbLine = styleCss.split('\n').find((l) => l.includes('[data-testid="overlay-scrollbar-thumb"],[data-testid="vertical-scrollbar-thumb"],[data-testid="horizontal-scrollbar-thumb"]')) || '';
