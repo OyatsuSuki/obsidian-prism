@@ -472,7 +472,7 @@ test('W5-2: v2.35.2 React Fiber patch extraction (CortexStepGeneric edit_file/wr
       /\.ag-cs-inline-diff-body\{[^}]*width:100%;max-width:100%;min-width:0;box-sizing:border-box;[^}]*overflow:auto;/.test(inlineDiff.INLINE_DIFF_CSS) &&
       !inlineDiff.INLINE_DIFF_CSS.includes('scrollbar-width:thin') &&
       !inlineDiff.INLINE_DIFF_CSS.includes('scroll-behavior:smooth') &&
-      inlineDiff.INLINE_DIFF_CSS.includes('&.overlay-scrollbars .ag-cs-inline-diff-body{scrollbar-width:none !important;&::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}}'),
+      inlineDiff.INLINE_DIFF_CSS.includes('&.overlay-scrollbars .ag-cs-inline-diff-body::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}'),
     'INLINE_DIFF_CSS must preserve glow aesthetic, enforce flex containment, omit scrollbar-width:thin/scroll-behavior:smooth, and hide native scrollbars under html.overlay-scrollbars'
   );
 

@@ -16,7 +16,7 @@ const INLINE_DIFF_CSS=[
 '@keyframes ag-cs-diff-in{from{opacity:0;transform:translate3d(0,-3px,0);}to{opacity:1;transform:translate3d(0,0,0);}}',
 '$H{',
 '& $Cbody{&::-webkit-scrollbar{width:4px;height:4px;display:block;}&::-webkit-scrollbar-track{$Z$T;}&::-webkit-scrollbar-thumb{$Z$T;$R999px;}&:hover::-webkit-scrollbar-thumb{$Zvar(--_s8,$W.18));&:hover{$Zvar(--_s9,$W.32));}}}',
-'&.overlay-scrollbars $Cbody{scrollbar-width:none$I;&::-webkit-scrollbar{display:none$I;width:0$I;height:0$I;}}',
+'&.overlay-scrollbars $Cbody::-webkit-scrollbar{display:none$I;width:0$I;height:0$I;}',
 '& [data-testid="autoscroll-viewport"] .bleed-contain $Cbody{$J-right:14px$I;$P-right:8px$I;overscroll-behavior-y:auto$I;}',
 '& [data-testid="autoscroll-viewport"] .bleed-contain .overflow-y-auto $Cbody{$J-right:12px$I;overscroll-behavior-y:auto$I;}',
 '& [data-ag-diff-chip-row="1"]{min-width:0$I;max-width:100%$I;overflow-y:visible$I;}',

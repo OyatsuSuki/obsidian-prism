@@ -643,17 +643,18 @@ test('Inline Diff & overlay-scrollbar hygiene: 0 duplicate native scrollbars und
   assert.equal(diffCss.includes('scrollbar-width:thin'), false, 'INLINE_DIFF_CSS must omit scrollbar-width:thin so Chromium never forces native Aura scrollbars alongside overlay scrollbars');
   assert.equal(diffCss.includes('scroll-behavior:smooth'), false, 'INLINE_DIFF_CSS must omit scroll-behavior:smooth on .ag-cs-inline-diff-body so dragging overlay scrollbars has 0ms lag');
   assert.ok(
-    diffCss.includes('&.overlay-scrollbars .ag-cs-inline-diff-body{scrollbar-width:none !important;&::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}}'),
-    'INLINE_DIFF_CSS must suppress duplicate native scrollbars when host html.overlay-scrollbars is active'
+    diffCss.includes('&.overlay-scrollbars .ag-cs-inline-diff-body::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important;}'),
+    'INLINE_DIFF_CSS must hide duplicate native webkit scrollbars under html.overlay-scrollbars without setting scrollbar-width:none'
   );
+  assert.equal(diffCss.includes('scrollbar-width:none'), false, 'INLINE_DIFF_CSS must not set scrollbar-width:none so host overlay-scrollbars controller still attaches');
 
   const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   const sharedThumbLine = styleCss.split('\n').find((l) => l.includes('[data-testid="overlay-scrollbar-thumb"],[data-testid="vertical-scrollbar-thumb"],[data-testid="horizontal-scrollbar-thumb"]')) || '';
   assert.ok(sharedThumbLine.length > 0, 'style.css must define shared overlay-scrollbar thumb styling');
   assert.equal(sharedThumbLine.includes('min-height:28px'), false, 'Shared overlay-scrollbar thumb rule must never apply min-height:28px to horizontal scrollbar thumbs');
   assert.ok(
-    styleCss.includes('[data-testid="horizontal-scrollbar-thumb"],[data-testid="overlay-scrollbar"][data-orientation="horizontal"] [data-testid="overlay-scrollbar-thumb"]){min-width:28px;min-height:0!important}'),
-    'Horizontal scrollbar thumbs must enforce min-width:28px and min-height:0!important'
+    styleCss.includes('[data-testid="horizontal-scrollbar-thumb"],[data-testid="overlay-scrollbar"][data-orientation="horizontal"] [data-testid="overlay-scrollbar-thumb"]){min-width:28px;height:4px!important}'),
+    'Horizontal scrollbar thumbs must enforce min-width:28px and visible 4px height (never 0px or 28px)'
   );
   assert.ok(
     styleCss.includes('[data-testid="overlay-scrollbar"].fixed[data-orientation="horizontal"]{height:9px!important;'),
