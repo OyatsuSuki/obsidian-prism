@@ -1679,7 +1679,7 @@ test('D13: inline diff escapes narrow 255px inner block to full-width 754px step
     await new Promise((r) => setImmediate(r));
     const hunkGaps = diffBox.querySelectorAll('.ag-cs-inline-diff-line.is-hunk');
     assert.equal(hunkGaps.length, 1, 'Leading hunk hidden; only inter-hunk gap rendered');
-    assert.equal(hunkGaps[0].textContent, '⋯', 'Inter-hunk gap must not render ugly @@ header text');
+    assert.equal(hunkGaps[0].textContent, 'L122', 'Inter-hunk gap renders clean line anchor (no ugly @@ or fake ... box)');
 
     assert.equal(diffBox.querySelector('.ag-cs-inline-diff-merged-bar'), null, 'Merged top header bar must stay hidden for clean +/- code focus');
 
@@ -1782,8 +1782,9 @@ test('Wave D18.5 / D19: [data-sash-handle] stays transparent at rest, nested scr
     'Tier-2 inner step scroll container must stagger margin-right:14px + padding-right:8px and chain overscroll-behavior-y:auto'
   );
   assert.ok(
-    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .ag-cs-inline-diff-body{margin-right:14px !important;padding-right:8px !important;overscroll-behavior-y:auto !important;}'),
-    'Channel 6 inline-diff-body must retain Tier-2 margin-right:14px + padding-right:8px + overscroll-behavior-y:auto'
+    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .ag-cs-inline-diff-box{padding-right:10px !important;}') &&
+      inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .ag-cs-inline-diff-body{overscroll-behavior-y:auto !important;}'),
+    'Channel 6 inline-diff must stagger outer box padding-right:10px (0 inner body right gap) and chain overscroll-behavior-y:auto'
   );
 
   assert.match(
@@ -1792,8 +1793,8 @@ test('Wave D18.5 / D19: [data-sash-handle] stays transparent at rest, nested scr
     'Tier-3 deeply nested scroll container must stagger margin-right:12px and chain overscroll-behavior-y:auto'
   );
   assert.ok(
-    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .overflow-y-auto .ag-cs-inline-diff-body{margin-right:12px !important;overscroll-behavior-y:auto !important;}'),
-    'Channel 6 inline-diff-body must retain Tier-3 margin-right:12px + overscroll-behavior-y:auto'
+    inlineDiffMod.INLINE_DIFF_CSS.includes('[data-testid="autoscroll-viewport"] .bleed-contain .overflow-y-auto .ag-cs-inline-diff-box{padding-right:8px !important;}'),
+    'Channel 6 deeply nested inline-diff must stagger outer box padding-right:8px cleanly'
   );
 
   // 3) Floating overlay sub-scrollbar narrow hitbox (9px) + resting filament (3.5px/.38) -> hover/active (4.5px/.95)

@@ -651,6 +651,8 @@ test('Inline Diff & overlay-scrollbar hygiene: 0 duplicate native scrollbars und
     diffCss.includes('.bleed-contain .ag-cs-inline-diff-box:not([data-ag-diff-expanded="1"]) .ag-cs-inline-diff-body{max-height:270px}'),
     'Nested .bleed-contain inline diff body must cap height so bottom horizontal scrollbar stays visible without scrolling outer container'
   );
+  assert.equal(diffCss.includes('.ag-cs-inline-diff-gap-rule'), false, 'Hunk divider must omit fake horizontal .ag-cs-inline-diff-gap-rule line that mimics a scrollbar');
+  assert.ok(diffCss.includes('.ag-cs-inline-diff-hdr-txt{'), 'Hunk divider must render clean monospace hunk range text instead of fake ... box + horizontal line');
 
   const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   const sharedThumbLine = styleCss.split('\n').find((l) => l.includes('[data-testid="overlay-scrollbar-thumb"],[data-testid="vertical-scrollbar-thumb"],[data-testid="horizontal-scrollbar-thumb"]')) || '';
