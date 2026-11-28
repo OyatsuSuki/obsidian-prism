@@ -314,7 +314,7 @@ test('Channel 6 participates in 6-Channel .bundle-cache.json with SHA-256 invali
     // Same-length, same-mtime 1-byte edit invalidates via SHA-256
     const st = fs.statSync(clientPath);
     const src = fs.readFileSync(clientPath, 'utf8');
-    const mutated = src.replace("const INLINE_DIFF_STYLE_ID = 'ag-prism-inline-diff-css'", "const INLINE_DIFF_STYLE_ID = 'ag-prism-inline-diff-cs2'");
+    const mutated = src.replace("'ag-prism-inline-diff-css'", "'ag-prism-inline-diff-cs2'");
     assert.notEqual(mutated, src, 'Expected target string in inline-diff-client.js');
     assert.equal(Buffer.byteLength(mutated, 'utf8'), Buffer.byteLength(src, 'utf8'));
     fs.writeFileSync(clientPath, mutated, 'utf8');
