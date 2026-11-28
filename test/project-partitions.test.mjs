@@ -375,7 +375,7 @@ test('hygiene & 9 locales: pure ASCII CSS, 0 :has(, 0 backdrop-filter, 9 locales
   }
 });
 
-test('settings-ext-beta4: mounts projectPartitions toggle after sidebarNavFold and persists on/off', () => {
+test('settings-ext-beta4: keeps projectPartitions hidden from Settings UI while backend channel stays default off', () => {
   const dom = createPartitionsMiniDom();
   const sec = dom.doc.createElement('div');
   sec.setAttribute('data-body-built', '1');
@@ -386,7 +386,6 @@ test('settings-ext-beta4: mounts projectPartitions toggle after sidebarNavFold a
   sec.appendChild(grpWrap);
   dom.doc.body.appendChild(sec);
 
-  const saved = [];
   const cfgState = { sidebarNavFold: 'off', projectPartitions: 'off', language: 'tr' };
   const origI18nExt = globalThis.__agPrismI18nExtBeta4;
   globalThis.__agPrismI18nExtBeta4 = i18nExtBeta4;
@@ -397,22 +396,12 @@ test('settings-ext-beta4: mounts projectPartitions toggle after sidebarNavFold a
       lang: cfgState.language,
       ui: { onLabel: 'Açık', offLabel: 'Kapalı' },
       effVal: (k) => cfgState[k],
-      saveSetting: (k, v) => { cfgState[k] = v; saved.push([k, v]); },
+      saveSetting: (k, v) => { cfgState[k] = v; },
       runGuardedMut: (fn) => fn(),
     });
 
     const row = sec.querySelector('[data-ag-cs-row="projectPartitions"]');
-    assert.ok(row, 'settings-ext-beta4 must mount projectPartitions row after sidebarNavFold');
-    assert.equal(row.querySelector('[data-k="t"]').textContent, 'Proje Bölümleri');
-    const onBtn = row.querySelector('button[data-ag-cs-ext-key="projectPartitions"][data-ag-cs-ext-role="on"]');
-    const offBtn = row.querySelector('button[data-ag-cs-ext-key="projectPartitions"][data-ag-cs-ext-role="off"]');
-    assert.ok(onBtn && offBtn, 'projectPartitions switch must render On and Off buttons');
-    assert.equal(offBtn.getAttribute('aria-pressed'), 'true');
-    assert.equal(onBtn.getAttribute('aria-pressed'), 'false');
-
-    onBtn.click();
-    assert.deepEqual(saved, [['projectPartitions', 'on']]);
-    assert.equal(onBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(row, null, 'projectPartitions switch must remain hidden from Settings UI');
   } finally {
     if (origI18nExt === undefined) delete globalThis.__agPrismI18nExtBeta4;
     else globalThis.__agPrismI18nExtBeta4 = origI18nExt;
