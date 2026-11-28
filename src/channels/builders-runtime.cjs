@@ -44,6 +44,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     const rels = [
       'vial-core.js',
       'vendor/pulse-dashboard/capsule-skin.js',
+      'src/runtime/pulse-card-layout.js',
       'pulse-vial-bridge.js',
       'vendor/pulse-dashboard/inline-fallback.js',
     ];
@@ -86,7 +87,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
   }
 
   function buildTelemetryChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'language', 'lang']);
+    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'telemetryMetrics', 'language', 'lang']);
     const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
     if (!shouldEnableTelemetry(cfg)) return '';
     const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
@@ -113,7 +114,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           }
         });
       } catch {}
-      for (const k of ['__agPrismTelemetry','__agVialCore','__agPrismCapsuleSkin','__agCsPulseVialBridge','__agCsPulseBridgeInst']) {
+      for (const k of ['__agPrismTelemetry','__agVialCore','__agPrismCapsuleSkin','__agCsPulseCardLayout','__agCsPulseVialBridge','__agCsPulseBridgeInst']) {
         try { delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}
       }
@@ -157,6 +158,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       }
       const vc = globalThis.__agVialCore || window.__agVialCore;
       if (vc) { try { window.__agVialCore = vc; globalThis.__agVialCore = vc; } catch {} }
+      const pl = globalThis.__agCsPulseCardLayout || window.__agCsPulseCardLayout;
+      if (pl) { try { window.__agCsPulseCardLayout = pl; globalThis.__agCsPulseCardLayout = pl; } catch {} }
       const pv = globalThis.__agCsPulseVialBridge || window.__agCsPulseVialBridge;
       if (pv) { try { window.__agCsPulseVialBridge = pv; globalThis.__agCsPulseVialBridge = pv; } catch {} }
       try { mounted?.sync?.(effectiveCfg); } catch {}
