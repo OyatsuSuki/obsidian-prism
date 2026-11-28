@@ -859,7 +859,7 @@ namespace AgyClaudeStyle
             { "darkAura", "balanced", "subtle,balanced,vivid" }, { "convAura", "breathe", "breathe,static,off" }, { "storageGuard", "auto", "auto,off" }, { "thoughtView", "immersive", "immersive,bilingual" },
             { "omniModule", "on", "O" }, { "linkTarget", "builtin", "builtin,external" },
             { "sidebarStudio", "off", "O" }, { "hostLocalization", "auto", "A" },
-            { "autoUpdate", "off", "O" }, { "updateChannel", "stable", "stable,beta" }
+            { "autoUpdate", "on", "O" }, { "updateChannel", "stable", "stable,beta" }
         };
         private static readonly string[] BoolSchemaDefaultTrueKeys = new string[] { "homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu" };
         private static readonly string[] BoolSchemaDefaultFalseKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit" };

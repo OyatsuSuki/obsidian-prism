@@ -194,7 +194,7 @@ jobs:
           ASSETS=(artifacts/windows-installer/* artifacts/macos-dmg/* artifacts/linux-portable/* artifacts/plugin-zip/*.zip artifacts/SHA256SUMS.txt)
           PRERELEASE_CREATE_ARGS=()
           PRERELEASE_EDIT_ARGS=(--prerelease=false)
-          if [[ "${TAG_NAME#v}" == *-* ]]; then
+          if [[ "${TAG_NAME#v}" == *-* && "${TAG_NAME#v}" != *-oyatsu* ]]; then
             PRERELEASE_CREATE_ARGS=(--prerelease)
             PRERELEASE_EDIT_ARGS=(--prerelease)
           fi

@@ -6,11 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { stageAndSpawnLinuxUpgrade } from '../../src/daemon/linux-release-updater.mjs';
 
-export const GITHUB_REPO = 'RMvdesi/obsidian-prism';
+export const GITHUB_REPO = 'OyatsuSuki/obsidian-prism';
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 export const RELEASES_LIST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=15`;
 export const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
+const canSilentInstall = (p) => p === 'win32' || p === 'linux';
 
 export function normalizeUpdateChannel(raw) {
   return raw === 'beta' ? 'beta' : 'stable';
@@ -327,9 +329,10 @@ export class UpdateService {
           : this.platform === 'linux'
             ? linuxAsset
             : null;
-    const mode = this.platform === 'win32' ? 'installer' : 'manual';
-    const hotReloadCapable = this.platform === 'win32';
-    const manualRequired = this.platform !== 'win32';
+    const silentCapable = canSilentInstall(this.platform);
+    const mode = silentCapable ? 'installer' : 'manual';
+    const hotReloadCapable = silentCapable;
+    const manualRequired = !silentCapable;
 
     let assetDigestSha256 = null;
     const m = DIGEST_SHA256_RE.exec(String(targetAsset?.digest || '').trim());
@@ -421,9 +424,9 @@ export class UpdateService {
       latestVersion: this.currentVersion,
       latestTag: null,
       hasUpdate: false,
-      mode: this.platform === 'win32' ? 'installer' : 'manual',
-      hotReloadCapable: this.platform === 'win32',
-      manualRequired: this.platform !== 'win32',
+      mode: canSilentInstall(this.platform) ? 'installer' : 'manual',
+      hotReloadCapable: canSilentInstall(this.platform),
+      manualRequired: !canSilentInstall(this.platform),
       releaseUrl: RELEASES_PAGE_URL,
       downloadUrl: null,
       checkedAt: null,
@@ -480,8 +483,7 @@ export class UpdateService {
     const run = async () => {
       void this._cleanupStaleTempDirs().catch(() => {});
       try {
-        const apiUrl = targetChannel === 'beta' ? RELEASES_LIST_API : LATEST_RELEASE_API;
-        const res = await this._trustedFetch(apiUrl, {
+        const res = await this._trustedFetch(RELEASES_LIST_API, {
           headers: {
             Accept: 'application/vnd.github+json',
             'User-Agent': 'Obsidian-Prism-Updater',
@@ -503,66 +505,33 @@ export class UpdateService {
         const payload = await res.json();
         const checkedAt = this.nowFn();
 
-        let rel = null;
-        if (targetChannel === 'beta') {
-          rel = this._pickBestBetaOrStableRelease(payload);
-          if (!rel) {
-            const emptyBetaRes = {
-              ok: true,
-              channel: targetChannel,
-              isPrerelease: false,
-              currentVersion: this.currentVersion,
-              latestVersion: this.currentVersion,
-              latestTag: null,
-              hasUpdate: false,
-              mode: this.platform === 'win32' ? 'installer' : 'manual',
-              hotReloadCapable: this.platform === 'win32',
-              manualRequired: this.platform !== 'win32',
-              releaseUrl: RELEASES_PAGE_URL,
-              downloadUrl: null,
-              checkedAt,
-              applying: this.applying,
-              lastError: null,
-            };
-            if (this.channel === targetChannel) {
-              this._lastError = null;
-              this._lastRelease = null;
-              this._lastCheckAt = checkedAt;
-              if (manual) this._lastManualCheckAt = checkedAt;
-              this._lastCheckResult = emptyBetaRes;
-            }
-            return emptyBetaRes;
+        const rel = this._pickBestBetaOrStableRelease(payload);
+        if (!rel) {
+          const emptyRes = {
+            ok: true,
+            channel: targetChannel,
+            isPrerelease: false,
+            currentVersion: this.currentVersion,
+            latestVersion: this.currentVersion,
+            latestTag: null,
+            hasUpdate: false,
+            mode: canSilentInstall(this.platform) ? 'installer' : 'manual',
+            hotReloadCapable: canSilentInstall(this.platform),
+            manualRequired: !canSilentInstall(this.platform),
+            releaseUrl: RELEASES_PAGE_URL,
+            downloadUrl: null,
+            checkedAt,
+            applying: this.applying,
+            lastError: null,
+          };
+          if (this.channel === targetChannel) {
+            this._lastError = null;
+            this._lastRelease = null;
+            this._lastCheckAt = checkedAt;
+            if (manual) this._lastManualCheckAt = checkedAt;
+            this._lastCheckResult = emptyRes;
           }
-        } else {
-          rel = payload;
-          if (rel?.draft === true || rel?.prerelease === true) {
-            const skippedRes = {
-              ok: true,
-              channel: targetChannel,
-              isPrerelease: false,
-              currentVersion: this.currentVersion,
-              latestVersion: this.currentVersion,
-              latestTag: null,
-              hasUpdate: false,
-              skippedPrerelease: true,
-              mode: this.platform === 'win32' ? 'installer' : 'manual',
-              hotReloadCapable: this.platform === 'win32',
-              manualRequired: this.platform !== 'win32',
-              releaseUrl: RELEASES_PAGE_URL,
-              downloadUrl: null,
-              checkedAt,
-              applying: this.applying,
-              lastError: null,
-            };
-            if (this.channel === targetChannel) {
-              this._lastError = null;
-              this._lastRelease = null;
-              this._lastCheckAt = checkedAt;
-              if (manual) this._lastManualCheckAt = checkedAt;
-              this._lastCheckResult = skippedRes;
-            }
-            return skippedRes;
-          }
+          return emptyRes;
         }
 
         const latestTag = String(rel?.tag_name || '').trim();
@@ -696,7 +665,7 @@ export class UpdateService {
           };
         }
 
-        if (this.platform !== 'win32') {
+        if (!canSilentInstall(this.platform)) {
           return {
             ok: true,
             channel: this.channel,
@@ -750,34 +719,40 @@ export class UpdateService {
           throw new Error('refused_symlink_tmpdir');
         }
 
-        const exePath = path.join(tmpDir, 'obsidian-prism-installer.exe');
-        const fd = fs.openSync(exePath, 'wx', 0o700);
-        try {
-          fs.writeFileSync(fd, buf);
-        } finally {
-          fs.closeSync(fd);
-        }
+        if (this.platform === 'linux') {
+          stageAndSpawnLinuxUpgrade({
+            buf,
+            tmpDir,
+            lstatSyncFn: this.lstatSyncFn,
+            spawnFn: this.spawnFn,
+          });
+        } else {
+          const exePath = path.join(tmpDir, 'obsidian-prism-installer.exe');
+          const fd = fs.openSync(exePath, 'wx', 0o700);
+          try {
+            fs.writeFileSync(fd, buf);
+          } finally {
+            fs.closeSync(fd);
+          }
 
-        const exeStat = this.lstatSyncFn(exePath);
-        if (!exeStat || (typeof exeStat.isSymbolicLink === 'function' && exeStat.isSymbolicLink()) || (typeof exeStat.isFile === 'function' && !exeStat.isFile())) {
-          throw new Error('refused_symlink_installer');
-        }
-        if (exeStat.size > this.maxAssetBytes) {
-          throw new Error('asset_too_large');
-        }
+          const exeStat = this.lstatSyncFn(exePath);
+          if (!exeStat || (typeof exeStat.isSymbolicLink === 'function' && exeStat.isSymbolicLink()) || (typeof exeStat.isFile === 'function' && !exeStat.isFile())) {
+            throw new Error('refused_symlink_installer');
+          }
+          if (exeStat.size > this.maxAssetBytes) {
+            throw new Error('asset_too_large');
+          }
 
-        const spawnCwd =
-          this.platform === 'win32'
-            ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
-            : path.dirname(exePath);
-        const child = this.spawnFn(exePath, ['--install', '--silent', '--no-relaunch-prompt'], {
-          detached: true,
-          cwd: spawnCwd,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        child?.on?.('error', () => {});
-        child?.unref?.();
+          const spawnCwd = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+          const child = this.spawnFn(exePath, ['--install', '--silent', '--no-relaunch-prompt'], {
+            detached: true,
+            cwd: spawnCwd,
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          child?.on?.('error', () => {});
+          child?.unref?.();
+        }
 
         this._lastError = null;
         return {

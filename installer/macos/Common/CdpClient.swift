@@ -608,7 +608,7 @@ enum CdpHelper {
         ("darkAura", "balanced", "subtle,balanced,vivid"), ("convAura", "breathe", "breathe,static,off"), ("storageGuard", "auto", "auto,off"), ("thoughtView", "immersive", "immersive,bilingual"),
         ("omniModule", "on", "O"), ("linkTarget", "builtin", "builtin,external"),
         ("sidebarStudio", "off", "O"), ("hostLocalization", "auto", "A"),
-        ("autoUpdate", "off", "O"), ("updateChannel", "stable", "stable,beta"),
+        ("autoUpdate", "on", "O"), ("updateChannel", "stable", "stable,beta"),
     ]
     private static let boolSchemaDefaultTrueKeys = ["homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu"]
     private static let boolSchemaDefaultFalseKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit"]
