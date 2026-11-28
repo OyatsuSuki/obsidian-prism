@@ -372,7 +372,7 @@ test('W5-1 (PR #115 + beta.4 cold-start): standalone chooseQuotaGroupFallback wo
     assert.equal(wChip.hidden, false, 'compact mode shows tighter weekly chip');
     assert.equal(sr.getElementById('week-balance').textContent, '33%');
     assert.equal(wChip.getAttribute('data-warn'), '1', '<=35% must set data-warn="1"');
-    assert.ok((wChip.getAttribute('title') || '').includes('Wk 33%'));
+    assert.ok((wChip.getAttribute('aria-label') || '').includes('Wk 33%'));
 
     // Detail card (#context-card) always presents full 5h + weekly + countdown + speed + cache
     assert.match(sr.getElementById('context-five-quota').textContent, /^91% · /);
@@ -387,7 +387,7 @@ test('W5-1 (PR #115 + beta.4 cold-start): standalone chooseQuotaGroupFallback wo
     assert.equal(fChip.hidden, false);
     assert.equal(sr.getElementById('five-balance').textContent, '91%');
     assert.equal(fChip.getAttribute('data-warn'), null);
-    assert.ok((fChip.getAttribute('title') || '').includes('Gemini · 5h 91%'));
+    assert.ok((fChip.getAttribute('aria-label') || '').includes('Gemini · 5h 91%'));
     assert.equal(wChip.hidden, false);
     assert.equal(sr.getElementById('week-balance').textContent, '33%');
 
