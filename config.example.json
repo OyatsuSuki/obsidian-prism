@@ -51,7 +51,7 @@
   "linkTarget": "builtin",
   "sidebarStudio": "off",
   "hostLocalization": "auto",
-  "autoUpdate": "off",
+  "autoUpdate": "on",
   "updateChannel": "stable",
   "autoArchiveOnExit": false,
   "storageGuard": "auto",
