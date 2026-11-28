@@ -260,7 +260,7 @@ for (const v of [cfg.language, cfg.lang, currentBaseConfig?.language, currentBas
 if (!raw) raw = (typeof navigator !== 'undefined' && (navigator.language || navigator.languages?.[0])) || 'en';
 if (isFn(i18nCore?.normalizeLanguage)) return i18nCore.normalizeLanguage(raw, 'en');
 const low = lcw(raw).trim().replace(/_/g, '-');
-if (/^(?:zh|yue)|cantonese/.test(low)) return /tw|hk|mo|hant/.test(low) ? 'zh-TW' : 'zh-CN';
+if (/^(?:zh|yue|cantonese)/.test(low)) return /tw|hk|mo|hant/.test(low) ? 'zh-TW' : 'zh-CN';
 return low.match(/^(en|ja|ko|es|fr|de)(?:-|$)/)?.[1] || 'en';
 };
 
@@ -353,7 +353,7 @@ internalDomMutating = true;
 try { return fn(); } finally {
 if (!prev) safe(() => takeMo(b || (b = getDomBus())));
 internalDomMutating = prev;
-if (pre?.length) Promise.resolve().then(() => !destroyed && (b?.replayRecords ? b.replayRecords(pre) : onRootMutations(pre)));
+if (pre?.length) Promise.resolve().then(() => !destroyed && (b?.replayRecords ? b.replayRecords(pre) : onRootMutations(pre))).catch(() => {});
 }
 };
 
@@ -2038,7 +2038,7 @@ if (destroyed || D.hidden) return;
 const cp = measureCrabClearanceAll(), clList = isCaretOn() ? smoothCaretCtl.measureSnapshot(false, false) : null;
 runGuardedMut(() => { syncComposers({ cp, cl: clList }, false); });
 markRim();
-});
+}).catch(() => {});
 };
 const ROOT_ATTR_FILTER = 'class|dir|hidden|aria-expanded|data-state|data-ag-queued-act|data-selected|data-cascade-id|data-ag-prism|data-ag-cs-theme|data-ag-cs-corners|data-ag-prism-host-i18n|data-ag-prism-mode|data-ag-pp-open|data-ag-prism-wallpaper|data-has-browser-hole|data-has-drawer-browser-hole'.split('|');
 const isHoleA = (an) => an?.charCodeAt(0) === 100 && /^data-has-(?:drawer-)?browser-hole$/.test(an);

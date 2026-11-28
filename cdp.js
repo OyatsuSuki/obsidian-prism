@@ -258,7 +258,7 @@ if (require.main === module) {
   const flagIdx = process.argv.indexOf('--run-relaunch-task');
   if (flagIdx >= 0 && process.argv[flagIdx + 1]) {
     const taskFilePath = path.resolve(String(process.argv[flagIdx + 1]));
-    (async () => {
+    void (async () => {
       try {
         const { resolved } = fsSafe.assertSafeRegularFileSync(taskFilePath, relaunchHelper.RELAUNCH_TASK_MAX_BYTES);
         const raw = fs.readFileSync(resolved, 'utf8').replace(/^\uFEFF/, '');

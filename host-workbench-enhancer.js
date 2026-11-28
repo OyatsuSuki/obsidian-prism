@@ -1808,7 +1808,7 @@ secEl._agOvOpenRaf = rid;
 ovSecAnimRafs.add(rid);
 }
 };
-Promise.resolve().then(() => tryOpen(true));
+Promise.resolve().then(() => tryOpen(true)).catch(() => {});
 return true;
 }
 function schedNonDiffTimer(fn, ms) {

@@ -615,7 +615,7 @@
         const flow = isMotionStandardOrUltra() && !isP();
         const lEl = state.liftoffAt > 0 ? now - state.liftoffAt : -1, inLift = flow && lEl >= 0 && lEl < 520;
         if (state.liftoffAt > 0 && !inLift) state.liftoffAt = 0;
-        const pBefore = state.phase, phase = advancePhase(now, true), pChg = phase !== pBefore;
+        const pBefore = state.phase, phase = advancePhase(now), pChg = phase !== pBefore;
         const dark = isDarkTheme(), spectrum = resolveSpectrum(), da = getHtml()?.getAttribute?.('data-ag-cs-dark-aura') || 'balanced';
         let opt = computeConvAuraOptics(phase, state.phaseAt, now, dark, state.wasRunning, OPTICS_BUF, da);
         if (inLift) {

@@ -2967,7 +2967,7 @@
                   chipMsg = fmtTpl(u.storageReadyTpl || '{0}/{1}:{2}', [st.archivableSubagentCount || 0, fmtMbShort(st.archivableSubagentMb), st.archiveScriptPath]);
                 }
                 setChip(storageChip, 'updated', chipMsg || clipPath);
-                try { if (clipPath) navigator?.clipboard?.writeText?.(clipPath)?.catch?.(() => {}); } catch {}
+                if (clipPath) navigator?.clipboard?.writeText?.(clipPath)?.catch?.(() => {});
               } else if (st.action !== 'storage-detail') {
                 const memSuffix = Number(st.lsMemoryMb) > 0 ? ` · ${fmtTpl(u.storageLsMemTpl || 'LS {0}', [fmtMbShort(st.lsMemoryMb)])}` : '';
                 setChip(
@@ -3369,9 +3369,9 @@
                 dl.download = `obsidian-prism-settings-v${version}.json`;
                 dl.click?.();
                 setTimeout(() => URL.revokeObjectURL(url), 1500);
-              } else win?.navigator?.clipboard?.writeText?.(jsonStr);
+              } else win?.navigator?.clipboard?.writeText?.(jsonStr)?.catch?.(() => {});
             } catch {
-              try { win?.navigator?.clipboard?.writeText?.(jsonStr); } catch {}
+              win?.navigator?.clipboard?.writeText?.(jsonStr)?.catch?.(() => {});
             }
             setCfgStatus(uNow.cfgExportOk || 'OK', 'ok');
           });
