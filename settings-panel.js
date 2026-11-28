@@ -189,6 +189,7 @@
     autoUpdate: S_OFF,
     updateChannel: mkSp(['stable', 'beta']),
     autoArchiveOnExit: S_F,
+    storageGuard: mkSp(['auto', 'off']),
   });
 
   const SCENE_PRESETS = O.freeze({
@@ -1959,12 +1960,13 @@
         }
       }
       const autoExitOn = effVal('autoArchiveOnExit', l) === true;
-      qa(rootEl, 'button[data-ag-cs-auto-archive-exit]').forEach((btn) => {
-        const isOnBtn = ga(btn, 'data-ag-cs-auto-archive-exit') === 'on';
-        const act = isOnBtn === autoExitOn;
+      const sgOff = effVal('storageGuard', l) === 'off';
+      const sgPol = autoExitOn ? 'auto' : sgOff ? 'off' : 'remind';
+      qa(rootEl, 'button[data-ag-cs-storage-policy]').forEach((btn) => {
+        const act = ga(btn, 'data-ag-cs-storage-policy') === sgPol;
         sa(btn, 'aria-pressed', act);
-        if (act) sa(btn, 'data-active', '1');
-        else ra(btn, 'data-active');
+        if (act) { sa(btn, 'data-pressed'); sa(btn, 'data-active', '1'); }
+        else { ra(btn, 'data-pressed'); ra(btn, 'data-active'); }
       });
       for (const [pBtn, m] of dirtyPresets) {
         pBtn.__agAct = m;
@@ -2646,12 +2648,14 @@
           sa(subTabBar, 'role', 'tablist');
           const subTabBtns = [];
           const groupElsById = new Map();
+          let probeStorageRef = null;
           const applySubTab = (sid) => {
             activeSubTab = sid;
             writeStore(STORAGE_SETTINGS_SUBTAB_KEY, sid);
             for (const sb of subTabBtns) sa(sb, 'aria-selected', ga(sb, 'data-ag-cs-subtab') === sid);
             for (const [gid, gel] of groupElsById.entries()) setVis(gel, sid === 'all' || sid === gid);
             if (sid === 'beta' || sid === 'all') try { sec.__prismMountSg?.(); } catch {}
+            if (sid === 'modules' || sid === 'all') try { probeStorageRef?.(); } catch {}
           };
           for (const [sid, slbl] of [
             ['appearance', U('subTabAppearance', 'Appearance')],
@@ -2875,10 +2879,12 @@
           sa(archRestartBtn, 'data-tone', 'amber');
           const restoreBtn = mkB('ag-cs-repo-sync-btn', U('storageRestoreBtn', 'Restore Archive'), 'data-ag-cs-storage-restore');
           sa(restoreBtn, 'data-tone', 'secondary');
-          const autoExitOffBtn = mkB('ag-cs-repo-sync-btn', U('storageAutoExitOff', 'Off'), 'data-ag-cs-auto-archive-exit', 'off');
-          sa(autoExitOffBtn, 'data-tone', 'secondary');
-          const autoExitOnBtn = mkB('ag-cs-repo-sync-btn', U('storageAutoExitOn', 'On'), 'data-ag-cs-auto-archive-exit', 'on');
-          sa(autoExitOnBtn, 'data-tone', 'secondary');
+          const SEG_BTN = 'ag-cs-seg-btn data-[pressed]:bg-secondary data-[pressed]:text-foreground';
+          const autoExitOffBtn = mkB(SEG_BTN, U('storageAutoExitOff', 'Off'), 'data-ag-cs-auto-archive-exit', 'off');
+          sa(autoExitOffBtn, 'data-ag-cs-storage-policy', 'off');
+          const autoExitRemindBtn = mkB(SEG_BTN, 'Remind', 'data-ag-cs-storage-policy', 'remind');
+          const autoExitOnBtn = mkB(SEG_BTN, U('storageAutoExitOn', 'On'), 'data-ag-cs-auto-archive-exit', 'on');
+          sa(autoExitOnBtn, 'data-ag-cs-storage-policy', 'auto');
           const archActionChip = mkEl('span', 'ag-cs-repo-chip', '');
           setVis(archActionChip, false);
           sa(archActionChip, 'data-ag-cs-archive-action-status');
@@ -2960,9 +2966,15 @@
             selectedBatchName = kept; restoreBatchSelect.value = kept; setVis(restoreBatchRow, list.length > 0);
             syncRestoreDesc();
           };
-          const syncAutoExitButtons = (en) => {
-            const on = Boolean(en);
-            runGuardedMut(() => { on ? ra(autoExitOffBtn, 'data-active') : sa(autoExitOffBtn, 'data-active', '1'); on ? sa(autoExitOnBtn, 'data-active', '1') : ra(autoExitOnBtn, 'data-active'); });
+          const syncAutoExitButtons = (en, sg) => {
+            const pol = en ? 'auto' : (sg !== undefined ? (sg === 'off' || sg === false) : resolveSettingRowActiveValue('storageGuard') === 'off') ? 'off' : 'remind';
+            runGuardedMut(() => {
+              for (const [b, p] of [[autoExitOffBtn, 'off'], [autoExitRemindBtn, 'remind'], [autoExitOnBtn, 'auto']]) {
+                const act = pol === p;
+                sa(b, 'aria-pressed', act);
+                if (act) { sa(b, 'data-pressed'); sa(b, 'data-active', '1'); } else { ra(b, 'data-pressed'); ra(b, 'data-active'); }
+              }
+            });
           };
           syncAutoExitButtons(resolveSettingRowActiveValue('autoArchiveOnExit') === true);
 
@@ -2982,7 +2994,9 @@
                 setChip(storageChip, 'error', st.error);
                 return;
               }
-              if (typeof st.autoArchiveOnExit === 'boolean') syncAutoExitButtons(st.autoArchiveOnExit);
+              if (typeof st.autoArchiveOnExit === 'boolean' || typeof st.storageGuard === 'string') {
+                syncAutoExitButtons(typeof st.autoArchiveOnExit === 'boolean' ? st.autoArchiveOnExit : resolveSettingRowActiveValue('autoArchiveOnExit') === true, st.storageGuard);
+              }
               const clipPath = st.clipPath || st.archiveScriptPath || st.restoreScriptPath;
               if (prepared && (st.chipText || clipPath)) {
                 let chipMsg = st.chipText;
@@ -3044,6 +3058,7 @@
               .then((st) => st && applyGoMemView(st))
               .catch(() => {});
           };
+          probeStorageRef = probeStorageSilently;
           const runStorage = (btn, action, payload, onOk, keepDis) => {
             if (storageBusy) return;
             storageBusy = true;
@@ -3091,24 +3106,23 @@
             runGuardedMut(() => syncRestoreDesc());
           });
           onClk(archiveBtn, () => runStorage(archiveBtn, 'prepare-archive', { lang: getLang() }, (st) => st && applyStorageView(st, true)));
-          const toggleAutoExit = (enabled) => {
-            syncAutoExitButtons(enabled);
-            const win = getWin();
-            const repoBridge = win?.__agPrismRepoBridge;
-            const hasRepoBridge = isFn(repoBridge) || isFn(repoBridge?.['storage-auto-exit']) || isFn(repoBridge?.call);
-            const hasSettingBinding = isFn(win?.__agPrismSetting) || isFn(win?.__agClaudeStyleSetting);
-            if (!hasRepoBridge) {
-              try { saveSetting('autoArchiveOnExit', enabled); } catch {}
-              return;
-            }
-            if (!hasSettingBinding) {
-              try { saveSetting('autoArchiveOnExit', enabled); } catch {}
-            }
-            void invokePrismRepoAction('storage-auto-exit', version, { autoArchiveOnExit: enabled }).then((r) => {
-              if (r?.offline && hasSettingBinding) {
-                try { saveSetting('autoArchiveOnExit', enabled); } catch {}
-                return;
-              }
+          const applyStoragePolicy = (pol) => {
+            const enabled = pol === 'auto', sg = pol === 'remind' ? 'auto' : 'off';
+            syncAutoExitButtons(enabled, sg);
+            const win = getWin(), rb = win?.__agPrismRepoBridge;
+            const hasRepo = isFn(rb) || isFn(rb?.['storage-auto-exit']) || isFn(rb?.call), hasBind = isFn(win?.__agPrismSetting) || isFn(win?.__agClaudeStyleSetting);
+            const persistLocal = () => {
+              try {
+                if (typeof applyBatch === 'function') applyBatch({ autoArchiveOnExit: enabled, storageGuard: sg });
+                else { saveSetting('autoArchiveOnExit', enabled); saveSetting('storageGuard', sg); }
+              } catch {}
+            };
+            if (!hasRepo) { persistLocal(); return; }
+            if (!hasBind) persistLocal();
+            const act = pol === 'remind' ? 'storage-guard-mode' : 'storage-auto-exit';
+            const pay = { autoArchiveOnExit: enabled, storageGuard: sg };
+            void invokePrismRepoAction(act, version, pay).then((r) => {
+              if (r?.offline && hasBind) { persistLocal(); return; }
               if (r && r.ok !== false && !r.offline && archActionChip[K_IC]) {
                 const u = uiText(getLang()) || ui;
                 runGuardedMut(() => {
@@ -3118,8 +3132,9 @@
               }
             });
           };
-          onClk(autoExitOffBtn, () => toggleAutoExit(false));
-          onClk(autoExitOnBtn, () => toggleAutoExit(true));
+          onClk(autoExitOffBtn, () => applyStoragePolicy('off'));
+          onClk(autoExitRemindBtn, () => applyStoragePolicy('remind'));
+          onClk(autoExitOnBtn, () => applyStoragePolicy('auto'));
           onClk(archRestartBtn, () => toggleConfirmBox(archConfirmBox));
           onClk(archConfirmCancel, () => runGuardedMut(() => setVis(archConfirmBox, false)));
           onClk(archConfirmOk, () => {
@@ -3169,16 +3184,26 @@
             mkEl('p', 'ag-cs-thought-hint', U('goMemLimitDesc'))
           );
 
-          ap(
-            aboutBox,
-            ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', U('storageHealthTitle', 'DB')), storageChip)),
-            ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-thought-btn-group'), archRestartBtn, restoreBtn, archiveBtn), ap(mkEl('div', 'ag-cs-about-repo-info'), archActionChip)),
-            archConfirmBox,
-            restoreConfirmBox,
-            ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', U('storageAutoExitTitle', 'Auto-Archive')), mkEl('span', 'ag-cs-thought-hint', U('storageAutoExitDesc'))), ap(mkEl('div', 'ag-cs-thought-btn-group'), autoExitOffBtn, autoExitOnBtn)),
-            stWb,
-            goMemBox
-          );
+          const storageCard = mkEl('div', CARD_CLS + ' ag-cs-storage-card');
+          sa(storageCard, 'data-ag-cs-storage-card', '1');
+          const polGrp = ap(mkEl('div', 'ag-cs-seg-group'), autoExitOffBtn, autoExitRemindBtn, autoExitOnBtn);
+          sa(polGrp, 'role', 'group');
+          const polT = mkEl('span', '', U('storageAutoExitTitle', 'Auto-Archive')), polD = mkEl('span', 'whitespace-pre-wrap', U('storageAutoExitDesc'));
+          sa(polT, 'data-k', 't'); sa(polD, 'data-k', 'd');
+          const policyRow = ap(mkEl('div'), ap(mkEl('div', 'py-2'), ap(mkEl('div', 'flex-1'), ap(mkEl('div', 'ag-cs-settings-title-line'), polT), polD), ap(mkEl('div', 'shrink-0'), polGrp)));
+          sa(policyRow, 'data-ag-cs-storage-policy-row', '1');
+          const hlT = mkEl('span', '', U('storageHealthTitle', 'DB')); sa(hlT, 'data-k', 't');
+          const healthRow = ap(mkEl('div'), ap(mkEl('div', 'py-2'), ap(mkEl('div', 'flex-1'), ap(mkEl('div', 'ag-cs-settings-title-line'), hlT)), ap(mkEl('div', 'shrink-0'), storageChip)));
+          const advSum = mkEl('summary', '', 'Advanced'); sa(advSum, 'data-ag-cs-storage-adv-sum', '1');
+          const advDrawer = ap(mkEl('details', 'ag-cs-storage-adv'), advSum, ap(mkEl('div', 'ag-cs-storage-adv-body'), ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-thought-btn-group'), archRestartBtn, restoreBtn, archiveBtn), ap(mkEl('div', 'ag-cs-about-repo-info'), archActionChip)), archConfirmBox, restoreConfirmBox, stWb, goMemBox));
+          sa(advDrawer, 'data-ag-cs-storage-adv', '1');
+          ap(storageCard, policyRow, healthRow, advDrawer);
+          const modGrpEl = groupElsById.get('modules');
+          if (modGrpEl) {
+            const stHead = mkEl('div', 'ag-cs-settings-subhead ag-cs-storage-subhead', U('storageCardTitle', 'Storage'));
+            sa(stHead, 'data-ag-cs-storage-subhead', '1');
+            ap(modGrpEl, stHead, storageCard);
+          } else ap(aboutBox, storageCard);
 
           const creditsGrid = mkEl('div', 'ag-cs-about-credits');
           for (const item of UPSTREAM_CREDITS) {
