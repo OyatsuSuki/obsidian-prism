@@ -82,7 +82,7 @@
       `${RB}[data-active="1"]{border-color:color-mix(in srgb,var(--primary) 48%,var(--ag-cs-border-2));background:color-mix(in srgb,var(--primary) 18%,var(--ag-cs-pill-bg));color:var(--foreground);font-weight:600;}`,
       `${L1} :is(.ag-cs-repo-sync-btn,button[data-ag-cs-repo-sync])[data-tone="amber"],${L2} :is(.ag-cs-repo-sync-btn,button[data-ag-cs-repo-sync])[data-tone="amber"]{color:#92400E;}`,
       `${S} .ag-cs-about-credits-title{font-size:11.5px;font-weight:600;color:var(--muted-foreground);letter-spacing:.015em;}`,
-      `${S} .ag-cs-about-credits{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:7px;margin:0;padding:0;list-style:none;}`,
+      `${S} .ag-cs-about-credits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:0;padding:0;list-style:none;}`,
       `${S} .ag-cs-about-box a[href]{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;box-sizing:border-box;min-width:0;padding:5px 9px;border-radius:var(--ag-cs-r-md);border:1px solid var(--ag-cs-border-1);background:var(--ag-cs-pill-bg);color:var(--link) !important;font-size:11.5px;line-height:16px;font-weight:500;text-decoration:none !important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:var(--_t2);}`,
       `${S} .ag-cs-about-box a[href]:hover{background:var(--ag-cs-hover-wash);border-color:color-mix(in srgb,var(--primary) 38%,var(--ag-cs-border-2));color:var(--foreground) !important;}`,
       `${S} .ag-cs-about-credits a[href]{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:2px;padding:7px 10px;white-space:normal;}`,
@@ -2562,7 +2562,7 @@
               sa(rosterBox, 'data-ag-mascot-roster', '1');
               if (rosterBox.style) {
                 O.assign(rosterBox.style, {
-                  margin: '2px 0 10px',
+                  margin: '0 15px 12px',
                   padding: '8px 10px',
                   borderRadius: '10px',
                   border: '1px solid var(--ag-cs-border, rgba(148,163,184,0.22))',
@@ -2623,6 +2623,7 @@
           let probeStorageRef = null;
           const applySubTab = (sid) => {
             activeSubTab = sid;
+            sa(sec, 'data-ag-cs-active-subtab', sid);
             writeStore(STORAGE_SETTINGS_SUBTAB_KEY, sid);
             for (const sb of subTabBtns) sa(sb, 'aria-selected', ga(sb, 'data-ag-cs-subtab') === sid);
             for (const [gid, gel] of groupElsById.entries()) setVis(gel, sid === 'all' || sid === gid);
@@ -2843,107 +2844,61 @@
               });
           });
 
-          const wbInitUi = getStorageWbUi(lang);
-          const storageChip = mkChip(U('storageHealthIdle', 'DB'), 'data-ag-cs-storage-status');
-          const archiveBtn = mkB('ag-cs-repo-sync-btn', U('storageArchiveBtn', 'Archive'), 'data-ag-cs-storage-archive');
-          sa(archiveBtn, 'data-tone', 'secondary');
-          const archRestartBtn = mkB('ag-cs-repo-sync-btn', U('storageArchiveRestartBtn', 'Archive & Restart'), 'data-ag-cs-archive-restart');
-          sa(archRestartBtn, 'data-tone', 'amber');
-          const restoreBtn = mkB('ag-cs-repo-sync-btn', U('storageRestoreBtn', 'Restore Archive'), 'data-ag-cs-storage-restore');
-          sa(restoreBtn, 'data-tone', 'secondary');
+          const wbInitUi = getStorageWbUi(lang), storageChip = mkChip(U('storageHealthIdle', 'DB'), 'data-ag-cs-storage-status');
+          const mkSB = (lbl, attr, tone = 'secondary') => { const b = mkB('ag-cs-repo-sync-btn', lbl, attr); sa(b, 'data-tone', tone); return b; };
+          const archiveBtn = mkSB(U('storageArchiveBtn', 'Archive'), 'data-ag-cs-storage-archive'), archRestartBtn = mkSB(U('storageArchiveRestartBtn', 'Archive & Restart'), 'data-ag-cs-archive-restart', 'amber'), restoreBtn = mkSB(U('storageRestoreBtn', 'Restore Archive'), 'data-ag-cs-storage-restore');
           const SEG_BTN = 'ag-cs-seg-btn data-[pressed]:bg-secondary data-[pressed]:text-foreground';
-          const autoExitOffBtn = mkB(SEG_BTN, U('storageAutoExitOff', 'Off'), 'data-ag-cs-auto-archive-exit', 'off');
-          sa(autoExitOffBtn, 'data-ag-cs-storage-policy', 'off');
+          const autoExitOffBtn = mkB(SEG_BTN, U('storageAutoExitOff', 'Off'), 'data-ag-cs-auto-archive-exit', 'off'); sa(autoExitOffBtn, 'data-ag-cs-storage-policy', 'off');
           const autoExitRemindBtn = mkB(SEG_BTN, 'Remind', 'data-ag-cs-storage-policy', 'remind');
-          const autoExitOnBtn = mkB(SEG_BTN, U('storageAutoExitOn', 'On'), 'data-ag-cs-auto-archive-exit', 'on');
-          sa(autoExitOnBtn, 'data-ag-cs-storage-policy', 'auto');
-          const archActionChip = mkEl('span', 'ag-cs-repo-chip', '');
-          setVis(archActionChip, false);
-          sa(archActionChip, 'data-ag-cs-archive-action-status');
-          const archConfirmBox = mkEl('div', 'ag-cs-thought-cfg-box');
-          setVis(archConfirmBox, false);
-          sa(archConfirmBox, 'data-ag-cs-archive-restart-box', '1');
-          const archConfirmCancel = mkB('ag-cs-thought-btn', U('uninstallCancelBtn', 'Cancel'), 'data-ag-cs-archive-restart-cancel');
-          const archConfirmOk = mkB('ag-cs-thought-btn', U('storageArchiveRestartConfirmBtn', 'Confirm & Restart'), 'data-ag-cs-archive-restart-confirm');
-          ap(
-            archConfirmBox,
-            mkEl('p', 'ag-cs-thought-hint', U('storageArchiveRestartConfirmDesc')),
-            ap(mkEl('div', 'ag-cs-thought-actions'), ap(mkEl('div', 'ag-cs-thought-btn-group'), archConfirmCancel, archConfirmOk))
-          );
+          const autoExitOnBtn = mkB(SEG_BTN, U('storageAutoExitOn', 'On'), 'data-ag-cs-auto-archive-exit', 'on'); sa(autoExitOnBtn, 'data-ag-cs-storage-policy', 'auto');
+          const archActionChip = mkEl('span', 'ag-cs-repo-chip', ''); setVis(archActionChip, false); sa(archActionChip, 'data-ag-cs-archive-action-status');
+          const archConfirmBox = mkEl('div', 'ag-cs-thought-cfg-box'); setVis(archConfirmBox, false); sa(archConfirmBox, 'data-ag-cs-archive-restart-box', '1');
+          const archConfirmCancel = mkB('ag-cs-thought-btn', U('uninstallCancelBtn', 'Cancel'), 'data-ag-cs-archive-restart-cancel'), archConfirmOk = mkB('ag-cs-thought-btn', U('storageArchiveRestartConfirmBtn', 'Confirm & Restart'), 'data-ag-cs-archive-restart-confirm');
+          ap(archConfirmBox, mkEl('p', 'ag-cs-thought-hint', U('storageArchiveRestartConfirmDesc')), ap(mkEl('div', 'ag-cs-thought-actions'), ap(mkEl('div', 'ag-cs-thought-btn-group'), archConfirmCancel, archConfirmOk)));
 
-          const restoreConfirmBox = mkEl('div', 'ag-cs-thought-cfg-box');
-          setVis(restoreConfirmBox, false);
-          sa(restoreConfirmBox, 'data-ag-cs-storage-restore-box', '1');
-          const restoreBatchSelect = mkEl('select', 'ag-cs-home-ws-select');
-          sa(restoreBatchSelect, 'data-ag-cs-storage-batch-select', '1');
-          const restoreBatchRow = ap(
-            mkEl('div', 'ag-cs-about-repo-row'),
-            mkEl('span', 'ag-cs-thought-hint', wbInitUi.batchSelectLabel),
-            restoreBatchSelect
-          );
-          setVis(restoreBatchRow, false);
+          const restoreConfirmBox = mkEl('div', 'ag-cs-thought-cfg-box'); setVis(restoreConfirmBox, false); sa(restoreConfirmBox, 'data-ag-cs-storage-restore-box', '1');
+          const restoreBatchSelect = mkEl('select', 'ag-cs-home-ws-select'); sa(restoreBatchSelect, 'data-ag-cs-storage-batch-select', '1');
+          const restoreBatchRow = ap(mkEl('div', 'ag-cs-about-repo-row'), mkEl('span', 'ag-cs-thought-hint', wbInitUi.batchSelectLabel), restoreBatchSelect); setVis(restoreBatchRow, false);
           const restoreDescEl = mkEl('p', 'ag-cs-thought-hint', U('storageRestoreEmpty'));
-          const restoreCancel = mkB('ag-cs-thought-btn', U('uninstallCancelBtn', 'Cancel'), 'data-ag-cs-storage-restore-cancel');
-          const restoreScriptBtn = mkB('ag-cs-thought-btn', wbInitUi.restoreScriptBtn, 'data-ag-cs-storage-res');
-          restoreScriptBtn.disabled = true;
-          const restoreConfirmOk = mkB('ag-cs-thought-btn', U('storageRestoreConfirmBtn', 'Confirm Restore'), 'data-ag-cs-storage-restore-confirm');
-          restoreConfirmOk.disabled = true;
-          ap(
-            restoreConfirmBox,
-            restoreBatchRow,
-            restoreDescEl,
-            ap(mkEl('div', 'ag-cs-thought-actions'), ap(mkEl('div', 'ag-cs-thought-btn-group'), restoreCancel, restoreScriptBtn, restoreConfirmOk))
-          );
+          const restoreCancel = mkB('ag-cs-thought-btn', U('uninstallCancelBtn', 'Cancel'), 'data-ag-cs-storage-restore-cancel'), restoreScriptBtn = mkB('ag-cs-thought-btn', wbInitUi.restoreScriptBtn, 'data-ag-cs-storage-res'), restoreConfirmOk = mkB('ag-cs-thought-btn', U('storageRestoreConfirmBtn', 'Confirm Restore'), 'data-ag-cs-storage-restore-confirm');
+          restoreScriptBtn.disabled = restoreConfirmOk.disabled = true;
+          ap(restoreConfirmBox, restoreBatchRow, restoreDescEl, ap(mkEl('div', 'ag-cs-thought-actions'), ap(mkEl('div', 'ag-cs-thought-btn-group'), restoreCancel, restoreScriptBtn, restoreConfirmOk)));
 
-          // 存储明细与归档工作台抽屉
-          const stWb = mkEl('details', 'ag-cs-thought-cfg-box');
-          sa(stWb, 'data-ag-cs-storage-wb', '1');
+          const stWb = mkEl('details', 'ag-cs-thought-cfg-box'); sa(stWb, 'data-ag-cs-storage-wb', '1');
           const stSum = mkEl('summary', '', wbInitUi.summary), stPre = mkEl('pre', 'ag-cs-license-pre', ''); sa(stPre, 'data-ag-cs-storage-detail', '1');
-          const stOldBtn = mkB('ag-cs-repo-sync-btn', wbInitUi.oldMainBtn, 'data-ag-cs-storage-old'), stRefBtn = mkB('ag-cs-repo-sync-btn', wbInitUi.refreshBtn, 'data-ag-cs-storage-ref');
-          sa(stOldBtn, 'data-tone', 'secondary'); sa(stRefBtn, 'data-tone', 'secondary');
+          const stOldBtn = mkSB(wbInitUi.oldMainBtn, 'data-ag-cs-storage-old'), stRefBtn = mkSB(wbInitUi.refreshBtn, 'data-ag-cs-storage-ref');
           const oldMainConfirmBox = mkEl('div', 'ag-cs-thought-cfg-box'); setVis(oldMainConfirmBox, false); sa(oldMainConfirmBox, 'data-ag-cs-storage-old-box', '1');
           const oldMainConfirmCancel = mkB('ag-cs-thought-btn', U('uninstallCancelBtn', 'Cancel'), 'data-ag-cs-storage-old-cancel'), oldMainConfirmOk = mkB('ag-cs-thought-btn', wbInitUi.oldMainConfirmBtn, 'data-ag-cs-storage-old-confirm');
           ap(oldMainConfirmBox, mkEl('p', 'ag-cs-thought-hint', wbInitUi.oldMainConfirmDesc), ap(mkEl('div', 'ag-cs-thought-actions'), ap(mkEl('div', 'ag-cs-thought-btn-group'), oldMainConfirmCancel, oldMainConfirmOk)));
           ap(stWb, stSum, stPre, ap(mkEl('div', 'ag-cs-about-repo-row'), ap(mkEl('div', 'ag-cs-thought-btn-group'), stOldBtn, stRefBtn)), oldMainConfirmBox);
 
-          const goMemChip = mkChip(U('goMemLimitUnset', 'Not set'), 'data-ag-cs-gomemlimit-status'), goMemSel = mkEl('select', 'ag-cs-home-ws-select');
-          sa(goMemSel, 'data-ag-cs-gomemlimit-select', '1');
+          const goMemChip = mkChip(U('goMemLimitUnset', 'Not set'), 'data-ag-cs-gomemlimit-status'), goMemSel = mkEl('select', 'ag-cs-home-ws-select'); sa(goMemSel, 'data-ag-cs-gomemlimit-select', '1');
           for (const pv of ['2GiB', '2500MiB', '3GiB', '4GiB']) { const opt = mkEl('option', '', pv === '2GiB' ? '2GiB ★' : pv); opt.value = pv; ap(goMemSel, opt); }
           goMemSel.value = '2GiB';
-          const goMemApplyBtn = mkB('ag-cs-repo-sync-btn', U('goMemLimitApplyBtn', 'Apply'), 'data-ag-cs-gomemlimit-apply'), goMemClearBtn = mkB('ag-cs-repo-sync-btn', U('goMemLimitClearBtn', 'Clear'), 'data-ag-cs-gomemlimit-clear');
-          sa(goMemClearBtn, 'data-tone', 'secondary');
+          const goMemApplyBtn = mkB('ag-cs-repo-sync-btn', U('goMemLimitApplyBtn', 'Apply'), 'data-ag-cs-gomemlimit-apply'), goMemClearBtn = mkSB(U('goMemLimitClearBtn', 'Clear'), 'data-ag-cs-gomemlimit-clear');
 
           let storageBusy = false, goMemBusy = false, detailLoaded = false, selectedBatchName = '', cachedBatches = [];
           const fmtMbShort = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
-          const toggleConfirmBox = (targetBox) => {
-            const boxes = [archConfirmBox, restoreConfirmBox, oldMainConfirmBox], shouldOpen = Boolean(targetBox && targetBox.hidden);
-            runGuardedMut(() => { for (const box of boxes) setVis(box, box === targetBox ? shouldOpen : false); });
-            return shouldOpen;
-          };
+          const toggleConfirmBox = (t) => { const bs = [archConfirmBox, restoreConfirmBox, oldMainConfirmBox], o = Boolean(t && t.hidden); runGuardedMut(() => { for (const b of bs) setVis(b, b === t ? o : false); }); return o; };
           const syncRestoreDesc = () => {
             const uNow = uiText(getLang()) || ui, wl = getStorageWbUi(getLang()), hasSel = Boolean(selectedBatchName);
             restoreDescEl[K_TC] = hasSel ? fmtTpl(wl.restoreSelectedDescTpl || uNow.storageRestoreConfirmDesc || '{0}', [selectedBatchName]) : (uNow.storageRestoreEmpty || 'No archive batches yet');
-            restoreConfirmOk.disabled = !hasSel; restoreScriptBtn.disabled = !hasSel;
+            restoreConfirmOk.disabled = restoreScriptBtn.disabled = !hasSel;
           };
           const syncRestoreBatches = (batches, latestBatch) => {
             const list = [];
             if (isArr(batches)) for (const b of batches) if (b && typeof b.batchName === 'string' && b.batchName) list.push(b);
             if (!list.length && latestBatch && typeof latestBatch.batchName === 'string' && latestBatch.batchName) list.push(latestBatch);
             cachedBatches = list; const prevSel = selectedBatchName; restoreBatchSelect[K_TC] = '';
-            for (const b of list) {
-              const opt = mkEl('option', '', b.movedCount !== undefined || b.movedMb !== undefined ? `${b.batchName} (${b.movedCount || 0}/${fmtMbShort(b.movedMb)})` : b.batchName);
-              opt.value = b.batchName; ap(restoreBatchSelect, opt);
-            }
+            for (const b of list) { const opt = mkEl('option', '', b.movedCount !== undefined || b.movedMb !== undefined ? `${b.batchName} (${b.movedCount || 0}/${fmtMbShort(b.movedMb)})` : b.batchName); opt.value = b.batchName; ap(restoreBatchSelect, opt); }
             const kept = list.length ? (list.some((b) => b.batchName === prevSel) ? prevSel : list[0].batchName) : '';
-            selectedBatchName = kept; restoreBatchSelect.value = kept; setVis(restoreBatchRow, list.length > 0);
-            syncRestoreDesc();
+            selectedBatchName = kept; restoreBatchSelect.value = kept; setVis(restoreBatchRow, list.length > 0); syncRestoreDesc();
           };
           const syncAutoExitButtons = (en, sg) => {
             const pol = en ? 'auto' : (sg !== undefined ? (sg === 'off' || sg === false) : resolveSettingRowActiveValue('storageGuard') === 'off') ? 'off' : 'remind';
             runGuardedMut(() => {
               for (const [b, p] of [[autoExitOffBtn, 'off'], [autoExitRemindBtn, 'remind'], [autoExitOnBtn, 'auto']]) {
-                const act = pol === p;
-                sa(b, 'aria-pressed', act);
+                const act = pol === p; sa(b, 'aria-pressed', act);
                 if (act) { sa(b, 'data-pressed'); sa(b, 'data-active', '1'); } else { ra(b, 'data-pressed'); ra(b, 'data-active'); }
               }
             });
@@ -2952,50 +2907,23 @@
 
           const applyStorageView = (st, prepared) => {
             if (!storageChip[K_IC] || !st || st.offline || st.timeout) return;
-            const u = uiText(getLang()) || ui;
-            const wl = getStorageWbUi(getLang());
+            const u = uiText(getLang()) || ui, wl = getStorageWbUi(getLang());
             runGuardedMut(() => {
-              if (typeof st.detailText === 'string') {
-                stPre[K_TC] = st.detailText;
-                detailLoaded = true;
-              }
-              if (isArr(st.batches) || st.latestBatch) {
-                syncRestoreBatches(st.batches, st.latestBatch);
-              }
-              if (st.ok === false && st.error) {
-                setChip(storageChip, 'error', st.error);
-                return;
-              }
-              if (typeof st.autoArchiveOnExit === 'boolean' || typeof st.storageGuard === 'string') {
-                syncAutoExitButtons(typeof st.autoArchiveOnExit === 'boolean' ? st.autoArchiveOnExit : resolveSettingRowActiveValue('autoArchiveOnExit') === true, st.storageGuard);
-              }
+              if (typeof st.detailText === 'string') { stPre[K_TC] = st.detailText; detailLoaded = true; }
+              if (isArr(st.batches) || st.latestBatch) syncRestoreBatches(st.batches, st.latestBatch);
+              if (st.ok === false && st.error) { setChip(storageChip, 'error', st.error); return; }
+              if (typeof st.autoArchiveOnExit === 'boolean' || typeof st.storageGuard === 'string') syncAutoExitButtons(typeof st.autoArchiveOnExit === 'boolean' ? st.autoArchiveOnExit : resolveSettingRowActiveValue('autoArchiveOnExit') === true, st.storageGuard);
               const clipPath = st.clipPath || st.archiveScriptPath || st.restoreScriptPath;
               if (prepared && (st.chipText || clipPath)) {
                 let chipMsg = st.chipText;
-                if (!chipMsg && st.mode === 'subagents+old-main' && st.archiveScriptPath) {
-                  const totalCnt = (st.archivableSubagentCount || 0) + (st.archivableOldMainCount || 0);
-                  const totalMb = (Number(st.archivableSubagentMb) || 0) + (Number(st.archivableOldMainMb) || 0);
-                  chipMsg = fmtTpl(wl.oldMainReadyTpl || '{0}/{1}:{2}', [totalCnt, fmtMbShort(totalMb), st.archiveScriptPath]);
-                } else if (!chipMsg && st.action === 'prepare-restore' && st.restoreScriptPath) {
-                  chipMsg = fmtTpl(wl.restoreScriptReadyTpl || '{0}:{1}', [st.batchName || selectedBatchName || 'latest', st.restoreScriptPath]);
-                } else if (!chipMsg && st.archiveScriptPath) {
-                  chipMsg = fmtTpl(u.storageReadyTpl || '{0}/{1}:{2}', [st.archivableSubagentCount || 0, fmtMbShort(st.archivableSubagentMb), st.archiveScriptPath]);
-                }
+                if (!chipMsg && st.mode === 'subagents+old-main' && st.archiveScriptPath) chipMsg = fmtTpl(wl.oldMainReadyTpl || '{0}/{1}:{2}', [(st.archivableSubagentCount || 0) + (st.archivableOldMainCount || 0), fmtMbShort((Number(st.archivableSubagentMb) || 0) + (Number(st.archivableOldMainMb) || 0)), st.archiveScriptPath]);
+                else if (!chipMsg && st.action === 'prepare-restore' && st.restoreScriptPath) chipMsg = fmtTpl(wl.restoreScriptReadyTpl || '{0}:{1}', [st.batchName || selectedBatchName || 'latest', st.restoreScriptPath]);
+                else if (!chipMsg && st.archiveScriptPath) chipMsg = fmtTpl(u.storageReadyTpl || '{0}/{1}:{2}', [st.archivableSubagentCount || 0, fmtMbShort(st.archivableSubagentMb), st.archiveScriptPath]);
                 setChip(storageChip, 'updated', chipMsg || clipPath);
                 try { if (clipPath) navigator?.clipboard?.writeText?.(clipPath)?.catch?.(() => {}); } catch {}
               } else if (st.action !== 'storage-detail') {
                 const memSuffix = Number(st.lsMemoryMb) > 0 ? ` · ${fmtTpl(u.storageLsMemTpl || 'LS {0}', [fmtMbShort(st.lsMemoryMb)])}` : '';
-                setChip(
-                  storageChip,
-                  st.warn ? 'warn' : 'ok',
-                  fmtTpl(u.storageSummaryTpl || '{0}({1}/{2}/{3}){4}', [
-                    fmtMbShort(st.totalMb),
-                    st.mainCount || 0,
-                    st.subagentCount || 0,
-                    fmtMbShort(st.subagentMb),
-                    st.warn ? u.storageWarn || '!' : u.storageOk || 'OK',
-                  ]) + memSuffix
-                );
+                setChip(storageChip, st.warn ? 'warn' : 'ok', fmtTpl(u.storageSummaryTpl || '{0}({1}/{2}/{3}){4}', [fmtMbShort(st.totalMb), st.mainCount || 0, st.subagentCount || 0, fmtMbShort(st.subagentMb), st.warn ? u.storageWarn || '!' : u.storageOk || 'OK']) + memSuffix);
               }
             });
           };
@@ -3003,117 +2931,51 @@
             if (!goMemChip[K_IC] || !st || st.offline || st.timeout) return;
             const u = uiText(getLang()) || ui;
             runGuardedMut(() => {
-              if (st.ok === false && st.error) {
-                setChip(goMemChip, 'error', st.error);
-                return;
-              }
-              if (st.appliedValue) {
-                setChip(goMemChip, 'updated', fmtTpl(u.goMemLimitAppliedTpl || 'GOMEMLIMIT={0}', [st.appliedValue]));
-                goMemSel.value = st.appliedValue;
-              } else if (st.cleared) {
-                setChip(goMemChip, 'ok', u.goMemLimitCleared || 'Cleared');
-              } else if (st.configured && st.currentValue) {
-                const note = st.restartRequired ? ` ${u.goMemLimitRestartNote || ''}` : '';
-                setChip(goMemChip, 'ok', fmtTpl(u.goMemLimitActiveTpl || '{0}', [st.currentValue]) + note);
-                if (['2GiB', '2500MiB', '3GiB', '4GiB'].includes(st.currentValue)) goMemSel.value = st.currentValue;
-              } else {
-                setChip(goMemChip, 'idle', u.goMemLimitUnset || 'Not set');
-              }
+              if (st.ok === false && st.error) { setChip(goMemChip, 'error', st.error); return; }
+              if (st.appliedValue) { setChip(goMemChip, 'updated', fmtTpl(u.goMemLimitAppliedTpl || 'GOMEMLIMIT={0}', [st.appliedValue])); goMemSel.value = st.appliedValue; }
+              else if (st.cleared) setChip(goMemChip, 'ok', u.goMemLimitCleared || 'Cleared');
+              else if (st.configured && st.currentValue) { setChip(goMemChip, 'ok', fmtTpl(u.goMemLimitActiveTpl || '{0}', [st.currentValue]) + (st.restartRequired ? ` ${u.goMemLimitRestartNote || ''}` : '')); if (['2GiB', '2500MiB', '3GiB', '4GiB'].includes(st.currentValue)) goMemSel.value = st.currentValue; }
+              else setChip(goMemChip, 'idle', u.goMemLimitUnset || 'Not set');
             });
           };
           const probeStorageSilently = () => {
             if (storageBusy) return;
-            void invokePrismRepoAction('storage-health', version, { lang: getLang() })
-              .then((st) => st && applyStorageView(st, false))
-              .catch((err) => applyStorageView({ ok: false, error: String(err?.message || err) }, false));
-            void invokePrismRepoAction('gomemlimit-status', version)
-              .then((st) => st && applyGoMemView(st))
-              .catch(() => {});
+            void invokePrismRepoAction('storage-health', version, { lang: getLang() }).then((st) => st && applyStorageView(st, false)).catch((e) => applyStorageView({ ok: false, error: String(e?.message || e) }, false));
+            void invokePrismRepoAction('gomemlimit-status', version).then((st) => st && applyGoMemView(st)).catch(() => {});
           };
           probeStorageRef = probeStorageSilently;
           const loadStorageDetail = (force) => {
             if (storageBusy) return;
             storageBusy = true;
             const wl = getStorageWbUi(getLang());
-            runGuardedMut(() => {
-              stRefBtn.disabled = true;
-              if (!detailLoaded) stPre[K_TC] = wl.loading;
-            });
-            void invokePrismRepoAction('storage-detail', version, { lang: getLang(), ...(force ? { force: true } : null) })
-              .then((st) => st && applyStorageView(st, false))
-              .catch((err) => applyStorageView({ ok: false, error: String(err?.message || err) }, false))
-              .finally(() => {
-                storageBusy = false;
-                runGuardedMut(() => { if (stRefBtn[K_IC]) stRefBtn.disabled = false; });
-              });
+            runGuardedMut(() => { stRefBtn.disabled = true; if (!detailLoaded) stPre[K_TC] = wl.loading; });
+            void invokePrismRepoAction('storage-detail', version, { lang: getLang(), ...(force ? { force: true } : null) }).then((st) => st && applyStorageView(st, false)).catch((e) => applyStorageView({ ok: false, error: String(e?.message || e) }, false)).finally(() => { storageBusy = false; runGuardedMut(() => { if (stRefBtn[K_IC]) stRefBtn.disabled = false; }); });
           };
-          on(stWb, 'toggle', () => {
-            if (stWb.open && !detailLoaded) loadStorageDetail(false);
-          });
+          on(stWb, 'toggle', () => { if (stWb.open && !detailLoaded) loadStorageDetail(false); });
           onClk(stRefBtn, () => loadStorageDetail(true));
           onClk(stOldBtn, () => { toggleConfirmBox(oldMainConfirmBox); });
           onClk(oldMainConfirmCancel, () => runGuardedMut(() => setVis(oldMainConfirmBox, false)));
           onClk(oldMainConfirmOk, () => {
             if (storageBusy) return;
-            storageBusy = true;
-            runGuardedMut(() => { oldMainConfirmOk.disabled = true; });
-            void invokePrismRepoAction('prepare-archive', version, {
-              mode: 'subagents+old-main',
-              oldMain: true,
-              confirm: true,
-              lang: getLang(),
-            })
-              .then((st) => {
-                if (!st) return;
-                applyStorageView(st, true);
-                if (st.ok !== false) runGuardedMut(() => setVis(oldMainConfirmBox, false));
-              })
-              .catch((err) => applyStorageView({ ok: false, error: String(err?.message || err) }, false))
-              .finally(() => {
-                storageBusy = false;
-                runGuardedMut(() => { if (oldMainConfirmOk[K_IC]) oldMainConfirmOk.disabled = false; });
-              });
+            storageBusy = true; runGuardedMut(() => { oldMainConfirmOk.disabled = true; });
+            void invokePrismRepoAction('prepare-archive', version, { mode: 'subagents+old-main', oldMain: true, confirm: true, lang: getLang() }).then((st) => { if (!st) return; applyStorageView(st, true); if (st.ok !== false) runGuardedMut(() => setVis(oldMainConfirmBox, false)); }).catch((e) => applyStorageView({ ok: false, error: String(e?.message || e) }, false)).finally(() => { storageBusy = false; runGuardedMut(() => { if (oldMainConfirmOk[K_IC]) oldMainConfirmOk.disabled = false; }); });
           });
-          on(restoreBatchSelect, 'change', () => {
-            selectedBatchName = restoreBatchSelect.value || '';
-            runGuardedMut(() => syncRestoreDesc());
-          });
+          on(restoreBatchSelect, 'change', () => { selectedBatchName = restoreBatchSelect.value || ''; runGuardedMut(() => syncRestoreDesc()); });
           onClk(archiveBtn, () => {
             if (storageBusy) return;
-            storageBusy = true;
-            runGuardedMut(() => { archiveBtn.disabled = true; });
-            void invokePrismRepoAction('prepare-archive', version, { lang: getLang() })
-              .then((st) => st && applyStorageView(st, true))
-              .catch((err) => applyStorageView({ ok: false, error: String(err?.message || err) }, false))
-              .finally(() => {
-                storageBusy = false;
-                runGuardedMut(() => { if (archiveBtn[K_IC]) archiveBtn.disabled = false; });
-              });
+            storageBusy = true; runGuardedMut(() => { archiveBtn.disabled = true; });
+            void invokePrismRepoAction('prepare-archive', version, { lang: getLang() }).then((st) => st && applyStorageView(st, true)).catch((e) => applyStorageView({ ok: false, error: String(e?.message || e) }, false)).finally(() => { storageBusy = false; runGuardedMut(() => { if (archiveBtn[K_IC]) archiveBtn.disabled = false; }); });
           });
           const applyStoragePolicy = (pol) => {
             const enabled = pol === 'auto', sg = pol === 'remind' ? 'auto' : 'off';
             syncAutoExitButtons(enabled, sg);
-            const win = getWin(), rb = win?.__agPrismRepoBridge;
-            const hasRepo = isFn(rb) || isFn(rb?.['storage-auto-exit']) || isFn(rb?.call), hasBind = isFn(win?.__agPrismSetting) || isFn(win?.__agClaudeStyleSetting);
-            const persistLocal = () => {
-              try {
-                if (typeof applyBatch === 'function') applyBatch({ autoArchiveOnExit: enabled, storageGuard: sg });
-                else { saveSetting('autoArchiveOnExit', enabled); saveSetting('storageGuard', sg); }
-              } catch {}
-            };
+            const win = getWin(), rb = win?.__agPrismRepoBridge, hasRepo = isFn(rb) || isFn(rb?.['storage-auto-exit']) || isFn(rb?.call), hasBind = isFn(win?.__agPrismSetting) || isFn(win?.__agClaudeStyleSetting);
+            const persistLocal = () => { try { if (typeof applyBatch === 'function') applyBatch({ autoArchiveOnExit: enabled, storageGuard: sg }); else { saveSetting('autoArchiveOnExit', enabled); saveSetting('storageGuard', sg); } } catch {} };
             if (!hasRepo) { persistLocal(); return; }
             if (!hasBind) persistLocal();
-            const act = pol === 'remind' ? 'storage-guard-mode' : 'storage-auto-exit';
-            const pay = { autoArchiveOnExit: enabled, storageGuard: sg };
-            void invokePrismRepoAction(act, version, pay).then((r) => {
+            void invokePrismRepoAction(pol === 'remind' ? 'storage-guard-mode' : 'storage-auto-exit', version, { autoArchiveOnExit: enabled, storageGuard: sg }).then((r) => {
               if (r?.offline && hasBind) { persistLocal(); return; }
-              if (r && r.ok !== false && !r.offline && archActionChip[K_IC]) {
-                const u = uiText(getLang()) || ui;
-                runGuardedMut(() => {
-                  setVis(archActionChip, true);
-                  setChip(archActionChip, 'ok', enabled ? u.storageAutoExitEnabledMsg || 'On' : u.storageAutoExitOff || 'Off');
-                });
-              }
+              if (r && r.ok !== false && !r.offline && archActionChip[K_IC]) { const u = uiText(getLang()) || ui; runGuardedMut(() => { setVis(archActionChip, true); setChip(archActionChip, 'ok', enabled ? u.storageAutoExitEnabledMsg || 'On' : u.storageAutoExitOff || 'Off'); }); }
             });
           };
           onClk(autoExitOffBtn, () => applyStoragePolicy('off'));
@@ -3125,29 +2987,12 @@
             if (storageBusy) return;
             storageBusy = true;
             const u = uiText(getLang()) || ui;
-            runGuardedMut(() => {
-              archConfirmOk.disabled = true;
-              setVis(archActionChip, true);
-              setChip(archActionChip, 'idle', u.storageArchiveRestartRunning || '...');
-            });
-            void invokePrismRepoAction('archive-and-restart', version, { confirm: true })
-              .then((r) => {
-                if (!archActionChip[K_IC]) return;
-                const uNow = uiText(getLang()) || ui;
-                runGuardedMut(() => {
-                  setVis(archActionChip, true);
-                  if (r && r.ok) {
-                    setChip(archActionChip, 'updated', uNow.storageArchiveRestartScheduled || 'OK');
-                    setVis(archConfirmBox, false);
-                  } else {
-                    setChip(archActionChip, 'error', r?.code === 'HOST_BUSY' ? (uNow.storageGuardBusyMsg || r.error) : (r?.error || 'Err'));
-                  }
-                });
-              })
-              .finally(() => {
-                storageBusy = false;
-                runGuardedMut(() => { if (archConfirmOk[K_IC]) archConfirmOk.disabled = false; });
-              });
+            runGuardedMut(() => { archConfirmOk.disabled = true; setVis(archActionChip, true); setChip(archActionChip, 'idle', u.storageArchiveRestartRunning || '...'); });
+            void invokePrismRepoAction('archive-and-restart', version, { confirm: true }).then((r) => {
+              if (!archActionChip[K_IC]) return;
+              const uNow = uiText(getLang()) || ui;
+              runGuardedMut(() => { setVis(archActionChip, true); if (r && r.ok) { setChip(archActionChip, 'updated', uNow.storageArchiveRestartScheduled || 'OK'); setVis(archConfirmBox, false); } else setChip(archActionChip, 'error', r?.code === 'HOST_BUSY' ? (uNow.storageGuardBusyMsg || r.error) : (r?.error || 'Err')); });
+            }).finally(() => { storageBusy = false; runGuardedMut(() => { if (archConfirmOk[K_IC]) archConfirmOk.disabled = false; }); });
           });
           onClk(restoreBtn, () => {
             const opened = toggleConfirmBox(restoreConfirmBox);
