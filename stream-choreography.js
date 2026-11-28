@@ -270,8 +270,34 @@
       return id;
     };
 
+    let pV = null, pLV = null, pRo = null, pTm = 0, pEnd = 0, pOff = null, pUM = false;
+    const vpMax = (v) => M.max(0, (v?.scrollHeight || 0) - (v?.clientHeight || 0));
+    const isConvEntryPinActive = (v) => Boolean(pV && (!v || pV === v) && !pUM && !isDestroyed());
+    const clrPin = () => { pTm = cT(pTm); T(() => { pRo?.disconnect(); pOff?.(); }); pRo = pOff = pV = null; pEnd = 0; };
+    const pinB = (v) => { const m = vpMax(v); if (v && isConn(v) && !pUM && !isDestroyed() && (v.scrollTop || 0) < m - 1) v.scrollTop = m; };
+    const armQ = (ms = 320) => {
+      if (!isConvEntryPinActive()) return;
+      pTm = cT(pTm);
+      const r = pEnd - nowOf();
+      if (r <= 0) return clrPin();
+      pTm = ST(() => { pTm = 0; if (isConvEntryPinActive() && unfoldQueue.length && nowOf() < pEnd) armQ(240); else clrPin(); }, M.min(ms, M.max(16, M.round(r))));
+    };
+    const armConvEntryBottomPin = (c) => {
+      clrPin();
+      const v = c ? (ga(c, A_TID) === 'autoscroll-viewport' ? c : qs(c, S_VP)) : null;
+      if (!v || !isConn(v) || isDestroyed()) return false;
+      const m = vpMax(v), st = v.scrollTop || 0;
+      if (m > 240 && st > 40 && m - st > 220) return false;
+      pV = pLV = v; pUM = false; pEnd = nowOf() + 1400;
+      const ab = () => { pUM = true; clrPin(); }, setEv = (fn, op) => { for (const e of ['wheel', 'pointerdown', 'touchstart']) v[fn]?.(e, ab, op); };
+      setEv('addEventListener', { passive: true, once: true }); pOff = () => setEv('removeEventListener');
+      if (typeof ResizeObserver === 'function') pRo = T(() => { const o = new ResizeObserver(() => { if (!isConvEntryPinActive() || !isConn(pV)) clrPin(); else { pinB(pV); armQ(260); } }); o.observe(v.firstElementChild || v); return o; }) || null;
+      pinB(v); rAF(() => { if (isConvEntryPinActive(v)) pinB(v); }); armQ(680);
+      return true;
+    };
+
     const clearTransientTimers = () => {
-      convEntrySeq++; convSwapSeq++;
+      convEntrySeq++; convSwapSeq++; clrPin();
       convEntryTimer = cT(convEntryTimer); convEntryRaf = cAF(convEntryRaf);
       wfClickTimer = cT(wfClickTimer); sweepTimer = cT(sweepTimer); runHoldTimer = cT(runHoldTimer);
       convSwapExitTm = cT(convSwapExitTm); convDipEl = null; sentBubbleUntil = 0;
@@ -281,7 +307,7 @@
       transientTimers.clear();
     };
     const cancelDeferredHydration = () => {
-      convEntrySeq++;
+      convEntrySeq++; clrPin();
       convEntryTimer = cT(convEntryTimer); convEntryRaf = cAF(convEntryRaf);
       hydrateRaf = cAF(hydrateRaf); unfoldRaf = cAF(unfoldRaf);
       sparkQueue = []; iconQueue = []; unfoldQueue = [];
@@ -362,15 +388,37 @@
 
     const clearWorkedForAutoUnfoldAttrs = () => { const d = docOf(); raAll(d, A_AU); raAll(d, A_OO); };
 
-    const clickClosed = (cb) => {
-      if (!cb || !isConn(cb) || ga(cb, A_EXP) !== 'false' || !isF(cb.click)) return false;
-      T(() => cb.click());
-      return true;
+    const clkG = (bs) => {
+      if (!bs?.length) return;
+      const sn = new Map();
+      for (const b of bs) {
+        if (!b || !isConn(b) || ga(b, A_EXP) !== 'false' || !isF(b.click)) continue;
+        const v = closestOf(b, S_VP);
+        if (v && isConn(v)) {
+          let s = sn.get(v);
+          if (!s) { const pm = vpMax(v), pt = v.scrollTop || 0; s = { pm, pt, pin: isConvEntryPinActive(v) || pm - pt <= 140, vr: rectOf(v), ab: 0 }; sn.set(v, s); }
+          const br = rectOf(b);
+          if (s.vr?.height > 0 && br && br.top < s.vr.top + s.vr.height * 0.45) s.ab++;
+        }
+        T(() => b.click());
+      }
+      if (!sn.size) return;
+      const rst = () => {
+        if (isDestroyed()) return;
+        for (const [v, s] of sn) if (isConn(v)) {
+          const nm = vpMax(v), dl = nm - s.pm;
+          if (s.pin && !(pUM && pLV === v)) { if ((v.scrollTop || 0) < nm - 1) v.scrollTop = nm; if (isConvEntryPinActive(v)) armQ(260); }
+          else if (dl > 0 && s.ab > 0) v.scrollTop = s.pt + dl;
+        }
+      };
+      rst(); rAF(rst);
     };
     const pumpUnfoldQueue = () => {
       unfoldRaf = 0;
       if (isDestroyed() || !unfoldQueue.length) { unfoldQueue = []; return; }
-      for (let b = 2; unfoldQueue.length && b > 0;) if (clickClosed(unfoldQueue.pop())) b--;
+      const b = [];
+      while (unfoldQueue.length && b.length < 2) { const c = unfoldQueue.pop(); if (c && isConn(c) && ga(c, A_EXP) === 'false' && isF(c.click)) b.push(c); }
+      if (b.length) clkG(b);
       if (unfoldQueue.length && !isDestroyed()) unfoldRaf = rAF(pumpUnfoldQueue);
     };
     const processOuterWf = (btn, pendingClicks) => {
@@ -395,8 +443,10 @@
     };
     const flushPendingUnfoldClicks = (pendingClicks) => {
       if (!pendingClicks.length) return;
-      if (pendingClicks.length <= 2 || typeof requestAnimationFrame !== 'function') { for (const cb of pendingClicks) clickClosed(cb); return; }
-      for (let k = 0; k < 2 && pendingClicks.length; k++) clickClosed(pendingClicks.pop());
+      if (pendingClicks.length <= 2 || typeof requestAnimationFrame !== 'function') { clkG(pendingClicks); return; }
+      const b = [];
+      for (let k = 0; k < 2 && pendingClicks.length; k++) b.push(pendingClicks.pop());
+      clkG(b);
       unfoldQueue.push(...pendingClicks);
       if (!unfoldRaf && unfoldQueue.length) unfoldRaf = rAF(pumpUnfoldQueue);
     };
@@ -1172,6 +1222,8 @@ syncThinkingSparks,
 clearWorkedForAutoUnfoldAttrs,
 syncWorkedForAutoUnfold,
 scheduleWorkedForClickSync,
+armConvEntryBottomPin,
+isConvEntryPinActive,
 findFormalConvView,
 findFormalConvViews,
 sampleHomeComposerRect,
