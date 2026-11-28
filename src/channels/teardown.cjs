@@ -265,6 +265,7 @@ const REMOVE_EXPRESSION = `(() => {
   delete globalThis.__agVialCore;
   delete globalThis.__agMotionEngine;
   delete globalThis.__agAnimatedIcons;
+  delete globalThis.__agCsPulseCardLayout;
   delete globalThis.__agCsPulseVialBridge;
   delete globalThis.__agCsRippleCore;
   delete globalThis.__agCsUsageCore;
@@ -289,6 +290,8 @@ const REMOVE_EXPRESSION = `(() => {
       'data-ag-cs-stream-active',
       'data-ag-cs-target-fps',
       'data-ag-cs-telemetry',
+      'data-ag-cs-telemetry-quota',
+      'data-ag-cs-telemetry-metrics',
       'data-ag-cs-effort-slider',
       'data-ces-slider-ready',
       'data-ag-cs-thought-translate',
