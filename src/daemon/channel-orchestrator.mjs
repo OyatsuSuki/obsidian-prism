@@ -153,13 +153,13 @@ export class ChannelOrchestrator {
     const next = typeof expr === 'string' ? expr : expr === null || expr === undefined ? '' : expr;
     if (id === 'swarmI18n') {
       this.swarmManager.swarmI18nExpr = next;
-      return next;
+    } else {
+      const spec = this.getRegisteredChannel(id);
+      const slot = this._getSlot(id);
+      slot.expr = next;
+      slot.hashSrc = typeof next === 'string' ? next : '';
+      slot.hash = typeof next === 'string' && next ? computeChannelHash(spec, next) : '';
     }
-    const spec = this.getRegisteredChannel(id);
-    const slot = this._getSlot(id);
-    slot.expr = next;
-    slot.hashSrc = typeof next === 'string' ? next : '';
-    slot.hash = typeof next === 'string' && next ? computeChannelHash(spec, next) : '';
     return next;
   }
 
