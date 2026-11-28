@@ -5,6 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.8-oyatsu.1] - 2026-11-29
+
+> **Oyatsu 精选维护版 `v1.0.8-oyatsu.1`**（基于上游 `v1.0.8-beta.6`）：集成全部体验修复、稳定性加固与自动更新支持，默认跟随 `OyatsuSuki/obsidian-prism` 发布更新。
+
+### 主要改动
+- **跟随专属发行源自动更新**：默认开启自动更新，更新源指向 `OyatsuSuki/obsidian-prism` Releases；Windows 与 Linux 均支持下载后内存 SHA-256 验签、静默原子覆盖（保留用户配置与壁纸）并自动重启后台服务热生效。
+- **体验与界面修复**：集成行内对比滚动条与分隔行视觉修复、会话进入贴底与工作详情展开防跳动、首页仪表盘排版优化、设置面板多卡片分组、输入框底栏指标自定义与悬浮窗拖拽排序、聊天呼吸灯模式切换及存储归档提醒关闭开关。
+- **稳定性与安全加固**：修复后台行内对比悬空 `finally` 潜在异常、补齐剪贴板与微任务异步兜底、移除失效传参、线性化大文本正则，并加固本地调试台参数校验。
+
 ## [1.0.8-beta.6] - 2026-11-28
 
 > **Obsidian Prism `v1.0.8-beta.6` 预发布版**在 `v1.0.8-beta.5` 基础上完成 **Wave P3 真实交互 300Hz 性能根治（鼠标扫过 `92.7 → 300.0 fps`、最大帧时 `-98.4%`、`universal-via-:is` `230 → 0`、零降画质保留毛玻璃）**、**Channel 17 `projectPartitions` 三级项目分区通道（[PR #113](https://github.com/RMvdesi/obsidian-prism/pull/113)）**、**动态视频壁纸 403 根治与 `0%..100%` 对话蒙版透明度滑块（[#165](https://github.com/RMvdesi/obsidian-prism/issues/165)）**、**首页底部光晕与点阵波纹解耦开关（[#149](https://github.com/RMvdesi/obsidian-prism/issues/149)）**、**macOS Watcher 管道描述符泄漏修复（[#147](https://github.com/RMvdesi/obsidian-prism/issues/147) · [PR #148](https://github.com/RMvdesi/obsidian-prism/pull/148)）与 Windows 重定向桌面扫描（[#144](https://github.com/RMvdesi/obsidian-prism/issues/144)）**、**高吞吐同步 SSE 解析与 9 语精简英文提示词（[PR #130](https://github.com/RMvdesi/obsidian-prism/pull/130) · [PR #139](https://github.com/RMvdesi/obsidian-prism/pull/139)）**，以及 **20+ 项社区修复、窄分屏精修与生态兼容强化（[#146](https://github.com/RMvdesi/obsidian-prism/issues/146) · [#151](https://github.com/RMvdesi/obsidian-prism/issues/151) · [#155](https://github.com/RMvdesi/obsidian-prism/issues/155) · [#159](https://github.com/RMvdesi/obsidian-prism/issues/159) · [#162](https://github.com/RMvdesi/obsidian-prism/issues/162) · [#173](https://github.com/RMvdesi/obsidian-prism/issues/173) · [#175](https://github.com/RMvdesi/obsidian-prism/issues/175) · [#176](https://github.com/RMvdesi/obsidian-prism/issues/176) · [PR #145](https://github.com/RMvdesi/obsidian-prism/pull/145) · [PR #150](https://github.com/RMvdesi/obsidian-prism/pull/150) · [PR #152](https://github.com/RMvdesi/obsidian-prism/pull/152) · [PR #153](https://github.com/RMvdesi/obsidian-prism/pull/153) · [PR #154](https://github.com/RMvdesi/obsidian-prism/pull/154) · [PR #157](https://github.com/RMvdesi/obsidian-prism/pull/157) · [PR #164](https://github.com/RMvdesi/obsidian-prism/pull/164) · [PR #166](https://github.com/RMvdesi/obsidian-prism/pull/166) · [PR #167](https://github.com/RMvdesi/obsidian-prism/pull/167) · [PR #177](https://github.com/RMvdesi/obsidian-prism/pull/177) · [PR #178](https://github.com/RMvdesi/obsidian-prism/pull/178) · [PR #179](https://github.com/RMvdesi/obsidian-prism/pull/179) · [PR #182](https://github.com/RMvdesi/obsidian-prism/pull/182)）**。
