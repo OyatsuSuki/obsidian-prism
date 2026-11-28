@@ -215,11 +215,8 @@
     const ga = (k) => getHtml()?.getAttribute?.(k);
     const rw = () => G.__agPrismRippleWorker || null;
     const getPerfMode = () => String(getHtml()?.dataset?.agCsPerfMode || ga(PM_A) || '').trim().toLowerCase();
-    const getAuraMode = () => {
-      const raw = isF(getConvAuraMode) ? getConvAuraMode() : ga(CA_A);
-      return raw === 'off' || raw === 'static' ? raw : 'breathe';
-    };
-    const isAuraEnabled = () => Boolean(isHomeRippleEnabled()) && getAuraMode() !== 'off';
+    const getAuraMode = () => { const r = isF(getConvAuraMode) ? getConvAuraMode() : ga(CA_A); return r === 'off' || r === 'static' ? r : 'breathe'; };
+    const isAuraEnabled = () => !!(isHomeRippleEnabled() && getAuraMode() !== 'off');
     const isPerf = (m = getPerfMode()) => m === 'performance' || m === 'eco';
     const isAB = () => ga(WB) === '1';
     const isPpOpen = () => ga(PP_OPEN) === '1' && isPerf();

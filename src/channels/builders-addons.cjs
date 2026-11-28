@@ -11,7 +11,7 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { VALIDATORS, PARTITIONS_BINDING, reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
-const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
+const { packTextJsExpr, compactStaticStringArrayMap, minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
 const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
@@ -244,13 +244,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           const packedTr = packTextJsExpr(trJson, 5600);
           parts.push(`globalThis.__agPrismI18nTr=JSON.parse(${packedTr});if(typeof window!=="undefined")window.__agPrismI18nTr=globalThis.__agPrismI18nTr`);
         }
-        parts.push(minifySingleSource(fs.readFileSync(locPath, 'utf8'), { allowMemberProps: false }));
+        const jsUnits = [compactStaticStringArrayMap(fs.readFileSync(locPath, 'utf8'), 'UI_TABLE')];
+        if (hasStageGl) jsUnits.push(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')));
+        if (hasI18nExt) jsUnits.push(compactStaticStringArrayMap(fs.readFileSync(i18nExtPath, 'utf8'), 'TABLE'));
+        jsUnits.push(minifyEmbeddedCssTemplate(fs.readFileSync(setPath, 'utf8')));
+        if (hasSetExt) jsUnits.push(minifyEmbeddedCssTemplate(fs.readFileSync(setExtPath, 'utf8')));
         if (hasBrand) parts.push(minifySingleSource(fs.readFileSync(brandPath, 'utf8'), { allowMemberProps: false }));
         if (hasAtlas) parts.push(fs.readFileSync(atlasPath, 'utf8').trim());
-        if (hasStageGl) parts.push(minifySingleSource(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')), { allowMemberProps: false }));
-        if (hasI18nExt) parts.push(minifySingleSource(fs.readFileSync(i18nExtPath, 'utf8'), { allowMemberProps: false }));
-        parts.push(minifySingleSource(fs.readFileSync(setPath, 'utf8'), { allowMemberProps: false }));
-        if (hasSetExt) parts.push(minifySingleSource(fs.readFileSync(setExtPath, 'utf8'), { allowMemberProps: false }));
+        parts.push(minifySingleSource(jsUnits.join(';\n'), { allowMemberProps: false }));
         const minRuntime = parts.join(';\n');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };

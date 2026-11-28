@@ -272,7 +272,7 @@
 
     let pV = null, pLV = null, pRo = null, pTm = 0, pEnd = 0, pOff = null, pUM = false;
     const vpMax = (v) => M.max(0, (v?.scrollHeight || 0) - (v?.clientHeight || 0));
-    const isConvEntryPinActive = (v) => Boolean(pV && (!v || pV === v) && !pUM && !isDestroyed());
+    const isConvEntryPinActive = (v) => !!(pV && (!v || pV === v) && !pUM && !isDestroyed());
     const clrPin = () => { pTm = cT(pTm); T(() => { pRo?.disconnect(); pOff?.(); }); pRo = pOff = pV = null; pEnd = 0; };
     const pinB = (v) => { const m = vpMax(v); if (v && isConn(v) && !pUM && !isDestroyed() && (v.scrollTop || 0) < m - 1) v.scrollTop = m; };
     const armQ = (ms = 320) => {
@@ -280,19 +280,19 @@
       pTm = cT(pTm);
       const r = pEnd - nowOf();
       if (r <= 0) return clrPin();
-      pTm = ST(() => { pTm = 0; if (isConvEntryPinActive() && unfoldQueue.length && nowOf() < pEnd) armQ(240); else clrPin(); }, M.min(ms, M.max(16, M.round(r))));
+      pTm = ST(() => { pTm = 0; isConvEntryPinActive() && unfoldQueue.length && nowOf() < pEnd ? armQ(240) : clrPin(); }, M.min(ms, M.max(16, M.round(r))));
     };
     const armConvEntryBottomPin = (c) => {
       clrPin();
-      const v = c ? (ga(c, A_TID) === 'autoscroll-viewport' ? c : qs(c, S_VP)) : null;
+      const v = c && (ga(c, A_TID) === 'autoscroll-viewport' ? c : qs(c, S_VP));
       if (!v || !isConn(v) || isDestroyed()) return false;
       const m = vpMax(v), st = v.scrollTop || 0;
       if (m > 240 && st > 40 && m - st > 220) return false;
       pV = pLV = v; pUM = false; pEnd = nowOf() + 1400;
-      const ab = () => { pUM = true; clrPin(); }, setEv = (fn, op) => { for (const e of ['wheel', 'pointerdown', 'touchstart']) v[fn]?.(e, ab, op); };
-      setEv('addEventListener', { passive: true, once: true }); pOff = () => setEv('removeEventListener');
-      if (typeof ResizeObserver === 'function') pRo = T(() => { const o = new ResizeObserver(() => { if (!isConvEntryPinActive() || !isConn(pV)) clrPin(); else { pinB(pV); armQ(260); } }); o.observe(v.firstElementChild || v); return o; }) || null;
-      pinB(v); rAF(() => { if (isConvEntryPinActive(v)) pinB(v); }); armQ(680);
+      const ab = () => { pUM = true; clrPin(); }, ev = (f, o) => ['wheel', 'pointerdown', 'touchstart'].forEach((e) => v[f]?.(e, ab, o));
+      ev('addEventListener', { passive: true, once: true }); pOff = () => ev('removeEventListener');
+      if (typeof ResizeObserver === 'function') pRo = T(() => { const o = new ResizeObserver(() => (!isConvEntryPinActive() || !isConn(pV) ? clrPin() : (pinB(pV), armQ(260)))); o.observe(v.firstElementChild || v); return o; }) || null;
+      pinB(v); rAF(() => isConvEntryPinActive(v) && pinB(v)); armQ(680);
       return true;
     };
 
@@ -388,15 +388,16 @@
 
     const clearWorkedForAutoUnfoldAttrs = () => { const d = docOf(); raAll(d, A_AU); raAll(d, A_OO); };
 
+    const isCl = (b) => b && isConn(b) && ga(b, A_EXP) === 'false' && isF(b.click);
     const clkG = (bs) => {
       if (!bs?.length) return;
       const sn = new Map();
       for (const b of bs) {
-        if (!b || !isConn(b) || ga(b, A_EXP) !== 'false' || !isF(b.click)) continue;
+        if (!isCl(b)) continue;
         const v = closestOf(b, S_VP);
         if (v && isConn(v)) {
           let s = sn.get(v);
-          if (!s) { const pm = vpMax(v), pt = v.scrollTop || 0; s = { pm, pt, pin: isConvEntryPinActive(v) || pm - pt <= 140, vr: rectOf(v), ab: 0 }; sn.set(v, s); }
+          if (!s) { const pm = vpMax(v), pt = v.scrollTop || 0; sn.set(v, s = { pm, pt, pin: isConvEntryPinActive(v) || pm - pt <= 140, vr: rectOf(v), ab: 0 }); }
           const br = rectOf(b);
           if (s.vr?.height > 0 && br && br.top < s.vr.top + s.vr.height * 0.45) s.ab++;
         }
@@ -417,7 +418,7 @@
       unfoldRaf = 0;
       if (isDestroyed() || !unfoldQueue.length) { unfoldQueue = []; return; }
       const b = [];
-      while (unfoldQueue.length && b.length < 2) { const c = unfoldQueue.pop(); if (c && isConn(c) && ga(c, A_EXP) === 'false' && isF(c.click)) b.push(c); }
+      while (unfoldQueue.length && b.length < 2) { const c = unfoldQueue.pop(); if (isCl(c)) b.push(c); }
       if (b.length) clkG(b);
       if (unfoldQueue.length && !isDestroyed()) unfoldRaf = rAF(pumpUnfoldQueue);
     };

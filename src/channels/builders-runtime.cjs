@@ -88,20 +88,11 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     });
   }
 
-  function buildTelemetryChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'telemetryMetrics', 'language', 'lang']);
-    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
-    if (!shouldEnableTelemetry(cfg)) return '';
-    const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
-    if (!minRuntime || !codeHash) return '';
-
-    const bootCfgJson = serializeJsonForEval(cfg);
-    const hashJson = serializeJsonForEval(codeHash);
-
-    return `(() => {
-  try {
+  let _telWrapperTpl = null;
+  function getTelemetryWrapperTpl() {
+    if (_telWrapperTpl) return _telWrapperTpl;
+    const raw = `(() => {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
     const cleanupTelemetry = () => {
       try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
       try { (window.__agCsPulseBridgeInst || globalThis.__agCsPulseBridgeInst)?.destroy?.(); } catch {}
@@ -127,9 +118,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null;
       } catch { return null; }
     };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
+    const bootCfg = __AG_TEL_BOOT__;
+    const targetHash = __AG_TEL_HASH__;
     const mountOrReuse = () => {
       if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
         return { ok: false, status: 'skipped-non-host' };
@@ -148,10 +138,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         try { (window.__agPrism || window.__agClaudeStyle)?.syncTelemetry?.(); } catch {}
         return { ok: true, reused: true, codeHash: targetHash };
       }
-
       cleanupTelemetry();
-      ;${minRuntime};
-
+      __AG_TEL_RT__();
       const mounted = window.__agPrismTelemetry || globalThis.__agPrismTelemetry;
       if (mounted && typeof mounted === 'object') {
         mounted.__prismCodeHash = targetHash;
@@ -169,16 +157,39 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
       return { ok: true, status: 'mounted', codeHash: targetHash };
     };
-
     if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
       document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
       return { ok: true, status: 'deferred', codeHash: targetHash };
     }
     return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'telemetry', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
+})()`;
+    _telWrapperTpl = `(()=>{try{let __r;${minifySingleSource(`__r=${raw}`, { allowMemberProps: false })};return __r}catch(err){return{ok:false,status: 'error', channel: 'telemetry',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})()`;
+    return _telWrapperTpl;
   }
-  })()`;
+
+  function buildTelemetryChannelExpression(config = null, opts = null) {
+    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'telemetryMetrics', 'language', 'lang']);
+    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
+    if (!shouldEnableTelemetry(cfg)) return '';
+    const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
+    if (!minRuntime || !codeHash) return '';
+
+    const slimCfg = {
+      telemetryModule: cfg.telemetryModule,
+      telemetryQuotaMode: cfg.telemetryQuotaMode,
+      telemetryMetrics: cfg.telemetryMetrics || '',
+      language: cfg.language || cfg.lang || 'auto',
+      ...(cfg.__fallbackDelayMs !== undefined ? { __fallbackDelayMs: cfg.__fallbackDelayMs } : {}),
+    };
+    const bootCfgJson = serializeJsonForEval(slimCfg);
+    const hashJson = serializeJsonForEval(codeHash);
+    const tpl = getTelemetryWrapperTpl();
+    const tokenMap = {
+      __AG_TEL_BOOT__: bootCfgJson,
+      __AG_TEL_HASH__: hashJson,
+      '__AG_TEL_RT__();': `;${minRuntime};`,
+    };
+    return tpl.replace(/__AG_TEL_BOOT__|__AG_TEL_HASH__|__AG_TEL_RT__\(\);/g, (m) => tokenMap[m]);
   }
 
   // ── Channel 14: Effort Slider (upstream-client + slider-coexist) ───────────

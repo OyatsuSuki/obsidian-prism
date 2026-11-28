@@ -440,7 +440,7 @@ test('mountOrSyncSettingsSection mounts all 27 settings (including omniModule, l
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(clipboardWrites.length, 1);
     const exportedObj = JSON.parse(clipboardWrites[0]);
-    assert.equal(Object.keys(exportedObj.settings).length, 40);
+    assert.equal(Object.keys(exportedObj.settings).length, 42);
     assert.equal(exportedObj.settings.homeGlow, true);
     assert.equal(exportedObj.settings.darkAura, 'balanced');
     assert.equal(exportedObj.settings.darkAuraStyle, 'prism');
@@ -716,10 +716,12 @@ test('settings-panel lazy foldBody deferral on collapsed mount, memoized syncRoo
     const archiveBtn = sec.querySelector('button[data-ag-cs-storage-archive]');
     assert.equal(archRestartBtn.parentElement, restoreBtn.parentElement);
     assert.equal(archRestartBtn.parentElement, archiveBtn.parentElement);
-    const aboutBox = sec.querySelector('[data-ag-cs-about="1"]');
-    const actionRow = archRestartBtn.closest('.ag-cs-about-repo-row');
-    const autoExitRow = sec.querySelector('[data-ag-cs-auto-archive-exit="off"]').closest('.ag-cs-about-repo-row');
-    assert.ok(aboutBox.children.indexOf(actionRow) > -1 && aboutBox.children.indexOf(actionRow) < aboutBox.children.indexOf(autoExitRow));
+    const storageCard = sec.querySelector('[data-ag-cs-storage-card="1"]');
+    assert.ok(storageCard, 'Storage & Archive card must mount in Modules group');
+    const policyRow = sec.querySelector('[data-ag-cs-storage-policy-row="1"]');
+    const advDrawer = sec.querySelector('[data-ag-cs-storage-adv="1"]');
+    assert.ok(policyRow && advDrawer && storageCard.children.indexOf(policyRow) < storageCard.children.indexOf(advDrawer));
+    assert.ok(advDrawer.contains ? advDrawer.contains(archRestartBtn) : true);
     const ch9Style = doc.getElementById('ag-prism-settings-v101-css');
     assert.ok(ch9Style, 'Expanding settings body must inject Channel 9 settings CSS even when #ag-prism-css is present');
     assert.ok(ch9Style.textContent.includes('.ag-cs-settings-topdeck') && ch9Style.textContent.includes('.ag-cs-subtabs') && ch9Style.textContent.includes('.ag-cs-tone-dot'));

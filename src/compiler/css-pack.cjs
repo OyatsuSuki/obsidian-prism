@@ -170,9 +170,11 @@ function packLzssJsExpr(text, protectFirstList = []) {
   if (bestLen < 512) return null;
 
   const tokStart = bestStart, tokEnd = bestStart + bestLen, BASE = LZSS_SAFE_ASCII.length, isLarge = n > 80000;
-  const shortLenSpan = isLarge ? 18 : 22, longLenSpan = isLarge ? 56 : 96, shortMaxLen = 2 + shortLenSpan, longMaxLen = 3 + longLenSpan, maxSteps = isLarge ? 1024 : 768;
-  const shortSlots = Math.floor(bestLen * (isLarge ? 0.5 : 0.62)), longBase = tokStart + shortSlots, longSlots = bestLen - shortSlots;
+  const hasXl = isLarge && bestLen >= 1024;
+  const shortLenSpan = hasXl ? 24 : isLarge ? 18 : 22, longLenSpan = isLarge ? 56 : 96, shortMaxLen = 2 + shortLenSpan, longMaxLen = 3 + longLenSpan, maxSteps = isLarge ? 2048 : 768;
+  const shortSlots = Math.floor(bestLen * (hasXl ? 0.44 : isLarge ? 0.5 : 0.62)), xlSlots = hasXl ? 128 : 0, longBase = tokStart + shortSlots, longSlots = bestLen - shortSlots - xlSlots, xlBase = longBase + longSlots;
   const shortMaxDist = Math.floor((shortSlots * BASE) / shortLenSpan), longMaxDist = Math.min(262144, Math.floor((longSlots * BASE * BASE) / longLenSpan));
+  const xlMaxDist = hasXl ? Math.min(262144, 32 * BASE * BASE) : 0, xlMaxLen = hasXl ? 5 + 4 * BASE : longMaxLen;
   if (shortMaxDist < 64 || longMaxDist < 512) return null;
 
   const protectedPos = protectFirstList && protectFirstList.length > 0 ? new Uint8Array(n) : null;
@@ -221,7 +223,8 @@ function packLzssJsExpr(text, protectFirstList = []) {
     let bestDist = 0;
     let bestGain = 0;
     let steps = 0;
-    let maxLen = Math.min(longMaxLen, n - pos);
+    let maxLen = Math.min(xlMaxLen, n - pos);
+    const maxDistLimit = hasXl ? xlMaxDist : longMaxDist;
     if (protectedPos) {
       for (let k = 1; k < maxLen; k++) {
         if (protectedPos[pos + k]) {
@@ -233,7 +236,7 @@ function packLzssJsExpr(text, protectFirstList = []) {
     }
     const c1 = text.charCodeAt(pos + 1);
     const c2 = text.charCodeAt(pos + 2);
-    while (cur >= 0 && pos - cur <= longMaxDist && steps < maxSteps) {
+    while (cur >= 0 && pos - cur <= maxDistLimit && steps < maxSteps) {
       steps++;
       if (
         text.charCodeAt(cur) === c0 &&
@@ -255,7 +258,14 @@ function packLzssJsExpr(text, protectFirstList = []) {
         }
         if (l >= 3) {
           const dist = pos - cur;
-          const cost = dist <= shortMaxDist && l <= shortMaxLen ? 3 : l >= 4 ? 4 : 999;
+          const cost =
+            dist <= shortMaxDist && l <= shortMaxLen
+              ? 3
+              : dist <= longMaxDist && l >= 4 && l <= longMaxLen
+              ? 4
+              : hasXl && l >= 6
+              ? 5
+              : 999;
           const gain = matchBytes - cost;
           if (gain > bestGain || (gain === bestGain && l > bestMatchLen)) {
             bestGain = gain;
@@ -285,7 +295,7 @@ function packLzssJsExpr(text, protectFirstList = []) {
       if (m.dist <= shortMaxDist && m.len <= shortMaxLen) {
         const st = (m.dist - 1) * shortLenSpan + (m.len - 3);
         out.push(String.fromCharCode(tokStart + Math.floor(st / BASE), LZSS_SAFE_ASCII[st % BASE]));
-      } else {
+      } else if (m.dist <= longMaxDist && m.len <= longMaxLen) {
         const st = (m.dist - 1) * longLenSpan + (m.len - 4);
         const q = Math.floor(st / BASE);
         out.push(
@@ -295,6 +305,10 @@ function packLzssJsExpr(text, protectFirstList = []) {
             LZSS_SAFE_ASCII[st % BASE]
           )
         );
+      } else {
+        const dd = m.dist - 1, d2 = dd % BASE, dq = Math.floor(dd / BASE), d1 = dq % BASE, dHi = Math.floor(dq / BASE);
+        const ll = m.len - 6, d3 = ll % BASE, lHi = Math.floor(ll / BASE);
+        out.push(String.fromCharCode(xlBase + (lHi << 5) + dHi, LZSS_SAFE_ASCII[d1], LZSS_SAFE_ASCII[d2], LZSS_SAFE_ASCII[d3]));
       }
       for (let k = 1; k < m.len; k++) insert(i + k);
       i += m.len;
@@ -325,10 +339,14 @@ function packLzssJsExpr(text, protectFirstList = []) {
       st = (c - tokStart) * BASE + v1;
       l = 3 + (st % shortLenSpan);
       d = 1 + ((st / shortLenSpan) | 0);
-    } else {
+    } else if (!hasXl || c < xlBase) {
       st = ((c - longBase) * BASE + v1) * BASE + decG(encoded.charCodeAt(idx++));
       l = 4 + (st % longLenSpan);
       d = 1 + ((st / longLenSpan) | 0);
+    } else {
+      const sl = c - xlBase;
+      d = 1 + (((sl & 31) * BASE + v1) * BASE + decG(encoded.charCodeAt(idx++)));
+      l = 6 + ((sl >> 5) * BASE + decG(encoded.charCodeAt(idx++)));
     }
     let q = p - d;
     if (q < 0 || p + l > n) return null;
@@ -342,7 +360,10 @@ function packLzssJsExpr(text, protectFirstList = []) {
   if (verify !== text) return null;
 
   const rangeCheck = tokEnd === 2048 ? `c<${tokStart}||c>=2048` : `c<${tokStart}||c>=${tokEnd}`;
-  return `(()=>{let s=${serializeJsValue(encoded)},o=new Uint16Array(${n}),p=0,g=c=>c-32-(c>34)-(c>60)-(c>62)-(c>92),r="",i=0;for(;i<s.length;){let c=s.charCodeAt(i++);if(${rangeCheck}){o[p++]=c;continue}let v=g(s.charCodeAt(i++)),t,l,d;if(c<${longBase}){t=(c-${tokStart})*${BASE}+v;l=3+t%${shortLenSpan};d=1+(t/${shortLenSpan}|0)}else{t=((c-${longBase})*${BASE}+v)*${BASE}+g(s.charCodeAt(i++));l=4+t%${longLenSpan};d=1+(t/${longLenSpan}|0)}for(let q=p-d;l--;)o[p++]=o[q++]}for(i=0;i<p;i+=16384)r+=String.fromCharCode.apply(null,o.subarray(i,i+16384<p?i+16384:p));return r})()`;
+  const decBranches = hasXl
+    ? `if(c<${longBase}){t=(c-${tokStart})*${BASE}+v;l=3+t%${shortLenSpan};d=1+(t/${shortLenSpan}|0)}else if(c<${xlBase}){t=((c-${longBase})*${BASE}+v)*${BASE}+g(s.charCodeAt(i++));l=4+t%${longLenSpan};d=1+(t/${longLenSpan}|0)}else{t=c-${xlBase};d=1+(((t&31)*${BASE}+v)*${BASE}+g(s.charCodeAt(i++)));l=6+((t>>5)*${BASE}+g(s.charCodeAt(i++)))}`
+    : `if(c<${longBase}){t=(c-${tokStart})*${BASE}+v;l=3+t%${shortLenSpan};d=1+(t/${shortLenSpan}|0)}else{t=((c-${longBase})*${BASE}+v)*${BASE}+g(s.charCodeAt(i++));l=4+t%${longLenSpan};d=1+(t/${longLenSpan}|0)}`;
+  return `(()=>{let s=${serializeJsValue(encoded)},o=new Uint16Array(${n}),p=0,g=c=>c-32-(c>34)-(c>60)-(c>62)-(c>92),r="",i=0;for(;i<s.length;){let c=s.charCodeAt(i++);if(${rangeCheck}){o[p++]=c;continue}let v=g(s.charCodeAt(i++)),t,l,d;${decBranches}for(let q=p-d;l--;)o[p++]=o[q++]}for(i=0;i<p;i+=16384)r+=String.fromCharCode.apply(null,o.subarray(i,i+16384<p?i+16384:p));return r})()`;
 }
 
 // Fast 2-gram pre-filter + Batch Top-K non-overlapping greedy phrase replacement
