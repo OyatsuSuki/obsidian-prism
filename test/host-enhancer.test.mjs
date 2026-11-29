@@ -2553,3 +2553,65 @@ test('inline-diff narrow-pane chip overflow guard & CJK action-verb exclusion', 
     client.destroy();
   }
 });
+
+test('AutoScroll scroll-floor guard heals runaway min-height void while preserving normal short-shrink anti-jump', () => {
+  const env = createMockEnv();
+  const roInstances = [];
+  env.win.ResizeObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = new Set(); roInstances.push(this); }
+    observe(el) { this.targets.add(el); }
+    unobserve(el) { this.targets.delete(el); }
+    disconnect() { this.targets.clear(); }
+  };
+
+  const conv = env.createElement('div', { 'data-testid': 'conversation-view' });
+  const vp = env.createElement('div', { 'data-testid': 'autoscroll-viewport' });
+  const wrap = env.createElement('div', { class: 'mx-auto w-full' });
+  const contentRef = env.createElement('div');
+  const inner = env.createElement('div', { class: 'relative w-full' });
+  vp.clientHeight = 726;
+  inner.offsetHeight = 3383;
+  contentRef.style.minHeight = '4526.88px';
+  contentRef.appendChild(inner);
+  wrap.appendChild(contentRef);
+  vp.appendChild(wrap);
+  conv.appendChild(vp);
+  env.body.appendChild(conv);
+
+  const ctl = enhancerMod.createHostEnhancerController({ doc: env.doc, win: env.win, getLang: () => 'zh-CN' });
+  try {
+    // 1) Already-stale scroll floor (1144px > 72% of 726px) is healed on sync
+    ctl.sync();
+    assert.equal(contentRef.style.minHeight, '', 'Runaway scroll-floor min-height must be cleared on sync');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 1);
+
+    // 2) Normal short-shrink anti-jump floor (200px < 72% of 726px) must stay untouched
+    contentRef.style.minHeight = '3583px';
+    const floorRo = roInstances.find((r) => r.targets.has(inner));
+    assert.ok(floorRo && floorRo.targets.has(contentRef), 'ResizeObserver must watch both inner content and contentRef');
+    floorRo.cb([{ target: inner, borderBoxSize: [{ inlineSize: 700, blockSize: 3383 }] }]);
+    assert.equal(contentRef.style.minHeight, '3583px', 'Legitimate short-shrink scroll floor must be preserved');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 1);
+
+    // 3) Subsequent inner shrink pushing gap over 72% of viewport immediately heals via inner ResizeObserver
+    inner.offsetHeight = 2900;
+    floorRo.cb([{ target: inner, borderBoxSize: [{ inlineSize: 700, blockSize: 2900 }] }]);
+    assert.equal(contentRef.style.minHeight, '', 'Inner shrink expanding void past 72% of viewport must clear min-height');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 2);
+
+    // 4) Re-applied stale min-height on contentRef heals via contentRef ResizeObserver
+    contentRef.style.minHeight = '4200px';
+    floorRo.cb([{ target: contentRef, borderBoxSize: [{ inlineSize: 700, blockSize: 4200 }] }]);
+    assert.equal(contentRef.style.minHeight, '', 'Stale min-height re-written on contentRef must be cleared');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 3);
+
+    // 5) Non-px values (e.g. calc(75cqh - 50px)) are never touched
+    contentRef.style.minHeight = 'calc(75cqh - 50px)';
+    ctl.sync();
+    assert.equal(contentRef.style.minHeight, 'calc(75cqh - 50px)', 'Non-px min-height must never be modified');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 3);
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(roInstances.every((r) => r.targets.size === 0), true, 'destroy() must disconnect scroll-floor ResizeObserver');
+});
