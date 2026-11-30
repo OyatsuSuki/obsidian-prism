@@ -8,7 +8,7 @@ labels: bug
 ## Environment / 运行环境
 - **OS & Version**: (e.g., Windows 11 24H2 / macOS 15.1)
 - **Antigravity Version**:
-- **Obsidian Prism Version**: `v1.0.8-oyatsu.1`
+- **Obsidian Prism Version**: `v1.0.8-oyatsu.2`
 - **Installation Method**: (`npm run install:plugin` / `installer.exe` / macOS `.dmg` / `node inject.js`)
 
 ## Steps to Reproduce / 复现步骤

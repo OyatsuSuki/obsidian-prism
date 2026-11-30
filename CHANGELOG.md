@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.8-oyatsu.2] - 2026-12-01
+
+> **Oyatsu 精选维护版 `v1.0.8-oyatsu.2`**：修复右下角多条 Toast 提示框堆叠错位，并新增 Antigravity 宿主 `AutoScroll` 底部黑屏自愈兜底。
+
+### 修复内容
+- **修复多条右下角 Toast 堆叠错位、下方出现纯黑空框与悬停重叠**：移除 `style.css` 中 `:is(.agy-toast,.toast-root)` 强覆写的 `position: relative !important; overflow: hidden !important;`，恢复宿主 Base UI Toast 原生 `position: absolute` 堆叠与 `::after` 悬停桥接热区，同时将左侧蓝色装饰条收进直边区间避开圆角。
+- **兜底修复 Antigravity 宿主 `AutoScroll` 残留 `min-height` 导致的会话底部大片黑屏**：在 Channel 15（`host-workbench-enhancer.js`）通过共享单 `ResizeObserver` 同时观测 `contentRef` 及其内部真实内容节点，当终端权限框关闭或多轮折叠造成底部虚高超过 `min(120px, 25% 视口高度)` 时自动清零残留 `min-height`，常态零布局开销且保留正常短距离折叠防跳动。
+
 ## [1.0.8-oyatsu.1] - 2026-11-29
 
 > **Oyatsu 精选维护版 `v1.0.8-oyatsu.1`**（基于上游 `v1.0.8-beta.6`）：集成全部体验修复、稳定性加固与自动更新支持，默认跟随 `OyatsuSuki/obsidian-prism` 发布更新。
