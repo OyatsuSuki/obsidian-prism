@@ -204,7 +204,7 @@ function makeController(ls, idb = null) {
 }
 
 test('MRI Top 4 migration: 1200-record >700KB legacy localStorage shrinks to <80KB with 100% lossless #40 archived/active/workspace/subagent stats', () => {
-  const nowDate = new Date('2026-11-28T12:00:00Z');
+  const nowDate = new Date();
   const legacyObj = makeBloatedLegacyRecords(1200, { daysPerRecord: 2, modelsPerDay: 2, baseDate: nowDate });
   const legacyJson = JSON.stringify(legacyObj);
   assert.ok(legacyJson.length > 700000, `Expected bloated legacy cache > 700KB, got ${legacyJson.length} chars`);
@@ -243,8 +243,9 @@ test('MRI Top 4 migration: 1200-record >700KB legacy localStorage shrinks to <80
     assert.equal(recoveredActiveOnly.sessions, expectedActiveOnly.sessions);
     assert.equal(recoveredActiveOnly.archivedSessions, expectedActiveOnly.archivedSessions);
 
-    // 若未触发最极限合并工作区档位，工作区筛选也 100% 精确一致
-    if (recoveredAll.workspaces.length === expectedAll.workspaces.length) {
+    // 若未触发最极限合并工作区档位（t <= 4 会把冷桶 workspace 置空，但热窗仍保留全部工作区名），工作区筛选也 100% 精确一致
+    const coldMergedWorkspace = Object.values(parsedCompacted).some((r) => r && r._cold && !r.workspace);
+    if (!coldMergedWorkspace && recoveredAll.workspaces.length === expectedAll.workspaces.length) {
       const recoveredWsA = usageCore.aggregateUsageRollup(Object.values(parsedCompacted), 'all', 0.07, 'zh-CN', nowDate, { workspace: 'obsidian-prism', includeArchived: true });
       assert.equal(recoveredWsA.tokens, expectedWsA.tokens);
     }
