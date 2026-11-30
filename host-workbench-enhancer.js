@@ -297,7 +297,7 @@
     let cachedAttrKey = '';
     let cachedThemeSample = null;
     let lastSyncedLang = '';
-let iframePushedSig = new WeakMap(), iframeSizeCache = new WeakMap(), iframeRo = null, floorRo = null;
+let iframePushedSig = new WeakMap(), iframeSizeCache = new WeakMap(), iframeRo = null;
 const boundIframes = new WeakSet(), iframeUnsubscribers = [], boundFloorEls = new WeakSet(), floorUnsubs = [];
 
 const pruneUnsubs = (list, all, boundSet) => {
@@ -613,6 +613,26 @@ pushIfVis(f, false);
 }
 };
 
+const ensureSharedRo = () => {
+if (!iframeRo && win?.ResizeObserver) {
+iframeRo = new win.ResizeObserver((es) => {
+if (isDead()) return;
+for (const e of es || []) {
+const t = e?.target;
+if (!t) continue;
+if (boundFloorEls.has(t)) {
+if (t.isConnected === false) continue;
+const p2 = t.parentElement?.parentElement, vpQ = p2 && ga(p2, 'data-testid') === 'autoscroll-viewport' ? p2 : null;
+const p3 = vpQ ? null : p2?.parentElement, vpIn = p3 && ga(p3, 'data-testid') === 'autoscroll-viewport' ? p3 : null;
+if (vpIn) { const sz = readRoSize(e); healViewportScrollFloor(vpIn, sz && sz.height > 0 ? sz.height : -1); }
+else if (vpQ) healViewportScrollFloor(vpQ);
+} else onIframeResizeEntry(t, readRoSize(e));
+}
+});
+}
+return iframeRo;
+};
+
 function syncSidecarThemeBridge(forceSample = false) {
 if (isDead() || !doc) return;
 const iframes = querySidecarIframes();
@@ -622,12 +642,7 @@ return;
 }
 pruneUnsubs(iframeUnsubscribers, false, boundIframes);
 const bus = getDomBus();
-if (!bus?.observeSize && !iframeRo && win?.ResizeObserver) {
-iframeRo = new win.ResizeObserver((es) => {
-if (isDead()) return;
-for (const e of es || []) onIframeResizeEntry(e?.target, readRoSize(e));
-});
-}
+if (!bus?.observeSize) ensureSharedRo();
 const vis = [];
 for (const frame of iframes) {
 if (!boundIframes.has(frame) && frame.addEventListener) {
@@ -1574,19 +1589,6 @@ pruneUnsubs(floorUnsubs, false, boundFloorEls);
 const vps = qa(doc, S_VP);
 if (!vps.length) return;
 const bus = getDomBus();
-if (!bus?.observeSize && !floorRo && win?.ResizeObserver) {
-floorRo = new win.ResizeObserver((es) => {
-if (isDead()) return;
-for (const e of es || []) {
-const t = e?.target;
-if (!t || t.isConnected === false) continue;
-const p2 = t.parentElement?.parentElement, vpQ = p2 && ga(p2, 'data-testid') === 'autoscroll-viewport' ? p2 : null;
-const p3 = vpQ ? null : p2?.parentElement, vpIn = p3 && ga(p3, 'data-testid') === 'autoscroll-viewport' ? p3 : null;
-if (vpIn) { const sz = readRoSize(e); healViewportScrollFloor(vpIn, sz && sz.height > 0 ? sz.height : -1); }
-else if (vpQ) healViewportScrollFloor(vpQ);
-}
-});
-}
 const watch = (el, vp, isInner) => {
 if (boundFloorEls.has(el)) return;
 boundFloorEls.add(el);
@@ -1594,9 +1596,9 @@ let off = null;
 if (bus?.observeSize) {
 try { off = bus.observeSize(el, (sz) => healViewportScrollFloor(vp, isInner && sz && sz.height > 0 ? sz.height : -1)); } catch {}
 } else {
-try { floorRo?.observe?.(el); } catch {}
+try { ensureSharedRo()?.observe?.(el); } catch {}
 }
-floorUnsubs.push({ el, unsub: () => { try { if (off) off(); else floorRo?.unobserve?.(el); } catch {} } });
+floorUnsubs.push({ el, unsub: () => { try { if (off) off(); else iframeRo?.unobserve?.(el); } catch {} } });
 };
 for (const vp of vps) {
 const q = vp.firstElementChild?.firstElementChild, inner = q?.firstElementChild;
@@ -1970,12 +1972,10 @@ if (win && typeof win.removeEventListener === 'function') {
 try { win.removeEventListener('click', onDocClickCapture, true); win.removeEventListener('keydown', onWinKeyDown); } catch {}
 }
 pruneUnsubs(iframeUnsubscribers, true, boundIframes);
+pruneUnsubs(floorUnsubs, true, boundFloorEls);
 iframeSizeCache = new WeakMap();
 try { iframeRo?.disconnect?.(); } catch {}
 iframeRo = null;
-pruneUnsubs(floorUnsubs, true, boundFloorEls);
-try { floorRo?.disconnect?.(); } catch {}
-floorRo = null;
 pruneUnsubs(navRailUnsubscribers, true, boundNavRails);
 lastOutlineStructSig = '';
 lastOutlineActiveIdx = -1;
