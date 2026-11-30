@@ -2585,24 +2585,26 @@ test('AutoScroll scroll-floor guard heals runaway min-height void while preservi
     assert.equal(contentRef.style.minHeight, '', 'Runaway scroll-floor min-height must be cleared on sync');
     assert.equal(ctl.getDebugState().healedScrollFloors, 1);
 
-    // 2) Normal short-shrink anti-jump floor (200px < 72% of 726px) must stay untouched
-    contentRef.style.minHeight = '3583px';
+    // 2) Normal short-shrink anti-jump floor (80px < 120px cap) must stay untouched
+    contentRef.style.minHeight = '3463px';
     const floorRo = roInstances.find((r) => r.targets.has(inner));
     assert.ok(floorRo && floorRo.targets.has(contentRef), 'ResizeObserver must watch both inner content and contentRef');
     floorRo.cb([{ target: inner, borderBoxSize: [{ inlineSize: 700, blockSize: 3383 }] }]);
-    assert.equal(contentRef.style.minHeight, '3583px', 'Legitimate short-shrink scroll floor must be preserved');
+    assert.equal(contentRef.style.minHeight, '3463px', 'Legitimate short-shrink scroll floor must be preserved');
     assert.equal(ctl.getDebugState().healedScrollFloors, 1);
 
-    // 3) Subsequent inner shrink pushing gap over 72% of viewport immediately heals via inner ResizeObserver
-    inner.offsetHeight = 2900;
-    floorRo.cb([{ target: inner, borderBoxSize: [{ inlineSize: 700, blockSize: 2900 }] }]);
-    assert.equal(contentRef.style.minHeight, '', 'Inner shrink expanding void past 72% of viewport must clear min-height');
+    // 3) Permission-card close floor (470px void on 726px viewport) heals via contentRef ResizeObserver
+    inner.offsetHeight = 2660;
+    contentRef.style.minHeight = '3130px';
+    floorRo.cb([{ target: contentRef, borderBoxSize: [{ inlineSize: 700, blockSize: 3130 }] }]);
+    assert.equal(contentRef.style.minHeight, '', 'Permission-prompt close min-height void must be cleared immediately');
     assert.equal(ctl.getDebugState().healedScrollFloors, 2);
 
-    // 4) Re-applied stale min-height on contentRef heals via contentRef ResizeObserver
-    contentRef.style.minHeight = '4200px';
-    floorRo.cb([{ target: contentRef, borderBoxSize: [{ inlineSize: 700, blockSize: 4200 }] }]);
-    assert.equal(contentRef.style.minHeight, '', 'Stale min-height re-written on contentRef must be cleared');
+    // 4) Subsequent inner shrink pushing gap over 120px cap immediately heals via inner ResizeObserver
+    contentRef.style.minHeight = '2740px';
+    inner.offsetHeight = 2500;
+    floorRo.cb([{ target: inner, borderBoxSize: [{ inlineSize: 700, blockSize: 2500 }] }]);
+    assert.equal(contentRef.style.minHeight, '', 'Inner shrink expanding void past cap must clear min-height');
     assert.equal(ctl.getDebugState().healedScrollFloors, 3);
 
     // 5) Non-px values (e.g. calc(75cqh - 50px)) are never touched

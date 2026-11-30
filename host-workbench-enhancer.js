@@ -1563,7 +1563,7 @@ if (!Number.isFinite(minH) || minH <= 0) return false;
 const vpH = vp.clientHeight || 0;
 if (vpH <= 0) return false;
 const innerH = innerHHint > 0 ? innerHHint : (inner.offsetHeight || 0);
-if (innerH <= 0 || minH - innerH < Math.max(240, vpH * 0.72)) return false;
+if (innerH <= 0 || minH - innerH < Math.min(120, Math.round(vpH * 0.25))) return false;
 mut(() => { q.style.minHeight = ''; });
 stats.healedScrollFloors++;
 return true;
