@@ -5,6 +5,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-oyatsu.1] - 2026-12-02
+
+> **Oyatsu 精选维护版 `v1.0.9-oyatsu.1`**（基于上游 `v1.0.9-beta.2`）：同步上游最新全部稳定性、防白屏卡死、SSH/多窗额度隔离与长 PDF 校准修复，保留 Oyatsu 全量自定义体验增强，并新增悬浮滚动条视口裁剪防侵入修复。
+
+### 新增修复
+- **修复展开执行/思考步骤时悬浮滚动条侵入输入框与像素宠物区**：在 Channel 15 新增 `src/runtime/overlay-scrollbar-clip.js`，当宿主 `body > [data-testid="overlay-scrollbar"].fixed`（`z-index: 51`）垂直越出所属 `[data-testid="autoscroll-viewport"]` 时，通过动态 `clip-path: inset(...)` 精确裁切至视口边界，同时零误伤侧栏、输入框与弹窗的独立滚动条；单 rAF 节流、空闲 0 轮询、卸载 100% 清理。
+
+### 同步上游 `v1.0.9-beta.2` 与保留特性
+- **上游 `v1.0.9-beta.2` 全部更新**：包含大 HTML 文件 Omni 预览防白屏卡死（`#220`）、Windows 归档锁 PID 复用防死锁、SSH/多窗 5h 额度隔离与非活跃分屏胶囊皮肤（`#199/#217/#219`）、长 PDF 多模态上下文用量校准（`#221`）、Windows 原生标题栏覆盖层同步（`#129/#218`）、Chat 模式 MCP 兼容（`#214`）及粘贴图删除键/平滑光标/行内 diff/窄布局/Toast/AutoScroll 等全部修复。
+- **完整保留 Oyatsu 定制功能与自动更新**：保留首页仪表盘底栏精修（`#181`）、聊天呼吸灯模式切换（`#167`）、存储归档提醒关闭与模块卡片（`#168`）、输入框底栏指标自定义与 Pulse 卡片三层拖拽排版（`#169/#171`）、设置面板多卡片分组（`#170`）、工作台 XSS 消毒加固以及 `OyatsuSuki/obsidian-prism` Windows/Linux 静默热更新。
+
 ## [1.0.9-beta.2] - 2026-12-01
 
 ### English Summary
