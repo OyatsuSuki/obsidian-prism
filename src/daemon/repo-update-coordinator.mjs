@@ -91,11 +91,25 @@ export async function inspectGitRepoState(upd, { fetchRemote = false } = {}) {
 
   let isNetworkRemote = false;
   let blockedUnc = false;
+  let remoteBranch = branch;
   try {
     const remotesRaw = await execGit(['remote'], repoDir, 4000);
     const remotes = remotesRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     if (remotes.length > 0) {
-      remoteName = remotes.includes('origin') ? 'origin' : remotes[0];
+      let trackedRemote = '';
+      let trackedMerge = '';
+      if (branch && branch !== 'HEAD') {
+        trackedRemote = (await execGit(['config', '--get', `branch.${branch}.remote`], repoDir, 4000).catch(() => '')).trim();
+        trackedMerge = (await execGit(['config', '--get', `branch.${branch}.merge`], repoDir, 4000).catch(() => '')).trim();
+      }
+      remoteName = trackedRemote && remotes.includes(trackedRemote)
+        ? trackedRemote
+        : remotes.includes('origin')
+          ? 'origin'
+          : remotes[0];
+      if (trackedRemote && trackedRemote === remoteName && trackedMerge.startsWith('refs/heads/')) {
+        remoteBranch = trackedMerge.slice('refs/heads/'.length);
+      }
       const rawRemoteUrl = await execGit(['remote', 'get-url', remoteName], repoDir, 4000).catch(() => '');
       if (rawRemoteUrl && isBlockedUncPath(rawRemoteUrl)) {
         blockedUnc = true;
@@ -119,7 +133,8 @@ export async function inspectGitRepoState(upd, { fetchRemote = false } = {}) {
       } catch {}
     }
     try {
-      const targetRef = branch && branch !== 'HEAD' ? `${remoteName}/${branch}` : '@{u}';
+      const targetBranch = remoteBranch && remoteBranch !== 'HEAD' ? remoteBranch : branch;
+      const targetRef = targetBranch && targetBranch !== 'HEAD' ? `${remoteName}/${targetBranch}` : '@{u}';
       const counts = await execGit(['rev-list', '--left-right', '--count', `HEAD...${targetRef}`], repoDir, 5000);
       const parts = counts.split(/\s+/).map((x) => parseInt(x, 10));
       if (Number.isInteger(parts[0])) ahead = parts[0];
@@ -132,6 +147,7 @@ export async function inspectGitRepoState(upd, { fetchRemote = false } = {}) {
     repoDir,
     repoPath: safeRepoName,
     branch,
+    remoteBranch,
     commit,
     dirty,
     remoteName,
@@ -164,13 +180,14 @@ function getChannelIdsSig(cdpMod) {
 }
 
 export async function executeGitPullHotReload(upd, gitState, actionName = 'pull') {
-  const { repoDir, repoPath, branch, commit: prevCommit, dirty, remoteName, remoteUrl, netGitCfg } = gitState;
+  const { repoDir, repoPath, branch, remoteBranch, commit: prevCommit, dirty, remoteName, remoteUrl, netGitCfg } = gitState;
   const cdp = upd.getCdp();
   try {
     const prevFullSha = await execGit(['rev-parse', 'HEAD'], repoDir, 5000).catch(() => '');
+    const pullBranch = remoteBranch && remoteBranch !== 'HEAD' ? remoteBranch : branch;
     const pullArgs =
-      branch && branch !== 'HEAD'
-        ? ['pull', '--ff-only', '--no-recurse-submodules', remoteName, branch]
+      pullBranch && pullBranch !== 'HEAD'
+        ? ['pull', '--ff-only', '--no-recurse-submodules', remoteName, pullBranch]
         : ['pull', '--ff-only', '--no-recurse-submodules'];
     const pullOut = await execGit(pullArgs, repoDir, 15000, netGitCfg);
     const nextCommit = await execGit(['rev-parse', '--short', 'HEAD'], repoDir, 5000).catch(() => prevCommit);

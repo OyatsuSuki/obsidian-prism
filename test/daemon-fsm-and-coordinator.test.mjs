@@ -1162,3 +1162,50 @@ test('readCliPollIntervalMs parses valid integer pollIntervalMs within [500, 600
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('inspectGitRepoState & executeGitPullHotReload respect branch.<name>.remote when multiple remotes exist', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { inspectGitRepoState, executeGitPullHotReload } = await import('../src/daemon/repo-update-coordinator.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-multi-remote-'));
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+  try {
+    const originBare = path.join(tmp, 'origin.git');
+    const forkBare = path.join(tmp, 'fork.git');
+    const work = path.join(tmp, 'work');
+    fs.mkdirSync(originBare);
+    fs.mkdirSync(forkBare);
+    fs.mkdirSync(work);
+    git(originBare, 'init', '--bare');
+    git(forkBare, 'init', '--bare');
+    git(work, 'init', '-b', 'main');
+    git(work, 'config', 'user.email', 'test@example.com');
+    git(work, 'config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(work, 'a.txt'), 'v1\n', 'utf8');
+    git(work, 'add', 'a.txt');
+    git(work, 'commit', '-m', 'init');
+    git(work, 'remote', 'add', 'origin', originBare);
+    git(work, 'remote', 'add', 'fork', forkBare);
+    git(work, 'push', '-u', 'origin', 'main');
+    git(work, 'checkout', '-b', 'release/custom');
+    git(work, 'push', '-u', 'fork', 'release/custom');
+
+    const upd = {
+      rootDir: work,
+      resolveGitRepoDir: () => work,
+      getCdp: () => ({ PLUGIN_VERSION: '1.0.9-oyatsu.1', SYNC_ROOT_FILES: [], SYNC_SUBDIRS: [], CHANNEL_REGISTRY: [] }),
+      invokeRebuildBundle: () => {},
+      getSessions: () => new Map(),
+    };
+    const st = await inspectGitRepoState(upd, { fetchRemote: true });
+    assert.equal(st.branch, 'release/custom');
+    assert.equal(st.remoteName, 'fork', 'Must use branch.<name>.remote (fork) instead of hardcoded origin');
+    assert.equal(st.remoteBranch, 'release/custom');
+    assert.equal(st.behind, 0);
+
+    const pullRes = await executeGitPullHotReload(upd, st, 'pull');
+    assert.equal(pullRes.ok, true, `Pull against tracked fork remote must succeed: ${pullRes.error || ''}`);
+    assert.equal(pullRes.remoteName, 'fork');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
