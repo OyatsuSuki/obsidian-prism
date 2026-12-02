@@ -248,6 +248,7 @@ const REMOVE_EXPRESSION = `(() => {
   delete globalThis.__agPrismModelGlyphCrystal;
   delete globalThis.__agPrismStreamChoreography;
   delete globalThis.__agPrismRimCanvas;
+  delete globalThis.__agPrismScrollbarClip;
   delete globalThis.__agPrismHostEnhancer;
   delete globalThis.__agPrismConvAura;
   delete globalThis.__agPrismSmoothCaret;
@@ -469,6 +470,10 @@ const REMOVE_EXPRESSION = `(() => {
     document.querySelectorAll('[' + attr + ']').forEach((el) => el.removeAttribute(attr));
   });
   document.querySelectorAll('.ag-cs-inline-diff-box, .ag-cs-diff-ctx-menu, .ag-cs-sb-more-wrap').forEach((n) => n.remove());
+  document.querySelectorAll('[data-ag-sb-clip]').forEach((el) => {
+    el.removeAttribute('data-ag-sb-clip');
+    if (el.style) el.style.clipPath = '';
+  });
   document.querySelectorAll('[data-ag-cs-top-toolbar]').forEach((el) => {
     el.removeAttribute('data-ag-cs-top-toolbar');
     if (el.style && typeof el.style.removeProperty === 'function') {

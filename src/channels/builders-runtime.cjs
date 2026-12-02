@@ -343,23 +343,31 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function readCompiledWorkbenchEnhancerAssets(opts = null) {
+    const clipPath = path.join(rootDir, 'src', 'runtime', 'overlay-scrollbar-clip.js');
     const filePath = path.join(rootDir, 'host-workbench-enhancer.js');
     if (!fs.existsSync(filePath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
-    const sig = getFileSig(filePath);
+    const hasClip = fs.existsSync(clipPath);
+    const sig = `${hasClip ? getFileSig(clipPath) : '0'}|${getFileSig(filePath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('workbenchEnhancer');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
+    const fileEntries = [];
+    if (hasClip) fileEntries.push({ rel: 'src/runtime/overlay-scrollbar-clip.js', fullPath: clipPath });
+    fileEntries.push({ rel: 'host-workbench-enhancer.js', fullPath: filePath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'workbenchEnhancer',
       sig,
-      fileEntries: [{ rel: 'host-workbench-enhancer.js', fullPath: filePath }],
+      fileEntries,
       opts,
       compileFn: () => {
-        const minRuntime = minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false });
+        const parts = [];
+        if (hasClip) parts.push(minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: false }));
+        parts.push(minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false }));
+        const minRuntime = parts.join(';\n');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -396,9 +404,9 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { (window.__agPrism || window.__agClaudeStyle)?.detachHostEnhancer?.(); } catch {}
       try {
         document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.((n) => n.remove());
+        document.querySelectorAll?.('[data-ag-sb-clip]')?.forEach?.((e) => { if (e.style) e.style.clipPath = ''; e.removeAttribute('data-ag-sb-clip'); });
       } catch {}
-      try { delete window.__agPrismHostEnhancer; } catch {}
-      try { delete globalThis.__agPrismHostEnhancer; } catch {}
+      for (const k of ['__agPrismScrollbarClip', '__agPrismHostEnhancer']) { try { delete window[k]; } catch {} try { delete globalThis[k]; } catch {} }
     };
     const isLiveDisabled = () => {
       try {

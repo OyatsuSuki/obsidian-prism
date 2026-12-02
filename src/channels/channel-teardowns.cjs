@@ -418,7 +418,10 @@ const WORKBENCH_ENHANCER_REMOVE_EXPRESSION = `(() => {
   try { (window.__agPrism || window.__agClaudeStyle)?.detachHostEnhancer?.(); } catch {}
   try {
     document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.((n) => n.remove());
+    document.querySelectorAll?.('[data-ag-sb-clip]')?.forEach?.((el) => { if (el.style) el.style.clipPath = ''; el.removeAttribute('data-ag-sb-clip'); });
   } catch {}
+  try { delete window.__agPrismScrollbarClip; } catch {}
+  try { delete globalThis.__agPrismScrollbarClip; } catch {}
   try { delete window.__agPrismHostEnhancer; } catch {}
   try { delete globalThis.__agPrismHostEnhancer; } catch {}
   return { ok: true, status: 'off' };

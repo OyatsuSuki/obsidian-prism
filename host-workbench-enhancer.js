@@ -249,6 +249,8 @@
     const preSyncCache = new WeakMap();
     let cachedConvView = null;
     let lastOutlineStreamSyncAt = 0;
+    const sbClipMod = win?.__agPrismScrollbarClip || G.__agPrismScrollbarClip;
+    const overlayClipGuard = sbClipMod?.createOverlayScrollbarClipGuard?.({ doc, win, mut, isDead }) || null;
 
     const boundNavRails = new WeakSet();
     const navRailUnsubscribers = [];
@@ -1544,6 +1546,7 @@ if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
         syncCodeBlocks(scanScopes, activeConv);
         syncNavRails();
         syncAutoScrollFloorGuard();
+        overlayClipGuard?.sync?.();
       }
 if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) syncSubagentRunningAmbient(Boolean(isFull || flags.o), flags?.o ? null : scanScopes);
 if (isFull || flags.s || flags.r || flags.t || langChanged) syncSidebarOverflowTools();
@@ -1569,6 +1572,7 @@ refreshOutlineLocaleTexts();
       if (localDestroyed) return;
       localDestroyed = true;
       cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide();
+      overlayClipGuard?.destroy?.();
       foldFeedbackTimer = cTO(foldFeedbackTimer);
       ambientThrottleTimer = 0;
       [sonarTimers, nonDiffAnimTimers].forEach((s) => { s.forEach(clearTimeout); s.clear(); });
@@ -1613,6 +1617,7 @@ runFastScrollToBottom,
 syncSidebarOverflowTools,
 getDebugState: () => ({
 ...stats,
+clippedScrollbars: overlayClipGuard?.getStats?.()?.clippedScrollbars ?? 0,
 inlineDiffToggleCount: win?.__agPrismInlineDiff?.getDebugState?.()?.inlineDiffToggleCount ?? 0,
 outlineOpen,
 lastCascadeId,
