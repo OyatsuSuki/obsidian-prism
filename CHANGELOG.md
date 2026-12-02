@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-oyatsu.2] - 2026-12-02
+
+> **Oyatsu 精选维护版 `v1.0.9-oyatsu.2`**：修复最大化侧边栏编辑器/预览器后收缩悬浮输入框的胶囊错位与圆角异常，以及多远端 Git 仓库同步错选 `origin` 报错。
+
+### 修复内容
+- **修复最大化侧边栏后收缩悬浮输入框胶囊布局与圆角错位**：在 `style.css` 为 `.agy-floating-composer-pill` 补充专用规则，恢复原生 `44px / 22px`（状态栏展开时 `18px`）外框与 `42px / row / 21px`（状态栏展开时 `17px`）横向单行内框，解决 `Ask anything` 与麦克风按钮纵向错位及高度翻倍问题。
+- **修复多远端 Git 开发仓库同步报错**：在 `src/daemon/repo-update-coordinator.mjs` 优先读取当前分支追踪的 `branch.<name>.remote` 与 `branch.<name>.merge`，避免 `release/oyatsu` 等分支误向 `origin` 拉取报错；同步补齐 Channel 13 错误边界格式。
+
 ## [1.0.9-oyatsu.1] - 2026-12-02
 
 > **Oyatsu 精选维护版 `v1.0.9-oyatsu.1`**（基于上游 `v1.0.9-beta.2`）：同步上游最新全部稳定性、防白屏卡死、SSH/多窗额度隔离与长 PDF 校准修复，保留 Oyatsu 全量自定义体验增强，并新增悬浮滚动条视口裁剪防侵入修复。
