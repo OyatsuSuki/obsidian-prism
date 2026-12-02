@@ -5,34 +5,19 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const MIN_CODE_FOLD_LINES = 48;
-  const SONAR_DURATION_MS = 720;
-  const OUTLINE_HIDE_DELAY_MS = 220;
-
+  const MIN_CODE_FOLD_LINES = 48, SONAR_DURATION_MS = 720, OUTLINE_HIDE_DELAY_MS = 220;
   function markNoTr(e) {
-    if (e && e.setAttribute) {
-      for (const s of 'translate=no,data-no-translate=true,data-ag-localization-skip=true,data-agy-no-translate=true,data-antigravity-zh-skip=1'.split(',')) {
-        const p = s.split('=');
-        e.setAttribute(p[0], p[1]);
-      }
-    }
+    if (e?.setAttribute) for (const s of 'translate=no,data-no-translate=true,data-ag-localization-skip=true,data-agy-no-translate=true,data-antigravity-zh-skip=1'.split(',')) { const p = s.split('='); e.setAttribute(p[0], p[1]); }
     return e;
   }
-
-  const SIDECAR_THEME_VARS =
-    '--background,--content,--shell,--body-background,--sidebar,--sidebar-muted,--sidebar-secondary,--card,--card-border,--border,--secondary,--secondary-foreground,--muted,--muted-foreground,--foreground,--placeholder,--primary,--primary-foreground,--accent,--link,--error,--warning,--success,--scrim,--ag-cs-tonal-0,--ag-cs-tonal-1,--ag-cs-tonal-2,--ag-cs-tonal-3,--ag-cs-tonal-4,--font-sans'.split(',');
+  const SIDECAR_THEME_VARS = '--background,--content,--shell,--body-background,--sidebar,--sidebar-muted,--sidebar-secondary,--card,--card-border,--border,--secondary,--secondary-foreground,--muted,--muted-foreground,--foreground,--placeholder,--primary,--primary-foreground,--accent,--link,--error,--warning,--success,--scrim,--ag-cs-tonal-0,--ag-cs-tonal-1,--ag-cs-tonal-2,--ag-cs-tonal-3,--ag-cs-tonal-4,--font-sans'.split(',');
   /* @host-compat host-selectors.cjs#autoscrollViewport */
-  const S_VP = '[data-testid="autoscroll-viewport"]';
-  const S_CV = '[data-testid="conversation-view"]';
+  const S_VP = '[data-testid="autoscroll-viewport"]', S_CV = '[data-testid="conversation-view"]';
   const S_RUN_BTN = '[data-testid="agent-input-box"] [data-testid="input-cancel-button"], [data-testid="agent-input-box"] [data-testid="stop-button"]';
   /* @host-compat host-selectors.cjs#HOST_INTERACTION_SELECTORS */
   const S_PANE_STOP = '[data-testid="aux-pane-split"],[data-tiling-pane],[data-split-panes],[data-testid="sidebar-split"]';
   const S_SUB_SC = '[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"],[data-testid="side-question-panel"]';
-  const S_PANE_SCOPE = `${S_CV},${S_SUB_SC},[data-side-panel-body]`;
-  const S_NT = '[data-testid="conversation-navigator-turn"]';
-  const S_NG = '[data-testid="conversation-navigator-group"]';
-  const S_TRIG = '.ag-cs-nav-outline-trigger';
-  const A_OVC = 'data-ag-ov-sec-closing';
+  const S_PANE_SCOPE = `${S_CV},${S_SUB_SC},[data-side-panel-body]`, S_NT = '[data-testid="conversation-navigator-turn"]', S_NG = '[data-testid="conversation-navigator-group"]', S_TRIG = '.ag-cs-nav-outline-trigger', A_OVC = 'data-ag-ov-sec-closing';
 
   const UI_RAW = {
     'zh-CN': '折叠|展开|行|提问导航| 轮|收起步骤|已收起 | 项|已是最简|过滤本会话提问...|无匹配提问|章节|',
@@ -245,12 +230,9 @@
       }
     };
 
-    const codeLineCache = new WeakMap();
-    const preSyncCache = new WeakMap();
-    let cachedConvView = null;
-    let lastOutlineStreamSyncAt = 0;
-    const sbClipMod = win?.__agPrismScrollbarClip || G.__agPrismScrollbarClip;
-    const overlayClipGuard = sbClipMod?.createOverlayScrollbarClipGuard?.({ doc, win, mut, isDead }) || null;
+    const codeLineCache = new WeakMap(), preSyncCache = new WeakMap();
+    let cachedConvView = null, lastOutlineStreamSyncAt = 0;
+    const sbClip = (win?.__agPrismScrollbarClip || G.__agPrismScrollbarClip)?.createOverlayScrollbarClipGuard?.({ doc, win, mut, isDead }) || null;
 
     const boundNavRails = new WeakSet();
     const navRailUnsubscribers = [];
@@ -1546,7 +1528,7 @@ if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
         syncCodeBlocks(scanScopes, activeConv);
         syncNavRails();
         syncAutoScrollFloorGuard();
-        overlayClipGuard?.sync?.();
+        sbClip?.sync?.();
       }
 if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) syncSubagentRunningAmbient(Boolean(isFull || flags.o), flags?.o ? null : scanScopes);
 if (isFull || flags.s || flags.r || flags.t || langChanged) syncSidebarOverflowTools();
@@ -1571,8 +1553,7 @@ refreshOutlineLocaleTexts();
     function destroy() {
       if (localDestroyed) return;
       localDestroyed = true;
-      cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide();
-      overlayClipGuard?.destroy?.();
+      cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide(); sbClip?.destroy?.();
       foldFeedbackTimer = cTO(foldFeedbackTimer);
       ambientThrottleTimer = 0;
       [sonarTimers, nonDiffAnimTimers].forEach((s) => { s.forEach(clearTimeout); s.clear(); });
@@ -1617,7 +1598,7 @@ runFastScrollToBottom,
 syncSidebarOverflowTools,
 getDebugState: () => ({
 ...stats,
-clippedScrollbars: overlayClipGuard?.getStats?.()?.clippedScrollbars ?? 0,
+clippedScrollbars: sbClip?.getStats?.()?.clippedScrollbars ?? 0,
 inlineDiffToggleCount: win?.__agPrismInlineDiff?.getDebugState?.()?.inlineDiffToggleCount ?? 0,
 outlineOpen,
 lastCascadeId,

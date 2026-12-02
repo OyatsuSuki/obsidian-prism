@@ -597,19 +597,8 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
         ap(panel, ap(dv(HC + 'panel-head'), headLeft, headRight));
         if (isQuotasTab) return renderQuotasView(panel, lang, ui);
 
-<<<<<<< HEAD
-        const makeLocalNote = () => dv(HC + 'local-note', scL[5], { 'data-local-scope-note': '1' });
+        const mkFt = (x) => ap(dv(HC + 'foot'), x, dv(HC + 'local-note', scL[5], { 'data-local-scope-note': '1' }));
         const ac = fmtCnt(toNum(data.activeSessions)), ar = fmtCnt(arch), sS = arch > 0 ? `${scL[2]} ${ac} · ${scL[3]} ${ar}` : !includeArchived ? scL[1] : '', stC = HC + 'stat', skA = skeleton ? { 'data-skeleton': '' } : null, fmt = usageCore.homeShortDateFormat(lang);
-=======
-        if (isQuotasTab) { renderQuotasView(panel, lang, ui); return; }
-
-        const mkFt = (x) => ap(dv(HC + 'foot'), x, dv(HC + 'local-note', localNote, { 'data-local-scope-note': '1' }));
-        const ac = fmtCnt(toNum(data.activeSessions));
-        const ar = fmtCnt(arch);
-        const sS = arch > 0 ? `${kA} ${ac} · ${kH} ${ar}` : !includeArchived ? actLbl : '';
-
-        const stC = HC + 'stat';
->>>>>>> bed65c1 (fix(home): port #181 studio dashboard footer layout & spacing polish on top of c4d7efa + 56b43e5)
         if (activeTab === 'overview') {
           const stats = dv(stC + 's'), cacheVal = isFin(data.cacheHitRate) ? usageCore.fmtPct(data.cacheHitRate * 100, 1) : '—';
           const cacheTitle = isFin(data.cacheHitRate) ? `${ui.cacheRead || 'Cache'}: ${fmtTok(data.cacheReadTokens || 0)} / ${fmtTok(data.totalInput || 0)}${data.peakHour ? ` · ${data.peakHour}` : ''}` : data.peakHour || '—';
@@ -643,25 +632,11 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
           heat.addEventListener('mouseleave', hideHeatTip);
           ap(panel, heat, mkFt(data.funBook ? sp(HC + 'fun', data.funBook) : null));
         } else {
-<<<<<<< HEAD
           const models = data.models || [], emptyMsg = ui.noModelUsage || 'No model usage data yet';
-          if (!models.length) return ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${scL[3]} ${ar})` : emptyMsg), makeLocalNote());
+          if (!models.length) return ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${scL[3]} ${ar})` : emptyMsg), mkFt());
           const ids = models.map((m) => m.id), columns = data.modelDays || [];
           for (const col of columns) for (const id in col.models || {}) ids.push(id);
           const baseColours = modelColours(ids), colourSpecs = resolveHomeModelColours(ids, baseColours), mcOf = (id) => colourSpecs[id] || { idx: baseColours[id] ?? 0, dark: '#4F8BFF', light: '#2563EB' }, lightNow = isLightHomeTheme(d);
-=======
-          const models = data.models || [];
-          const emptyMsg = ui.noModelUsage || 'No model usage data yet';
-          if (models.length === 0) { ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${kH} ${ar})` : emptyMsg), mkFt()); return; }
-          const ids = models.map((m) => m.id);
-          const columns = data.modelDays || [];
-          const fmt = usageCore.homeShortDateFormat(lang);
-          for (const col of columns) for (const id of Object.keys(col.models || {})) ids.push(id);
-          const baseColours = modelColours(ids);
-          const colourSpecs = resolveHomeModelColours(ids, baseColours);
-          const mcOf = (id) => colourSpecs[id] || { idx: baseColours[id] ?? 0, dark: '#4F8BFF', light: '#2563EB' };
-          const lightNow = isLightHomeTheme(d);
->>>>>>> bed65c1 (fix(home): port #181 studio dashboard footer layout & spacing polish on top of c4d7efa + 56b43e5)
 
           if (columns.length) {
             let peak = 0, peakIdx = -1;
@@ -700,7 +675,6 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
             });
           }
 
-<<<<<<< HEAD
       const totalAll = models.reduce((s, m) => s + m.tokens, 0), rowCap = usageCore.HOME_MODEL_ROWS, shown = modelsExpanded ? models : models.slice(0, rowCap), mC = HC + 'model', listEl = dv(mC + 's');
       for (const m of shown) {
         const row = dv(mC), inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
@@ -708,30 +682,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
         ap(listEl, ap(row, applyModelSwatchColor(sp(mC + '-swatch'), mcOf(m.id), lightNow), sp(mC + '-name', m.id), sp(mC + '-split', `${fmtTok(inp)} ${ui.tokensInShort || fb[3]} · ${fmtTok(m.output || 0)} ${ui.tokensOutShort || fb[4]}${isFin(m.cacheHitRate) ? ` · ${Math.round(m.cacheHitRate * 100)}% ${ui.cacheShort || 'Cache'}` : ''}`), sp(mC + '-share', totalAll > 0 ? (Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%' : '—')));
       }
           if (models.length > rowCap) { const hc = models.length - rowCap; ap(listEl, bt(mC + 's-more', modelsExpanded ? ui.showLess || 'Show less' : isFn(ui.showMoreN) ? ui.showMoreN(hc) : `Show ${hc} more`, () => { modelsExpanded = !modelsExpanded; renderHomePanel(); })); }
-          ap(panel, listEl, makeLocalNote());
-=======
-          const totalAll = models.reduce((s, m) => s + m.tokens, 0);
-          const rowCap = usageCore.HOME_MODEL_ROWS;
-          const shown = modelsExpanded ? models : models.slice(0, rowCap);
-          const mC = HC + 'model';
-          const listEl = dv(mC + 's');
-          const swarmBadge = ui.swarmBadge || fb[2];
-          const inUnit = ui.tokensInShort || fb[3];
-          const outUnit = ui.tokensOutShort || fb[4];
-          for (const m of shown) {
-            const row = dv(mC);
-            const subShare = m.tokens > 0 && m.subagentTokens > 0 ? ` · ${swarmBadge} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : '';
-            row.title = `${m.id} · ${m.sessions} ${ui.sessionsUnit || 'sessions'}${subShare}`;
-            const inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
-            const cacheTag = isFin(m.cacheHitRate) ? ` · ${Math.round(m.cacheHitRate * 100)}% ${ui.cacheShort || 'Cache'}` : '';
-            ap(listEl, ap(row, applyModelSwatchColor(sp(mC + '-swatch'), mcOf(m.id), lightNow), sp(mC + '-name', m.id), sp(mC + '-split', `${fmtTok(inp)} ${inUnit} · ${fmtTok(m.output || 0)} ${outUnit}${cacheTag}`), sp(mC + '-share', totalAll > 0 ? (Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%' : '—')));
-          }
-          if (models.length > rowCap) {
-            const hc = models.length - shown.length;
-            ap(listEl, bt(mC + 's-more', modelsExpanded ? ui.showLess || 'Show less' : isFn(ui.showMoreN) ? ui.showMoreN(hc) : `Show ${hc} more`, () => { modelsExpanded = !modelsExpanded; renderHomePanel(); }));
-          }
           ap(panel, listEl, mkFt());
->>>>>>> bed65c1 (fix(home): port #181 studio dashboard footer layout & spacing polish on top of c4d7efa + 56b43e5)
         }
       });
       if (focusSel) try { panel.querySelector?.(focusSel)?.focus?.(); } catch {}

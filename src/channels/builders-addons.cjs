@@ -11,7 +11,7 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { VALIDATORS, PARTITIONS_BINDING, reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
-const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
+const { packTextJsExpr, compactStaticStringArrayMap, minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
 const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
@@ -244,10 +244,12 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           const packedTr = packTextJsExpr(trJson, 5600);
           parts.push(`globalThis.__agPrismI18nTr=JSON.parse(${packedTr});if(typeof window!=="undefined")window.__agPrismI18nTr=globalThis.__agPrismI18nTr`);
         }
-        parts.push(minifySingleSource(fs.readFileSync(locPath, 'utf8'), { allowMemberProps: false }));
+        const jsUnits = [compactStaticStringArrayMap(fs.readFileSync(locPath, 'utf8'), 'UI_TABLE')];
+        if (hasStageGl) jsUnits.push(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')));
+        jsUnits.push(minifyEmbeddedCssTemplate(fs.readFileSync(setPath, 'utf8')));
+        if (hasSetExt) jsUnits.push(minifyEmbeddedCssTemplate(fs.readFileSync(setExtPath, 'utf8')));
         if (hasBrand) parts.push(minifySingleSource(fs.readFileSync(brandPath, 'utf8'), { allowMemberProps: false }));
         if (hasAtlas) parts.push(fs.readFileSync(atlasPath, 'utf8').trim());
-        if (hasStageGl) parts.push(minifySingleSource(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')), { allowMemberProps: false }));
         if (hasI18nExt) {
           try { delete require.cache[require.resolve(i18nExtPath)]; } catch {}
           const extMod = require(i18nExtPath);
@@ -255,8 +257,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           const packedExt = packTextJsExpr(extJson, 5600);
           parts.push(`(()=>{const L=['zh-CN','zh-TW','en','ja','ko','es','fr','de','tr'],I=Object.fromEntries(L.map((l,i)=>[l,i])),T=JSON.parse(${packedExt}),n=l=>{const r=typeof l==='string'?l.trim().toLowerCase().replace(/_/g,'-'):'';if(!r||r==='auto')return'en';if(r==='zh-tw'||r==='zh-hk'||r==='zh-mo'||r==='zh-hant'||r.startsWith('zh-hant-'))return'zh-TW';if(r==='zh'||r==='zh-cn'||r==='zh-hans'||r.startsWith('zh-')||r==='yue'||r.startsWith('yue-'))return'zh-CN';if(r==='tr'||r.startsWith('tr-')||r==='turkish'||r==='t\\u00fcrk\\u00e7e'||r==='turkce')return'tr';for(const c of['ja','ko','es','fr','de'])if(r===c||r.startsWith(c+'-'))return c;return'en'},g=l=>{const x=I[n(l)]??2,o={};for(const k of Object.keys(T))o[k]=T[k][x];return o},a={LOCALES:L,TABLE:T,normalizeLocale:n,getStrings:g,mergeIntoUiStrings:(b,l)=>Object.assign({},b||{},g(l))};globalThis.__agPrismI18nExtBeta4=a;if(typeof window!=='undefined')window.__agPrismI18nExtBeta4=a})()`);
         }
-        parts.push(minifySingleSource(fs.readFileSync(setPath, 'utf8'), { allowMemberProps: false }));
-        if (hasSetExt) parts.push(minifySingleSource(fs.readFileSync(setExtPath, 'utf8'), { allowMemberProps: false }));
+        parts.push(minifySingleSource(jsUnits.join(';\n'), { allowMemberProps: false }));
         const minRuntime = parts.join(';\n');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };

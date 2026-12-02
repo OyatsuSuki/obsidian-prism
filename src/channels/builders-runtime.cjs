@@ -12,10 +12,94 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
-const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
+const { packLzssJsExpr } = require('../compiler/css-pack.cjs');
+const { minifyEmbeddedCssTemplate, decodeSimpleJsString } = require('../compiler/js-serializer.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { minifyEmbeddedGlslTemplates, stripUnusedUpstreamMenuObserver } = require('../compiler/part-preprocess.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+
+function packSharedTelemetryCss(absPaths, parts) {
+  const pclIdx = absPaths.findIndex((p) => p.endsWith('pulse-card-layout.js'));
+  const fbIdx = absPaths.findIndex((p) => p.endsWith('inline-fallback.js'));
+  const pvbIdx = absPaths.findIndex((p) => p.endsWith('pulse-vial-bridge.js'));
+  if (pclIdx < 0 || fbIdx < 0) return { prefix: '', parts };
+  const pclSrc = parts[pclIdx];
+  const fbSrc = parts[fbIdx];
+  const pclBlock = pclSrc.match(/const CSS = \(\(\) => \{[\s\S]*?\}\)\(\);/);
+  const fbBlock = fbSrc.match(/const expCss=[\s\S]*?const SHADOW_CSS=expCss\('[^']+'\)\+TIER_CSS;/);
+  if (!pclBlock || !fbBlock) return { prefix: '', parts };
+  const tArrM = pclBlock[0].match(/const T = \[([\s\S]*?)\];/);
+  const sLitM = pclBlock[0].match(/let s = ('(?:[^'\\]|\\.)+');/);
+  const fbKM = fbBlock[0].match(/const k=('[^']+'),t=\[([\s\S]*?)\];/);
+  const tierLitM = fbBlock[0].match(/const TIER_CSS=expCss\(('(?:[^'\\]|\\.)+')\);/);
+  const shadowLitM = fbBlock[0].match(/const SHADOW_CSS=expCss\(('(?:[^'\\]|\\.)+')\)\+TIER_CSS;/);
+  if (!tArrM || !sLitM || !fbKM || !tierLitM || !shadowLitM) return { prefix: '', parts };
+  const decodeList = (raw) => [...raw.matchAll(/'(?:[^'\\]|\\.)*'/g)].map((m) => decodeSimpleJsString(m[0]));
+  const pclT = decodeList(tArrM[1]);
+  let pclCss = decodeSimpleJsString(sLitM[1]);
+  const fbK = decodeSimpleJsString(fbKM[1]);
+  const fbT = decodeList(fbKM[2]);
+  const tierRaw = decodeSimpleJsString(tierLitM[1]);
+  const shadowRaw = decodeSimpleJsString(shadowLitM[1]);
+  if (!pclCss || !fbK || !tierRaw || !shadowRaw || pclT.some((v) => v == null) || fbT.some((v) => v == null)) return { prefix: '', parts };
+  const pclK = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  for (let i = pclT.length; i--; ) pclCss = pclCss.split('$' + pclK[i]).join(pclT[i]);
+  const expFb = (str) => {
+    let out = str;
+    for (let i = 0; i < fbT.length; i++) out = out.split('$' + fbK[i]).join(fbT[i]);
+    return out.replace(/!(?!important)/g, '!important');
+  };
+  const tierCss = expFb(tierRaw);
+  const shadowBase = expFb(shadowRaw);
+  const bundleList = [pclCss, tierCss, shadowBase];
+
+  let pvbPatched = null;
+  if (pvbIdx >= 0) {
+    const pvbSrc = parts[pvbIdx];
+    const pvStart = pvbSrc.indexOf(',PV=');
+    const udEnd = pvStart > 0 ? pvbSrc.indexOf(',L0=', pvStart) : -1;
+    if (pvStart > 0 && udEnd > pvStart) {
+      const pvbBlock = pvbSrc.slice(pvStart, udEnd);
+      const pvM = pvbBlock.match(/PV='([^']+)'\.replace/);
+      const k8M = pvbBlock.match(/K\w+="([^"]+)"/);
+      const d0Start = pvbBlock.indexOf('D0=Z("');
+      const d0End = d0Start >= 0 ? pvbBlock.indexOf('"),X=', d0Start) : -1;
+      const cssM = pvbBlock.match(/CSS=X\(`([^`]+)`\)/);
+      const udM = pvbBlock.match(/,(\w+)=X\(`([^`]+)`\)$/);
+      if (pvM && k8M && d0Start >= 0 && d0End > d0Start && cssM && udM) {
+        const d0Str = decodeSimpleJsString('"' + pvbBlock.slice(d0Start + 6, d0End) + '"');
+        if (d0Str != null) {
+          const pvExp = pvM[1].replace(/([^,]+):([^,]+),?/g, '--pulse-$1:var(--$2)!;');
+          const d0 = d0Str.split('|');
+          const k8 = k8M[1];
+          const expPvb = (s) => {
+            let out = s;
+            for (let i = d0.length; i--; ) {
+              const tok = i < 13 ? 'DGHKLNOQTWYZ_'[i] : "$?^&<'"[((i - 13) / 68) | 0] + k8[(i - 13) % 68];
+              out = out.split(tok).join(d0[i]);
+            }
+            return out.replace('@PV@', pvExp).replace(/!/g, '!important');
+          };
+          const pvbCss = expPvb(cssM[1]);
+          const pvbUd = expPvb(udM[2]);
+          if (!pvbCss.includes('\x01') && !pvbUd.includes('\x01')) {
+            bundleList.push(pvbCss, pvbUd);
+            pvbPatched = pvbSrc.slice(0, pvStart) + `,CSS=__agTelCss[3],${udM[1]}=__agTelCss[4]` + pvbSrc.slice(udEnd);
+          }
+        }
+      }
+    }
+  }
+
+  if (pclCss.includes('\x01') || tierCss.includes('\x01') || shadowBase.includes('\x01')) return { prefix: '', parts };
+  const packed = packLzssJsExpr(bundleList.join('\x01'));
+  if (!packed) return { prefix: '', parts };
+  const next = parts.slice();
+  next[pclIdx] = pclSrc.replace(pclBlock[0], 'const CSS=__agTelCss[0];');
+  next[fbIdx] = fbSrc.replace(fbBlock[0], 'const TIER_CSS=__agTelCss[1],SHADOW_CSS=__agTelCss[2]+TIER_CSS;');
+  if (pvbPatched) next[pvbIdx] = pvbPatched;
+  return { prefix: `const __agTelCss=(${packed}).split('\\x01');\n`, parts: next };
+}
 
 function unwrapConfigAndOpts(config, opts, cfgKeys) {
   let resolvedCfg = config;
@@ -65,10 +149,9 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       fileEntries,
       opts,
       compileFn: () => {
-        const minRuntime = absPaths.map(assetPath => {
-          const source = fs.readFileSync(assetPath, 'utf8');
-          return minifySingleSource(minifyEmbeddedCssTemplate(source), { allowMemberProps: false });
-        }).join(';\n');
+        const rawParts = absPaths.map((p) => minifyEmbeddedCssTemplate(fs.readFileSync(p, 'utf8')));
+        const { prefix, parts } = packSharedTelemetryCss(absPaths, rawParts);
+        const minRuntime = prefix + minifySingleSource(parts.join(';\n'), { allowMemberProps: false });
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -86,20 +169,11 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     });
   }
 
-  function buildTelemetryChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'telemetryMetrics', 'language', 'lang']);
-    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
-    if (!shouldEnableTelemetry(cfg)) return '';
-    const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
-    if (!minRuntime || !codeHash) return '';
-
-    const bootCfgJson = serializeJsonForEval(cfg);
-    const hashJson = serializeJsonForEval(codeHash);
-
-    return `(() => {
-  try {
+  let _telWrapperTpl = null;
+  function getTelemetryWrapperTpl() {
+    if (_telWrapperTpl) return _telWrapperTpl;
+    const raw = `(() => {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
     const cleanupTelemetry = () => {
       try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
       try { (window.__agCsPulseBridgeInst || globalThis.__agCsPulseBridgeInst)?.destroy?.(); } catch {}
@@ -125,9 +199,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null;
       } catch { return null; }
     };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
+    const bootCfg = __AG_TEL_BOOT__;
+    const targetHash = __AG_TEL_HASH__;
     const mountOrReuse = () => {
       if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
         return { ok: false, status: 'skipped-non-host' };
@@ -146,37 +219,52 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         try { (window.__agPrism || window.__agClaudeStyle)?.syncTelemetry?.(); } catch {}
         return { ok: true, reused: true, codeHash: targetHash };
       }
-
       cleanupTelemetry();
-      ;${minRuntime};
-
+      __AG_TEL_RT__();
       const mounted = window.__agPrismTelemetry || globalThis.__agPrismTelemetry;
       if (mounted && typeof mounted === 'object') {
         mounted.__prismCodeHash = targetHash;
         try { window.__agPrismTelemetry = mounted; } catch {}
         try { globalThis.__agPrismTelemetry = mounted; } catch {}
       }
-      const vc = globalThis.__agVialCore || window.__agVialCore;
-      if (vc) { try { window.__agVialCore = vc; globalThis.__agVialCore = vc; } catch {} }
-      const pl = globalThis.__agCsPulseCardLayout || window.__agCsPulseCardLayout;
-      if (pl) { try { window.__agCsPulseCardLayout = pl; globalThis.__agCsPulseCardLayout = pl; } catch {} }
-      const pv = globalThis.__agCsPulseVialBridge || window.__agCsPulseVialBridge;
-      if (pv) { try { window.__agCsPulseVialBridge = pv; globalThis.__agCsPulseVialBridge = pv; } catch {} }
+      for (const k of ['__agVialCore','__agPrismCapsuleSkin','__agCsPulseCardLayout','__agCsPulseVialBridge']) {
+        const v = globalThis[k] || window[k];
+        if (v) { try { window[k] = v; globalThis[k] = v; } catch {} }
+      }
       try { mounted?.sync?.(effectiveCfg); } catch {}
       try { (window.__agPrism || window.__agClaudeStyle)?.syncTelemetry?.(); } catch {}
       try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
       return { ok: true, status: 'mounted', codeHash: targetHash };
     };
-
     if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
       document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
       return { ok: true, status: 'deferred', codeHash: targetHash };
     }
     return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'telemetry', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
+})()`;
+    _telWrapperTpl = `(()=>{try{let __r;${minifySingleSource(`__r=${raw}`, { allowMemberProps: false })};return __r}catch(err){return{ok:false,status:'error',channel:'telemetry',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})()`;
+    return _telWrapperTpl;
   }
-  })()`;
+
+  function buildTelemetryChannelExpression(config = null, opts = null) {
+    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'telemetryMetrics', 'language', 'lang']);
+    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
+    if (!shouldEnableTelemetry(cfg)) return '';
+    const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
+    if (!minRuntime || !codeHash) return '';
+    const slimCfg = {
+      telemetryModule: cfg.telemetryModule,
+      telemetryQuotaMode: cfg.telemetryQuotaMode,
+      telemetryMetrics: cfg.telemetryMetrics || '',
+      language: cfg.language || cfg.lang || 'auto',
+      ...(cfg.__fallbackDelayMs !== undefined ? { __fallbackDelayMs: cfg.__fallbackDelayMs } : {}),
+    };
+    const tokenMap = {
+      __AG_TEL_BOOT__: serializeJsonForEval(slimCfg),
+      __AG_TEL_HASH__: serializeJsonForEval(codeHash),
+      '__AG_TEL_RT__();': `;${minRuntime};`,
+    };
+    return getTelemetryWrapperTpl().replace(/__AG_TEL_BOOT__|__AG_TEL_HASH__|__AG_TEL_RT__\(\);/g, (m) => tokenMap[m]);
   }
 
   // ── Channel 14: Effort Slider (crystal-prism-core + upstream-client + slider-coexist) ──
