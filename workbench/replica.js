@@ -304,7 +304,7 @@
         {
           prompt: '确认窗口失焦 1.2s 后全链路进入 0fps 停机并在聚焦 0ms 瞬醒。',
           workedFor: 'Worked for 11s',
-          thought: '核对 dual-mascot-rig、conv-aura、pulse-vial-bridge、effort-slider 失焦停帧门禁。',
+          thought: '核对 dual-mascot-rig、conv-aura、effort-slider 失焦停帧门禁。',
           tools: [],
           summary: '可在右上角「控台」点击「失焦 0fps 模拟」或「水试管 86% 预警」直接测试。',
         },

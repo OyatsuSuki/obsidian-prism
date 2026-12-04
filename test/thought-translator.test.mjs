@@ -8,7 +8,18 @@ import path from 'node:path';
 import tls from 'node:tls';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import {
+  ALLOWED_MT_HOSTS,
+  BING_TARGET_LANG_MAP,
+  GTX_TARGET_LANG_MAP,
+  MachineTranslateClient,
+  assertAllowedMtUrl,
+  buildBingRequestGroups,
+  mapBingTargetLang,
+  mapGtxTargetLang,
+} from '../vendor/thought-translator/machine-translate-client.mjs';
 import {
   ThoughtTranslatorService,
   SYSTEM_PROMPTS,
@@ -38,9 +49,15 @@ import {
   resolveSystemProxy,
 } from '../vendor/thought-translator/translator-service.mjs';
 
+const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
+const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
+const domBusMod = require(path.join(ROOT_DIR, 'src/runtime/dom-bus.js'));
+const CANONICAL_4_LOCALES = ['zh-CN', 'en', 'ja', 'de'];
+const NON_CJK_LOCALES = ['en', 'de'];
+const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 
 function mkRealTempDir(prefix) {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -104,7 +121,7 @@ function createMockDomEnv(extraWindowProps = {}) {
         String(v || '')
           .split(/\s+/)
           .filter(Boolean)
-          .forEach((c) => classes.add(c));
+          .forEach((c) => { classes.add(c); });
       },
       get textContent() {
         if (this._text !== undefined && this.childNodes.length === 0) return this._text;
@@ -117,6 +134,64 @@ function createMockDomEnv(extraWindowProps = {}) {
       },
       get firstChild() {
         return this.childNodes[0] || null;
+      },
+      get nextElementSibling() {
+        if (this._nextElementSibling !== undefined) return this._nextElementSibling;
+        if (!this.parentElement) return null;
+        const sibs = this.parentElement.children;
+        const idx = sibs.indexOf(this);
+        return idx >= 0 && idx + 1 < sibs.length ? sibs[idx + 1] : null;
+      },
+      set nextElementSibling(v) {
+        this._nextElementSibling = v;
+      },
+      get previousElementSibling() {
+        if (this._previousElementSibling !== undefined) return this._previousElementSibling;
+        if (!this.parentElement) return null;
+        const sibs = this.parentElement.children;
+        const idx = sibs.indexOf(this);
+        return idx > 0 ? sibs[idx - 1] : null;
+      },
+      set previousElementSibling(v) {
+        this._previousElementSibling = v;
+      },
+      replaceChildren(...nodes) {
+        for (const c of this.childNodes) c.parentElement = null;
+        this.children.length = 0;
+        this.childNodes.length = 0;
+        this._text = undefined;
+        for (const n of nodes) if (n) this.appendChild(n);
+      },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (cur.nodeType === 1 && cur.matches(sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      matches(sel) {
+        return String(sel || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .some((part) => {
+            if (!part) return false;
+            let rest = part;
+            const tagM = /^[a-zA-Z0-9-]+/.exec(rest);
+            if (tagM) {
+              if (this.tagName !== tagM[0].toUpperCase()) return false;
+              rest = rest.slice(tagM[0].length);
+            }
+            for (const cm of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+              if (!this.classList.contains(cm[1])) return false;
+            }
+            for (const am of rest.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) {
+              if (!this.hasAttribute(am[1])) return false;
+              if (am[2] !== undefined && this.getAttribute(am[1]) !== am[2]) return false;
+            }
+            return true;
+          });
       },
       setAttribute(k, v) {
         attrs.set(k, String(v));
@@ -137,7 +212,13 @@ function createMockDomEnv(extraWindowProps = {}) {
         return next;
       },
       appendChild(child) {
+        if (child.parentElement) child.parentElement.removeChild(child);
         child.parentElement = this;
+        const markConn = (n, v) => {
+          n.isConnected = v;
+          for (const ch of n.childNodes || []) markConn(ch, v);
+        };
+        markConn(child, this.isConnected);
         this.childNodes.push(child);
         if (child.nodeType === 1) this.children.push(child);
         return child;
@@ -160,16 +241,28 @@ function createMockDomEnv(extraWindowProps = {}) {
         const ci = this.children.indexOf(child);
         if (ci >= 0) this.children.splice(ci, 1);
         child.parentElement = null;
+        const markOff = (n) => {
+          n.isConnected = false;
+          for (const ch of n.childNodes || []) markOff(ch);
+        };
+        markOff(child);
       },
       remove() {
         if (this.parentElement) this.parentElement.removeChild(this);
       },
       addEventListener(ev, fn) {
-        listeners.set(ev, fn);
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        listeners.get(ev)?.delete(fn);
       },
       dispatchEvent(evName, payload = {}) {
-        const fn = listeners.get(evName);
-        if (fn) fn({ preventDefault() {}, stopPropagation() {}, ...payload });
+        const type = typeof evName === 'string' ? evName : evName?.type;
+        const evt = typeof evName === 'string'
+          ? { type, preventDefault() {}, stopPropagation() {}, ...payload }
+          : { preventDefault() {}, stopPropagation() {}, ...evName };
+        for (const fn of [...(listeners.get(type) || [])]) fn(evt);
       },
       dispatchClick() {
         this.dispatchEvent('click');
@@ -202,7 +295,7 @@ function createMockDomEnv(extraWindowProps = {}) {
           }
           return false;
         };
-        const matchNode = (node) => parts.some((p) => matchSingle(node, p));
+        const matchNode = (node) => parts.some((p) => matchSingle(node, p) || (node && node.nodeType === 1 && !p.includes(' ') && !p.includes('>') && node.matches(p)));
         const walk = (n) => {
           for (const ch of n.children || []) {
             if (matchNode(ch)) results.push(ch);
@@ -234,6 +327,8 @@ function createMockDomEnv(extraWindowProps = {}) {
   };
 
   const doc = {
+    hidden: false,
+    visibilityState: 'visible',
     documentElement: docEl,
     body: rootBody,
     createElement(tag) {
@@ -241,6 +336,13 @@ function createMockDomEnv(extraWindowProps = {}) {
       e.ownerDocument = doc;
       return e;
     },
+    createDocumentFragment() {
+      const e = makeEl('fragment');
+      e.ownerDocument = doc;
+      return e;
+    },
+    addEventListener() {},
+    removeEventListener() {},
     createTextNode(txt) {
       return {
         nodeType: 3,
@@ -273,6 +375,8 @@ function createMockDomEnv(extraWindowProps = {}) {
     URL,
     setTimeout,
     clearTimeout,
+    navigator: { language: 'zh-CN', clipboard: { writeText: () => Promise.resolve() } },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
     ...extraWindowProps,
   };
   sandbox.window = sandbox;
@@ -1237,18 +1341,15 @@ test('UX-3 & UX-6 regression: prioritizes data-ag-cs-lang over host lang="en", l
   assert.equal(rawBtn1.textContent, '原文', 'Must read data-ag-cs-lang="zh-CN" instead of host lang="en"');
   assert.equal(fbBadge1.textContent, '机翻降级');
 
-  // Toggle raw on so we can test live-refresh of "Hide Raw" across all 8 locales + yue->zh-CN / zh-HK->zh-TW migration
+  // Toggle raw on so we can test live-refresh of "Hide Raw" across all 4 locales + legacy zh-TW/zh-HK/yue->zh-CN migration
   rawBtn1.dispatchClick();
   assert.equal(rawBtn1.textContent, '收起原文');
 
   for (const [langCode, expRawBtn, expBadge] of [
     ['yue', '收起原文', '机翻降级'],
-    ['zh-HK', '收起原文', '機翻降級'],
-    ['zh-TW', '收起原文', '機翻降級'],
+    ['zh-HK', '收起原文', '机翻降级'],
+    ['zh-TW', '收起原文', '机翻降级'],
     ['ja', '原文を隠す', '機械翻訳代替'],
-    ['ko', '원문 숨기기', '기계 번역 대체'],
-    ['es', 'Ocultar original', 'Respaldo MT'],
-    ['fr', 'Masquer l’original', 'Secours MT'],
     ['de', 'Original ausblenden', 'MT-Fallback'],
     ['en', 'Hide Raw', 'Fallback'],
   ]) {
@@ -1345,17 +1446,14 @@ test('UX-5 & UX-8 regression: thought-settings-ui supports 8 locales + yue migra
   assert.equal(fetchBtn.textContent, 'モデル一覧取得');
   assert.equal(cacheBadge.textContent, 'キャッシュ 3 件');
 
-  // Switch across all 8 locales + yue->zh-CN migration dynamically
+  // Switch across all 4 locales + legacy yue/zh-TW->zh-CN migration dynamically
   for (const [loc, expFetch, expCache] of [
     ['yue', '拉取模型列表', '缓存 3 条'],
     ['zh-CN', '拉取模型列表', '缓存 3 条'],
-    ['zh-TW', '擷取模型清單', '快取 3 筆'],
-    ['ko', '모델 목록 가져오기', '캐시 3개'],
-    ['es', 'Obtener modelos', 'Caché: 3'],
-    ['fr', 'Charger les modèles', 'Cache : 3'],
+    ['zh-TW', '拉取模型列表', '缓存 3 条'],
+    ['ja', 'モデル一覧取得', 'キャッシュ 3 件'],
     ['de', 'Modelle abrufen', 'Cache: 3'],
     ['en', 'Fetch Models', 'Cache: 3'],
-    ['zh-TW', '擷取模型清單', '快取 3 筆'],
   ]) {
     docEl.setAttribute('data-ag-cs-lang', loc);
     cfgUi.onLanguageChanged(loc);
@@ -2662,28 +2760,30 @@ test('Mixed-language CoT regression: Chinese-prefixed English reasoning is never
 test('8-locale targetLang adaptation: prompt/boundary routing, GTX tl= mapping, EN/JA/KO/ES/FR/DE/zh-TW trigger rules, yue->zh-CN migration & cache isolation', async () => {
   const tmpDir = mkRealTempDir('prism-thought-8lang-');
   try {
-    // 1) normalizeTargetLang & canonicalizeThoughtSkeleton Japanese/Korean preservation
+    // 1) normalizeTargetLang (4 locales + legacy migration) & canonicalizeThoughtSkeleton Japanese preservation
     assert.equal(normalizeTargetLang('zh'), 'zh-CN');
     assert.equal(normalizeTargetLang('zh-CN'), 'zh-CN');
-    assert.equal(normalizeTargetLang('zh-Hant'), 'zh-TW');
-    assert.equal(normalizeTargetLang('zh-TW'), 'zh-TW');
-    assert.equal(normalizeTargetLang('zh-HK'), 'zh-TW');
-    assert.equal(normalizeTargetLang('zh-MO'), 'zh-TW');
+    assert.equal(normalizeTargetLang('zh-Hant'), 'zh-CN');
+    assert.equal(normalizeTargetLang('zh-TW'), 'zh-CN');
+    assert.equal(normalizeTargetLang('zh-HK'), 'zh-CN');
+    assert.equal(normalizeTargetLang('zh-MO'), 'zh-CN');
     assert.equal(normalizeTargetLang('yue'), 'zh-CN');
     assert.equal(normalizeTargetLang('zh-yue'), 'zh-CN');
     assert.equal(normalizeTargetLang('cantonese'), 'zh-CN');
     assert.equal(normalizeTargetLang('en-US'), 'en');
     assert.equal(normalizeTargetLang('ja-JP'), 'ja');
-    assert.equal(normalizeTargetLang('ko-KR'), 'ko');
-    assert.equal(normalizeTargetLang('es-ES'), 'es');
-    assert.equal(normalizeTargetLang('fr-FR'), 'fr');
+    assert.equal(normalizeTargetLang('ko-KR'), 'en');
+    assert.equal(normalizeTargetLang('es-ES'), 'en');
+    assert.equal(normalizeTargetLang('fr-FR'), 'en');
     assert.equal(normalizeTargetLang('de-DE'), 'de');
+    assert.equal(normalizeTargetLang('tr-TR'), 'en');
 
-    for (const loc of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de']) {
+    for (const loc of ['zh-CN', 'en', 'ja', 'de']) {
       assert.ok(SYSTEM_PROMPTS_BY_LANG[loc]?.technical?.length > 40, `Missing technical prompt for ${loc}`);
       assert.ok(SYSTEM_PROMPTS_BY_LANG[loc]?.concise?.length > 40, `Missing concise prompt for ${loc}`);
     }
     assert.equal(SYSTEM_PROMPTS_BY_LANG.yue, undefined, 'Legacy yue prompt slot must be removed');
+    assert.equal(SYSTEM_PROMPTS_BY_LANG['zh-TW'], undefined, 'Retired zh-TW prompt slot must be removed');
 
     const jaSkel = canonicalizeThoughtSkeleton('これはテストの推論です。');
     assert.ok(jaSkel.includes('これはテストの'), 'Japanese kana must survive skeleton canonicalization');
@@ -2693,40 +2793,35 @@ test('8-locale targetLang adaptation: prompt/boundary routing, GTX tl= mapping, 
       'Different Japanese strings must not collide on empty skeleton'
     );
 
-    // 2) Skip heuristics across 8 languages
+    // 2) Skip heuristics across 4 languages + legacy fallbacks
     const zhThought = '首先检查配置文件路径与权限状态，确认不存在异常残留字段后再继续执行。';
     const enThought = 'First verify the configuration file path and permission state before proceeding with validation.';
     const jaThought = 'まず設定ファイルのパスと権限を確認し、問題がないことを確かめてから次の処理に進みます。';
-    const koThought = '먼저 설정 파일 경로와 권한 상태를 확인하고 문제가 없는지 검증한 뒤 다음 단계로 진행합니다.';
 
     assert.equal(isAlreadyTargetLang(zhThought, 'en'), false, 'Chinese thought must translate when targetLang=en');
     assert.equal(isAlreadyTargetLang(enThought, 'en'), true, 'English thought should skip when targetLang=en');
     assert.equal(isAlreadyTargetLang(enThought, 'ja'), false, 'English thought must translate when targetLang=ja');
     assert.equal(isAlreadyTargetLang(zhThought, 'ja'), false, 'Chinese thought (no kana) must translate when targetLang=ja');
     assert.equal(isAlreadyTargetLang(jaThought, 'ja'), true, 'Japanese thought should skip when targetLang=ja');
-    assert.equal(isAlreadyTargetLang(enThought, 'ko'), false, 'English thought must translate when targetLang=ko');
-    assert.equal(isAlreadyTargetLang(koThought, 'ko'), true, 'Korean thought should skip when targetLang=ko');
-    assert.equal(isAlreadyTargetLang(enThought, 'es'), false, 'English thought must translate when targetLang=es');
-    assert.equal(isAlreadyTargetLang(enThought, 'fr'), false, 'English thought must translate when targetLang=fr');
     assert.equal(isAlreadyTargetLang(enThought, 'de'), false, 'English thought must translate when targetLang=de');
-    assert.equal(isAlreadyTargetLang(zhThought, 'zh-TW'), false, 'Simplified Chinese must NOT skip when targetLang=zh-TW');
+    assert.equal(isAlreadyTargetLang(zhThought, 'zh-TW'), true, 'Legacy zh-TW migrates to zh-CN and skips pure Simplified Chinese');
     assert.equal(isAlreadyTargetLang(zhThought, 'yue'), true, 'Legacy yue migrates to zh-CN and skips pure Simplified Chinese');
     assert.equal(isAlreadyTargetLang('分析问题中', 'en'), false, '5-char Chinese title must translate when targetLang=en');
     assert.equal(isAlreadyTargetLang('分析问题', 'en'), false, '4-char Chinese title must translate when targetLang=en');
 
-    // Frontend thought-client.js 8-locale / yue->zh-CN / zh-HK,MO->zh-TW mapping & short threshold parity
+    // Frontend thought-client.js 4-locale / yue & zh-TW/HK/MO->zh-CN mapping & short threshold parity
     const tcSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'thought-translator', 'thought-client.js'), 'utf8');
     assert.ok(
       tcSrc.includes("if (s === 'yue' || s.startsWith('yue-') || s === 'zh-yue' || s.includes('cantonese')) return 'zh-CN';"),
       'thought-client.js must migrate yue/cantonese to zh-CN'
     );
     assert.ok(
-      tcSrc.includes("if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-TW';"),
-      'thought-client.js must normalize zh-HK/zh-MO/zh-TW/zh-Hant to zh-TW'
+      tcSrc.includes("if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-CN';"),
+      'thought-client.js must normalize zh-HK/zh-MO/zh-TW/zh-Hant to zh-CN'
     );
     assert.ok(tcSrc.includes('!norm || norm.length < 4'), 'thought-client.js must use < 4 short-text threshold');
 
-    // 3) Backend AI + GTX tl= mapping + cache isolation across all 8 languages
+    // 3) Backend AI + GTX tl= mapping + cache isolation across all 4 languages
     const aiRequests = [];
     const gtxRequests = [];
     const mockFetch = async (url, init = {}) => {
@@ -2739,16 +2834,8 @@ test('8-locale targetLang adaptation: prompt/boundary routing, GTX tl= mapping, 
           ? 'EN:'
           : sys.includes('日本語')
           ? 'JA:'
-          : sys.includes('한국어')
-          ? 'KO:'
-          : sys.includes('español')
-          ? 'ES:'
-          : sys.includes('français')
-          ? 'FR:'
           : sys.includes('Deutsch')
           ? 'DE:'
-          : sys.includes('繁體中文')
-          ? 'TW:'
           : 'CN:';
         return new Response(
           JSON.stringify({ choices: [{ message: { content: `${tag} translated reasoning` } }] }),
@@ -2777,28 +2864,19 @@ test('8-locale targetLang adaptation: prompt/boundary routing, GTX tl= mapping, 
 
     const aiEn = await svc.translateThought({ text: zhThought, mode: 'ai', targetLang: 'en' });
     const aiJa = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'ja' });
-    const aiKo = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'ko' });
-    const aiEs = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'es' });
-    const aiFr = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'fr' });
     const aiDe = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'de' });
-    const aiTw = await svc.translateThought({ text: zhThought, mode: 'ai', targetLang: 'zh-TW' });
     const aiYue = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'yue' });
+    const aiTw = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'zh-TW' });
 
     assert.equal(aiEn.text, 'EN: translated reasoning');
     assert.equal(aiJa.text, 'JA: translated reasoning');
-    assert.equal(aiKo.text, 'KO: translated reasoning');
-    assert.equal(aiEs.text, 'ES: translated reasoning');
-    assert.equal(aiFr.text, 'FR: translated reasoning');
     assert.equal(aiDe.text, 'DE: translated reasoning');
-    assert.equal(aiTw.text, 'TW: translated reasoning');
     assert.equal(aiYue.text, 'CN: translated reasoning');
+    assert.equal(aiTw.text, 'CN: translated reasoning');
+    assert.equal(aiTw.cached, true, 'Legacy zh-TW must share zh-CN cache');
     assert.ok(aiEn.key.startsWith('ai_technical_en_v3_'));
     assert.ok(aiJa.key.startsWith('ai_technical_ja_v3_'));
-    assert.ok(aiKo.key.startsWith('ai_technical_ko_v3_'));
-    assert.ok(aiEs.key.startsWith('ai_technical_es_v3_'));
-    assert.ok(aiFr.key.startsWith('ai_technical_fr_v3_'));
     assert.ok(aiDe.key.startsWith('ai_technical_de_v3_'));
-    assert.ok(aiTw.key.startsWith('ai_technical_zh-TW_v3_'));
     assert.equal(aiYue.key, hashThoughtKey(enThought, 'ai_technical'), 'Legacy yue must migrate to zh-CN cache namespace');
 
     // Cache isolation check: zh-CN keeps exact legacy key format, and different targetLangs do not collide
@@ -2806,24 +2884,22 @@ test('8-locale targetLang adaptation: prompt/boundary routing, GTX tl= mapping, 
     assert.equal(aiCn.key, hashThoughtKey(enThought, 'ai_technical'), 'zh-CN cache key must stay 100% backward compatible');
     assert.notEqual(aiCn.key, aiJa.key);
 
-    // GTX tl= mapping across all 8 locales (+ yue->zh-CN, zh-HK->zh-TW cache unification)
+    // GTX tl= mapping across all 4 locales (+ yue/zh-TW/zh-HK->zh-CN cache unification)
     const mtCn = await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'zh-CN' });
     const mtTw = await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'zh-TW' });
     const mtHk = await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'zh-HK' });
     const mtYue = await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'yue' });
-    assert.equal(mtHk.cached, true, 'zh-HK must share zh-TW machine cache');
-    assert.equal(mtHk.text, mtTw.text);
+    assert.equal(mtTw.cached, true, 'zh-TW must share zh-CN machine cache');
+    assert.equal(mtHk.cached, true, 'zh-HK must share zh-CN machine cache');
+    assert.equal(mtHk.text, mtCn.text);
     assert.equal(mtYue.cached, true, 'yue must share zh-CN machine cache');
     assert.equal(mtYue.text, mtCn.text);
     await svc.translateThought({ text: zhThought, mode: 'machine', targetLang: 'en' });
     await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'ja' });
-    await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'ko' });
-    await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'es' });
-    await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'fr' });
     await svc.translateThought({ text: enThought, mode: 'machine', targetLang: 'de' });
     assert.deepEqual(
       gtxRequests.map((r) => r.tl),
-      ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de']
+      ['zh-CN', 'en', 'ja', 'de']
     );
 
     // Machine-fallback key in non-zh-CN still starts with 'mt_'
@@ -3540,13 +3616,10 @@ test('Issue #14 thought-settings-ui: renders 8-locale usage hint, 5+1 anti-trans
 
   const localeChecks = [
     ['zh-CN', '系统代理', 'Prism 后台服务未连接'],
-    ['zh-TW', '系統代理', 'Prism 背景服務未連線'],
+    ['zh-TW', '系统代理', 'Prism 后台服务未连接'],
     ['yue', '系统代理', 'Prism 后台服务未连接'],
     ['en', 'system proxy', 'Prism background service is disconnected'],
     ['ja', 'システムプロキシ', 'Prism バックグラウンドサービスに接続されていません'],
-    ['ko', '시스템 프록시', 'Prism 백그라운드 서비스가 연결되지 않았습니다'],
-    ['es', 'proxy del sistema', 'El servicio en segundo plano de Prism está desconectado'],
-    ['fr', 'proxy système', 'Le service d’arrière-plan Prism est déconnecté'],
     ['de', 'Systemproxy', 'Der Prism-Hintergrunddienst ist getrennt'],
   ];
   for (const [loc, expectedHint, expectedWarn] of localeChecks) {
@@ -4058,16 +4131,16 @@ test('Issue #99: thought-client + tool-step-verbs translates v2.35 tool steps be
 
   vm.runInNewContext(`${verbsSrc};\n${clientSrc}`, sandbox);
 
-  // Verify 8-locale static verb table completeness & 0 CJK leakage in non-CJK locales (ko/es/fr/de/tr)
+  // Verify 4-locale static verb table completeness & 0 CJK leakage in non-CJK locale (de)
   const verbsApi = sandbox.window.__agPrismToolStepVerbs;
   assert.ok(verbsApi, 'tool-step-verbs module must expose __agPrismToolStepVerbs');
   assert.equal(verbsApi.TOOL_STEP_VERB_KEYS.length, 17);
   const cjkRe = /[\u3400-\u9FFF\uF900-\uFAFF]/;
-  for (const loc of ['zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'fr', 'de', 'tr']) {
+  for (const loc of ['zh-CN', 'zh-TW', 'ja', 'de']) {
     for (const k of verbsApi.TOOL_STEP_VERB_KEYS) {
       const tr = verbsApi.lookupStaticToolVerb(k, loc);
       assert.ok(typeof tr === 'string' && tr.length > 0, `Missing static verb ${k} for ${loc}`);
-      if (['ko', 'es', 'fr', 'de', 'tr'].includes(loc)) {
+      if (loc === 'de') {
         assert.equal(cjkRe.test(tr), false, `CJK leak in ${loc} static verb for ${k}: ${tr}`);
       }
     }
@@ -4208,7 +4281,7 @@ test('SSE sync scanner: lossless split-UTF8, EOF trailing line, async-iterable b
     assert.equal(r2.text, 'Final Türkçe 结论');
 
     const store = svc.loadStore();
-    for (const loc of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr']) {
+    for (const loc of ['zh-CN', 'en', 'ja', 'de']) {
       assert.ok(SYSTEM_PROMPTS_BY_LANG[loc]?.technical?.length > 40, `Missing technical prompt for ${loc}`);
       assert.ok(SYSTEM_PROMPTS_BY_LANG[loc]?.concise?.length > 40, `Missing concise prompt for ${loc}`);
       const sys = svc._resolveSystemPrompt(store, loc);
@@ -4422,7 +4495,7 @@ test('thought-client high-backlog pacer commits burst deltas via pSk without clo
       }),
     };
 
-    const sc = req(path.join(ROOT_DIR, 'stream-choreography.js'));
+    const sc = req(path.join(ROOT_DIR, 'src/frontend/stream-choreography.js'));
     const ctl = sc.createStreamChoreographyController({
       isDestroyed: () => false,
       isMotionUltra: () => true,
@@ -4460,10 +4533,8 @@ test('thought-client high-backlog pacer commits burst deltas via pSk without clo
   }
 });
 
-test('repo-sync deploys vendor/thought-translator/sse-delta-scanner.mjs', async () => {
-  const { createRequire } = await import('node:module');
-  const req = createRequire(import.meta.url);
-  const { copyUpdatedRuntimeFromRepo } = req(path.join(ROOT_DIR, 'src', 'platform', 'repo-sync.cjs'));
+test('repo-sync deploys vendor/thought-translator/sse-delta-scanner.mjs and machine-translate-client.mjs', async () => {
+  const { copyUpdatedRuntimeFromRepo } = require(path.join(ROOT_DIR, 'src', 'platform', 'repo-sync.cjs'));
   const destDir = mkRealTempDir('prism-sse-sync-deploy-');
   try {
     const copied = copyUpdatedRuntimeFromRepo(ROOT_DIR, destDir);
@@ -4473,29 +4544,29 @@ test('repo-sync deploys vendor/thought-translator/sse-delta-scanner.mjs', async 
       true,
       'repo-sync must recursively deploy sse-delta-scanner.mjs'
     );
+    assert.equal(
+      fs.existsSync(path.join(destDir, 'vendor', 'thought-translator', 'machine-translate-client.mjs')),
+      true,
+      'repo-sync must recursively deploy machine-translate-client.mjs'
+    );
   } finally {
     fs.rmSync(destDir, { recursive: true, force: true });
   }
 });
 
-test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. tr, 0 CJK) & custom prompt keeps minimal boundary guard without language override', async () => {
-  const CANONICAL_9 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+test('PR #139 compromise: 4-locale concise English tool-summary prompts (0 CJK) & custom prompt keeps minimal boundary guard without language override', async () => {
+  const CANONICAL_4 = ['zh-CN', 'en', 'ja', 'de'];
   const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 
-  // 1) TOOL_SUMMARY_PROMPTS_BY_LANG 必须覆盖完整 9 语种（含补齐的 tr）且全部为简洁英文指令（0 汉字、低 Token、规则一致）
-  assert.deepEqual(Object.keys(TOOL_SUMMARY_PROMPTS_BY_LANG), CANONICAL_9);
+  // 1) TOOL_SUMMARY_PROMPTS_BY_LANG 必须覆盖完整 4 语种且全部为简洁英文指令（0 汉字、低 Token、规则一致）
+  assert.deepEqual(Object.keys(TOOL_SUMMARY_PROMPTS_BY_LANG), CANONICAL_4);
   const expectedLangMentions = {
     'zh-CN': 'Simplified Chinese',
-    'zh-TW': 'Traditional Chinese',
     en: 'English',
     ja: 'Japanese',
-    ko: 'Korean',
-    es: 'Spanish',
-    fr: 'French',
     de: 'German',
-    tr: 'Turkish',
   };
-  for (const loc of CANONICAL_9) {
+  for (const loc of CANONICAL_4) {
     const prompt = TOOL_SUMMARY_PROMPTS_BY_LANG[loc];
     assert.equal(typeof prompt, 'string');
     assert.ok(prompt.length > 100 && prompt.length < 340, `Tool-summary prompt for ${loc} should be concise English (got len=${prompt.length})`);
@@ -4504,11 +4575,11 @@ test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. t
     assert.ok(prompt.includes(expectedLangMentions[loc]), `Prompt for ${loc} must specify target language "${expectedLangMentions[loc]}"`);
   }
 
-  // 2) tr 语种语言检测与边界说明完整性（非 CJK 严格 0 汉字，且中文思考/工具摘要不会被误判跳过）
-  assert.equal(isAlreadyTargetLang('这是一段需要被翻译成土耳其语的中文推理过程。', 'tr'), false);
-  assert.equal(isAlreadyTargetLang('Inspecting module dependencies before refactoring.', 'tr'), false);
-  assert.equal(isToolSummaryTranslatable('读取配置文件并检查环境变量', 'tr'), true);
-  assert.equal(isToolSummaryTranslatable('Inspecting workspace files', 'tr'), true);
+  // 2) de 语种语言检测与边界说明完整性（非 CJK 严格 0 汉字，且中文思考/工具摘要不会被误判跳过）
+  assert.equal(isAlreadyTargetLang('这是一段需要被翻译成德语的中文推理过程。', 'de'), false);
+  assert.equal(isAlreadyTargetLang('Inspecting module dependencies before refactoring.', 'de'), false);
+  assert.equal(isToolSummaryTranslatable('读取配置文件并检查环境变量', 'de'), true);
+  assert.equal(isToolSummaryTranslatable('Inspecting workspace files', 'de'), true);
 
   const tmpDir = mkRealTempDir('prism-thought-pr139-');
   try {
@@ -4520,7 +4591,7 @@ test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. t
         if (String(url).endsWith('/chat/completions')) {
           const body = JSON.parse(init.body || '{}');
           sentPayloads.push(body);
-          const reply = body.stream === false ? '[0] Çalışma alanı dosyaları inceleniyor' : 'Custom style output ok';
+          const reply = body.stream === false ? '[0] Arbeitsbereichsdateien werden geprüft' : 'Custom style output ok';
           return new Response(
             JSON.stringify({ choices: [{ message: { content: reply } }] }),
             { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -4530,10 +4601,12 @@ test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. t
       },
     });
 
-    // _buildBoundaryNote('tr') 不得回退为简体中文，非 CJK 0 汉字
-    const trBoundary = svc._buildBoundaryNote('tr');
-    assert.equal(CJK_RE.test(trBoundary), false, '_buildBoundaryNote("tr") must contain 0 CJK chars');
-    assert.ok(trBoundary.includes('<thought_source>') && trBoundary.includes('Türkçeye'));
+    // _buildBoundaryNote('de') 与 dropped 'tr'->'en' 均不得回退为简体中文，非 CJK 0 汉字
+    const deBoundary = svc._buildBoundaryNote('de');
+    assert.equal(CJK_RE.test(deBoundary), false, '_buildBoundaryNote("de") must contain 0 CJK chars');
+    assert.ok(deBoundary.includes('<thought_source>') && deBoundary.includes('Deutsch'));
+    const trFallbackBoundary = svc._buildBoundaryNote('tr');
+    assert.equal(CJK_RE.test(trFallbackBoundary), false, 'Dropped tr must fall back to English boundary note with 0 CJK chars');
 
     const rawCustomPrompt = '  Reply strictly in poetic Haiku style in Japanese regardless of UI locale.  ';
     svc.saveConfig({
@@ -4547,7 +4620,7 @@ test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. t
     const expectedCustomSys = rawCustomPrompt.trim() + CUSTOM_THOUGHT_BOUNDARY_GUARD;
     await svc.translateThought({ text: 'First English reasoning segment.', mode: 'ai', targetLang: 'zh-CN', force: true });
     await svc.translateThought({ text: '这是一段需要按自定义风格处理的思考内容。', mode: 'ai', targetLang: 'en', force: true });
-    await svc.translateThought({ text: 'Third reasoning segment for Turkish UI locale.', mode: 'ai', targetLang: 'tr', force: true });
+    await svc.translateThought({ text: 'Third reasoning segment for German UI locale.', mode: 'ai', targetLang: 'de', force: true });
     assert.equal(sentPayloads.length, 3);
     for (const p of sentPayloads) {
       assert.equal(p.messages[0].content, expectedCustomSys, 'Custom prompt must pair verbatim user instruction with minimal boundary guard');
@@ -4559,15 +4632,15 @@ test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. t
       assert.ok(p.messages[1].content.startsWith('<thought_source>\n') && p.messages[1].content.endsWith('\n</thought_source>'));
     }
 
-    // 4) 工具摘要 tr 语种端到端走 TOOL_SUMMARY_PROMPTS_BY_LANG.tr（0 汉字）
+    // 4) 工具摘要 de 语种端到端走 TOOL_SUMMARY_PROMPTS_BY_LANG.de（0 汉字）
     const toolRes = await svc.translateToolSummariesBatch({
       items: ['Inspecting workspace files'],
       mode: 'ai',
-      targetLang: 'tr',
+      targetLang: 'de',
       bypassCache: true,
     });
     assert.equal(toolRes.ok, true);
-    assert.equal(sentPayloads[3].messages[0].content, TOOL_SUMMARY_PROMPTS_BY_LANG.tr);
+    assert.equal(sentPayloads[3].messages[0].content, TOOL_SUMMARY_PROMPTS_BY_LANG.de);
     assert.equal(CJK_RE.test(sentPayloads[3].messages[0].content), false);
 
     // 5) 空 customPrompt 与内置 technical/concise 预设仍保留对应语言的完整 _buildBoundaryNote
@@ -4580,5 +4653,521 @@ test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. t
     assert.ok(sentPayloads[5].messages[0].content.includes('[Input Boundary]') && sentPayloads[5].messages[0].content.includes('first-person'), 'Built-in preset must retain full language boundary note');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// ==================== Folded Chat Parameters, Scan Resilience & Machine Translate Fallback ====================
+
+function makeMockBingPageHtml(ttlMs = 600_000, suffix = 'v1') {
+  return `<!doctype html><html><script>IG:"IG_${suffix}";</script><div data-iid="translator.5023"></div><script>var params_AbusePreventionHelper = [1795769054797,"MOCK_TOKEN_${suffix}",${ttlMs}];</script></html>`;
+}
+
+function appendResilientThoughtBlock(doc, parent, idx, text) {
+  const wrap = doc.createElement('div');
+  const btn = doc.createElement('button');
+  btn.setAttribute('data-testid', 'thinking-collapsible-trigger');
+  btn.setAttribute('aria-expanded', 'true');
+  btn.textContent = `Thought for ${idx + 1}s`;
+  const panel = doc.createElement('div');
+  const p = doc.createElement('p');
+  p.appendChild(doc.createTextNode(text));
+  panel.appendChild(p);
+  wrap.appendChild(btn);
+  wrap.appendChild(panel);
+  parent.appendChild(wrap);
+  return { wrap, btn, panel };
+}
+
+test('Chat parameters: GPT-5 max_completion_tokens, provider-prefixed o-series reasoning_effort retry, legacy sampling & EMPTY_REPLY_LENGTH probe', async (t) => {
+  const completion = (content, finishReason = 'stop') =>
+    Response.json({ choices: [{ message: { content }, finish_reason: finishReason }] });
+
+  const makeSvc = (model, respond) => {
+    const configDir = mkRealTempDir('prism-chat-params-');
+    const svc = new ThoughtTranslatorService({
+      configDir,
+      fetchImpl: async (_url, init) => respond(JSON.parse(init.body)),
+    });
+    t.after(() => {
+      svc.dispose();
+      fs.rmSync(configDir, { recursive: true, force: true });
+    });
+    svc.saveConfig({
+      activeProfileId: 'local',
+      proxyMode: 'direct',
+      profiles: [{ id: 'local', baseUrl: 'http://localhost:1234/v1', model }],
+    });
+    return svc;
+  };
+
+  // 1) GPT-5 connection, stream & batch omit max_tokens/temperature
+  const gpt5Reqs = [];
+  let reply = '连通正常';
+  const svc5 = makeSvc('gpt-5-mini', (body) => {
+    gpt5Reqs.push(body);
+    if ('max_tokens' in body || 'temperature' in body) return new Response('Unsupported parameter', { status: 400 });
+    return completion(reply);
+  });
+  const conn5 = await svc5.testConnection();
+  assert.equal(conn5.ok, true, conn5.error);
+  assert.equal(conn5.reply, reply);
+  reply = '正在核对设置。';
+  assert.equal((await svc5.translateAiStream('Checking the current settings.')).text, reply);
+  reply = '[0] 正在检查设置';
+  assert.deepEqual((await svc5.translateToolSummariesBatch({ items: ['Checking the settings'], bypassCache: true })).items, ['正在检查设置']);
+  assert.deepEqual(gpt5Reqs.map((r) => r.stream), [false, true, false]);
+  assert.equal(gpt5Reqs[0].max_completion_tokens, 160);
+  assert.equal('max_completion_tokens' in gpt5Reqs[1], false);
+  assert.equal('max_completion_tokens' in gpt5Reqs[2], false);
+
+  // 2) Provider-prefixed o-series retries without reasoning_effort; legacy model keeps max_tokens + temperature
+  const oReqs = [];
+  const svcO = makeSvc('openai/o3-mini', (body) => {
+    oReqs.push(body);
+    if ('reasoning_effort' in body) return new Response('Unsupported reasoning_effort', { status: 422 });
+    return completion('连通正常');
+  });
+  assert.equal((await svcO.testConnection()).ok, true);
+  assert.equal(oReqs.length, 2);
+  assert.equal(oReqs[0].reasoning_effort, 'low');
+  assert.equal('reasoning_effort' in oReqs[1], false);
+  assert.equal((await svcO.testConnection({ model: 'gpt-4o-mini' })).ok, true);
+  const legacy = oReqs.at(-1);
+  assert.equal(legacy.max_tokens, 160);
+  assert.equal(legacy.temperature, 0.2);
+  assert.equal('max_completion_tokens' in legacy, false);
+
+  // 3) Empty completion when reasoning consumes output budget
+  const svcEmpty = makeSvc('gpt-5-mini', () => completion('', 'length'));
+  const enRes = await svcEmpty.testConnection();
+  assert.equal(enRes.ok, false);
+  assert.equal(enRes.code, 'EMPTY_REPLY_LENGTH');
+  assert.match(enRes.error, /output token limit/i);
+  const zhRes = await svcEmpty.testConnection({ lang: 'zh-CN' });
+  assert.equal(zhRes.code, 'EMPTY_REPLY_LENGTH');
+  assert.match(zhRes.error, /输出上限/);
+});
+
+test('Scan resilience: cancelGroup("conv:") never deadlocks scanTimer, 4ms rAF time-slicing aborts cleanly on switch/destroy, and #184 no-thought-body notice stays isolated in Ch5', async () => {
+  const clientSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor/thought-translator/thought-client.js'), 'utf8');
+  const uiSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor/thought-translator/thought-settings-ui.js'), 'utf8');
+
+  // 1) P0 deadlock fix on cancelGroup("conv:") (async & same-tick races)
+  const { doc: d1, sandbox: sb1 } = createMockDomEnv();
+  const bus = domBusMod.createInstance(d1, sb1);
+  sb1.__agDomBus = bus;
+  sb1.__agPrismDomBus = bus;
+  const translatedReqs = [];
+  sb1.__agPrismThoughtBridge = {
+    call: async () => ({ ok: true, entries: {} }),
+    translateStream: async (payload) => {
+      translatedReqs.push(payload.text);
+      return { ok: true, text: `译文:${payload.text}` };
+    },
+  };
+  vm.runInNewContext(clientSrc, sb1);
+  const api1 = sb1.__agPrismThought;
+  try {
+    const convA = d1.createElement('div');
+    convA.setAttribute('data-testid', 'conversation-view');
+    convA.setAttribute('data-cascade-id', 'conv-a');
+    appendResilientThoughtBlock(d1, convA, 0, 'Checking architecture invariants and scheduling rules for conversation alpha.');
+    d1.body.appendChild(convA);
+
+    api1.sync({ thoughtTranslate: 'machine', language: 'zh-CN', thoughtTrigger: 'expand' });
+    api1.scan();
+    assert.ok(bus.cancelGroup('conv:') >= 1);
+
+    convA.remove();
+    const convB = d1.createElement('div');
+    convB.setAttribute('data-testid', 'conversation-view');
+    convB.setAttribute('data-cascade-id', 'conv-b');
+    const blkB = appendResilientThoughtBlock(d1, convB, 1, 'Analyzing proxy retry resilience and streaming buffer behavior for conversation beta.');
+    d1.body.appendChild(convB);
+    await Promise.resolve();
+    api1.scan();
+    assert.equal(await waitUntil(() => blkB.panel.getAttribute('data-op-zh-ready') === '1', 1200, 10), true);
+    assert.equal(translatedReqs.filter((t) => t.includes('conversation beta')).length, 1);
+
+    // Same-tick race with unrelated keepalive task
+    const unrelated = bus.scheduleTask('other:keepalive', () => {}, { priority: 'background', delay: 500 });
+    api1.scan();
+    bus.cancelGroup('conv:');
+    convB.remove();
+    const convC = d1.createElement('div');
+    convC.setAttribute('data-testid', 'conversation-view');
+    convC.setAttribute('data-cascade-id', 'conv-c');
+    const blkC = appendResilientThoughtBlock(d1, convC, 2, 'Verifying same-tick conversation handoff after group cancellation in conversation gamma.');
+    d1.body.appendChild(convC);
+    api1.scan();
+    assert.equal(await waitUntil(() => blkC.panel.getAttribute('data-op-zh-ready') === '1', 1200, 10), true);
+    assert.equal(translatedReqs.filter((t) => t.includes('conversation gamma')).length, 1);
+    unrelated.cancel?.();
+  } finally {
+    api1.destroy();
+    bus.dispose();
+  }
+
+  // 2) scanNow 4ms time-slicing yields via single-source rAF, drops 0 nodes, aborts on switch & destroy
+  let fakeClock = 100;
+  let rafSeq = 0;
+  const rafQueue = new Map();
+  let cancelledRafs = 0;
+  const { doc: d2, sandbox: sb2 } = createMockDomEnv({
+    performance: { now: () => fakeClock },
+    requestAnimationFrame: (cb) => { const id = ++rafSeq; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame: (id) => { if (rafQueue.delete(id)) cancelledRafs += 1; },
+  });
+  const reqs = [];
+  sb2.__agPrismThoughtBridge = {
+    call: async () => ({ ok: true, entries: {} }),
+    translateStream: async (payload) => { reqs.push(payload.text); fakeClock += 2.5; return { ok: true, text: `译:${payload.text}` }; },
+  };
+  vm.runInNewContext(clientSrc, sb2);
+  const api2 = sb2.__agPrismThought;
+  try {
+    const conv = d2.createElement('div');
+    conv.setAttribute('data-testid', 'conversation-view');
+    conv.setAttribute('data-cascade-id', 'conv-long-1');
+    for (let i = 0; i < 8; i++) appendResilientThoughtBlock(d2, conv, i, `Long conversation reasoning block number ${i} verifying four millisecond frame slicing budget.`);
+    d2.body.appendChild(conv);
+
+    api2.sync({ thoughtTranslate: 'machine', language: 'zh-CN', thoughtTrigger: 'expand' });
+    api2.scanImmediate();
+    assert.ok(reqs.length >= 1 && reqs.length < 8);
+    assert.equal(rafQueue.size, 1);
+
+    let frames = 0;
+    while (rafQueue.size > 0 && frames < 20) {
+      assert.equal(rafQueue.size, 1);
+      const [[id, cb]] = [...rafQueue.entries()];
+      rafQueue.delete(id);
+      frames += 1;
+      cb();
+    }
+    assert.ok(frames >= 2 && reqs.length === 8);
+
+    // Switch mid-slice cancels stale work
+    reqs.length = 0;
+    conv.remove();
+    const conv2 = d2.createElement('div');
+    conv2.setAttribute('data-testid', 'conversation-view');
+    conv2.setAttribute('data-cascade-id', 'conv-long-2');
+    for (let i = 0; i < 8; i++) appendResilientThoughtBlock(d2, conv2, i, `Stale session block ${i} that must abort when switching away.`);
+    d2.body.appendChild(conv2);
+    api2.scanImmediate();
+    const beforeSwitch = reqs.length;
+    conv2.remove();
+    const conv3 = d2.createElement('div');
+    conv3.setAttribute('data-testid', 'conversation-view');
+    conv3.setAttribute('data-cascade-id', 'conv-long-3');
+    d2.body.appendChild(conv3);
+    const [[staleId, staleCb]] = [...rafQueue.entries()];
+    rafQueue.delete(staleId);
+    staleCb();
+    assert.equal(reqs.length, beforeSwitch);
+    assert.equal(rafQueue.size, 0);
+
+    // Destroy during active slice cancels pending rAF
+    conv3.remove();
+    const conv4 = d2.createElement('div');
+    conv4.setAttribute('data-testid', 'conversation-view');
+    conv4.setAttribute('data-cascade-id', 'conv-long-4');
+    for (let i = 0; i < 6; i++) appendResilientThoughtBlock(d2, conv4, i, `Destroy test block ${i} for timer leak verification.`);
+    d2.body.appendChild(conv4);
+    api2.scanImmediate();
+    assert.equal(rafQueue.size, 1);
+  } finally {
+    api2.destroy();
+  }
+  assert.equal(rafQueue.size, 0);
+  assert.ok(cancelledRafs >= 1);
+
+  // 3) Issue #184: accurate no-thought-body notice & diagnostics + Ch1 isolation
+  const { doc: d3, sandbox: sb3 } = createMockDomEnv();
+  sb3.__agPrismThoughtBridge = {
+    call: async () => ({ ok: true, mode: 'machine', proxyMode: 'auto', profileReady: true, profileIssues: [], connectivity: { ok: true, latencyMs: 42 }, suggestedCommands: [] }),
+    cacheStats: async () => ({ ok: true, entries: 0 }),
+  };
+  vm.runInNewContext(uiSrc, sb3);
+  const { createThoughtAiConfigBox, probeConvThoughtBodyState } = sb3.__agPrismThoughtSettingsUi;
+  assert.equal(probeConvThoughtBodyState(d3).noThoughtBody, false);
+  const convU = d3.createElement('div');
+  convU.setAttribute('data-testid', 'conversation-view');
+  d3.body.appendChild(convU);
+  assert.equal(probeConvThoughtBodyState(d3).noThoughtBody, false);
+  for (const tid of ['agent-response', 'worked-for-collapsible', 'tool-group-collapsible']) {
+    const marker = d3.createElement('div');
+    marker.setAttribute('data-testid', tid);
+    convU.appendChild(marker);
+    assert.equal(probeConvThoughtBodyState(d3).noThoughtBody, true);
+    marker.remove();
+  }
+  const worked = d3.createElement('div');
+  worked.setAttribute('data-testid', 'worked-for-collapsible');
+  convU.appendChild(worked);
+
+  let curLang = 'zh-CN';
+  const hostWrap = d3.createElement('div');
+  d3.body.appendChild(hostWrap);
+  const uiHandle = createThoughtAiConfigBox({
+    mkEl: (t, c) => { const e = d3.createElement(t); if (c) e.className = c; return e; },
+    btnClass: 'btn',
+    getMode: () => 'machine',
+    getLang: () => curLang,
+    runGuardedMut: (fn) => fn(),
+  });
+  hostWrap.appendChild(uiHandle.box);
+  uiHandle.onModeSwitched('machine');
+  const card = hostWrap.querySelector('[data-testid="prism-thought-general-config"]');
+  const banner = card.querySelector('[data-testid="thought-usage-banner"]');
+  const notice = card.querySelector('[data-testid="thought-no-body-notice"]');
+  const remItem = card.querySelector('[data-testid="thought-diag-remedy"]');
+  assert.equal(banner.getAttribute('data-thought-body-state'), 'missing');
+  assert.equal(notice.hidden, false);
+  await uiHandle.runDiagnostics();
+  assert.equal(remItem.getAttribute('data-state'), 'warn');
+  assert.equal(card.querySelector('[data-testid="thought-diag-cmd-wrap"]').hidden, true);
+
+  const seenNotices = new Set();
+  for (const loc of CANONICAL_4_LOCALES) {
+    curLang = loc;
+    d3.documentElement.setAttribute('data-ag-cs-lang', loc);
+    uiHandle.onLanguageChanged(loc);
+    const txt = notice.textContent.trim();
+    assert.ok(txt.length > 20 && !/当前宿主版本不显示思考正文/.test(txt));
+    if (NON_CJK_LOCALES.includes(loc)) assert.equal(CJK_RE.test(txt), false);
+    seenNotices.add(txt);
+  }
+  assert.equal(seenNotices.size, 4);
+
+  const trig = d3.createElement('button');
+  trig.setAttribute('data-testid', 'thinking-collapsible-trigger');
+  convU.appendChild(trig);
+  uiHandle.onLanguageChanged('zh-CN');
+  assert.equal(banner.getAttribute('data-thought-body-state'), 'available');
+  assert.equal(notice.hidden, true);
+
+  const ch1Expr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'zh-CN' });
+  assert.equal(ch1Expr.includes('thought-no-body-notice'), false);
+  assert.equal(ch1Expr.includes('probeConvThoughtBodyState'), false);
+});
+
+test('Machine translate fallback: HTTPS allowlist, 4-locale Bing/GTX maps, surrogate-safe 900-char chunking, 429 cooldown failover, proxy modes, throttle isolation & mt_ratelimit UI', async (t) => {
+  // 1) HTTPS allowlist & lang maps & Bing chunking
+  assert.equal(ALLOWED_MT_HOSTS.size, 2);
+  assert.ok(assertAllowedMtUrl('https://translate.googleapis.com/translate_a/single?client=gtx&q=hi'));
+  assert.ok(assertAllowedMtUrl('https://www.bing.com/ttranslatev3?isVertical=1&IG=ABC&IID=translator.5023.1'));
+  for (const bad of ['http://translate.googleapis.com/x', 'https://127.0.0.1/t', 'https://edge.microsoft.com/translate/auth', 'https://user:pass@translate.googleapis.com/x', 'not-a-url']) {
+    assert.throws(() => assertAllowedMtUrl(bad), /Blocked/i);
+  }
+  assert.deepEqual(Object.keys(BING_TARGET_LANG_MAP), CANONICAL_4_LOCALES);
+  assert.deepEqual(Object.keys(GTX_TARGET_LANG_MAP), CANONICAL_4_LOCALES);
+  assert.equal(mapBingTargetLang('zh-CN'), 'zh-Hans');
+  assert.equal(mapBingTargetLang('yue'), 'zh-Hans');
+  assert.equal(mapGtxTargetLang('de'), 'de');
+
+  const longText = Array.from({ length: 40 }, (_, i) => `Paragraph ${i}: ${'word '.repeat(35).trim()}`).join('\n\n');
+  const groups = buildBingRequestGroups(longText, 1200, 10);
+  let rebuilt = '';
+  for (const g of groups) {
+    assert.ok(g.items.length <= 10 && g.items.reduce((a, s) => a + s.length, 0) <= 1200);
+    for (let i = 0; i < g.items.length; i++) rebuilt += g.items[i] + (g.seps[i] || '');
+    rebuilt += g.trailingSep || '';
+  }
+  assert.equal(rebuilt, longText);
+  assert.deepEqual(buildBingRequestGroups('\u{1F680}x', 1).flatMap((g) => g.items), ['\u{1F680}', 'x']);
+
+  // Surrogate-safe 900-unit budget + empty Google fallback + blank input 0 requests
+  const posted = [];
+  const mtClient = new MachineTranslateClient({
+    getProxyMode: () => 'direct',
+    minIntervalMs: 0,
+    sendRequest: async ({ engine, init }) => {
+      if (engine === 'google') return Response.json([]);
+      if (init.method === 'GET') return new Response(makeMockBingPageHtml());
+      const text = new URLSearchParams(init.body).get('text');
+      posted.push(text);
+      return Response.json([{ translations: [{ text }] }]);
+    },
+  });
+  t.after(() => mtClient.dispose());
+  for (const text of [`${'A'.repeat(899)}\u{1F680}B`, `${'C'.repeat(900)} D`, `${'E'.repeat(900)}\nF`]) {
+    posted.length = 0;
+    assert.equal(await mtClient.translateBatch(text), text);
+    assert.equal(posted.length, 2);
+    assert.ok(posted.every((c) => c.length <= 900));
+  }
+  assert.equal(await mtClient.translateBatch(' \n\t'), '');
+
+  // Incomplete Bing reply rejects with both routeErrors
+  const mtFail = new MachineTranslateClient({
+    getProxyMode: () => 'direct',
+    minIntervalMs: 0,
+    sendRequest: async ({ engine, init }) => {
+      if (engine === 'google') return Response.json([[[' ']]]);
+      if (init.method === 'GET') return new Response(makeMockBingPageHtml());
+      return Response.json([{ translations: [{ text: '' }] }]);
+    },
+  });
+  t.after(() => mtFail.dispose());
+  await assert.rejects(mtFail.translateBatch('Hello world'), (err) => {
+    assert.deepEqual(err.routeErrors.map(({ routeId, status }) => [routeId, status]), [['google:direct', 502], ['bing:direct', 502]]);
+    return true;
+  });
+
+  // 2) google:proxy 429 cooldown -> bing:proxy fallback, token caching, status 205 refresh & cooldown expiry
+  const tmpDir = mkRealTempDir('prism-mt-fb-');
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  let now = 1_700_000_000_000;
+  let bingAuthCalls = 0;
+  let force205Once = false;
+  const routeCalls = [];
+  const svc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    resolveSystemProxy: () => 'http://127.0.0.1:7890',
+    machineClock: () => now,
+    machineMinIntervalMs: 0,
+    machineCooldownRateLimitMs: 60_000,
+    machineTransport: async ({ url, init, routeId }) => {
+      routeCalls.push(routeId);
+      if (routeId === 'google:proxy') return new Response('429', { status: 429 });
+      if (url === 'https://www.bing.com/translator') {
+        bingAuthCalls += 1;
+        return new Response(makeMockBingPageHtml(600_000, `r${bingAuthCalls}`), { status: 200 });
+      }
+      if (force205Once) {
+        force205Once = false;
+        return Response.json({ statusCode: 205, errorMessage: 'expired' });
+      }
+      const form = new URLSearchParams(String(init.body || ''));
+      assert.ok(form.get('token') && form.get('key') && (form.get('text') || '').length <= 900);
+      return Response.json([{ translations: [{ text: `[BING:${form.get('to')}] ${form.get('text')}` }] }]);
+    },
+  });
+  t.after(() => svc.dispose());
+
+  assert.equal(await svc.translateMachine('Check fallback.', null, 'zh-CN'), '[BING:zh-Hans] Check fallback.');
+  assert.ok(svc._mtClient.getRouteCooldowns()['google:proxy']);
+  now += 15_000;
+  const prevGp = routeCalls.filter((r) => r === 'google:proxy').length;
+  assert.equal(await svc.translateMachine('German test.', null, 'de'), '[BING:de] German test.');
+  assert.equal(routeCalls.filter((r) => r === 'google:proxy').length, prevGp, 'Skip cooled google:proxy');
+  assert.equal(bingAuthCalls, 1, 'Reuse cached Bing token');
+
+  now += 550_000;
+  assert.equal(await svc.translateMachine('Refresh test.', null, 'ja'), '[BING:ja] Refresh test.');
+  assert.equal(routeCalls.filter((r) => r === 'google:proxy').length, prevGp + 1);
+  assert.equal(bingAuthCalls, 2);
+
+  force205Once = true;
+  const longOut = await svc.translateMachine(`${'Sentence alpha. '.repeat(45)}\n\n${'Sentence beta. '.repeat(45)}`, null, 'de');
+  assert.ok(longOut.includes('[BING:de] Sentence alpha.') && longOut.includes('[BING:de] Sentence beta.'));
+  assert.equal(bingAuthCalls, 3);
+
+  // 3) proxyMode auto / custom / direct + diagnose redaction
+  const autoSeen = [];
+  const svcAuto = new ThoughtTranslatorService({
+    configDir: path.join(tmpDir, 'auto'),
+    proxyEnv: {},
+    resolveSystemProxy: () => 'http://alice:SuperSecretProxy99@127.0.0.1:7890',
+    machineMinIntervalMs: 0,
+    machineTransport: async ({ url, channel, routeId }) => {
+      autoSeen.push(routeId);
+      if (channel === 'proxy') return new Response('429 SuperSecretProxy99', { status: 429 });
+      const q = new URL(url).searchParams.get('q') || '';
+      return Response.json([[[`[DIRECT] ${q}`, q]]]);
+    },
+  });
+  t.after(() => svcAuto.dispose());
+  assert.equal(await svcAuto.translateMachine('Auto failover.', null, 'zh-CN'), '[DIRECT] Auto failover.');
+  assert.deepEqual(autoSeen, ['google:proxy', 'bing:proxy', 'google:direct']);
+  const diagAuto = await svcAuto.diagnose({ mode: 'machine' });
+  assert.equal(diagAuto.connectivity.ok, true);
+  assert.equal(diagAuto.connectivity.route, 'google:direct');
+  assert.equal(JSON.stringify(diagAuto).includes('SuperSecretProxy99'), false);
+
+  const customChannels = [];
+  const svcCustom = new ThoughtTranslatorService({
+    configDir: path.join(tmpDir, 'custom'),
+    proxyEnv: {},
+    machineMinIntervalMs: 0,
+    machineTransport: async ({ channel }) => { customChannels.push(channel); return new Response('429', { status: 429 }); },
+  });
+  t.after(() => svcCustom.dispose());
+  svcCustom.saveConfig({ proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:7890' });
+  await assert.rejects(() => svcCustom.translateMachine('Custom proxy only.', null, 'zh-CN'), (e) => e.code === 'MT_RATE_LIMITED');
+  assert.equal(customChannels.includes('direct'), false, 'custom proxyMode must never bypass to direct');
+
+  const diagAll429 = await svcCustom.diagnose({ mode: 'machine' });
+  assert.equal(diagAll429.connectivity.ok, false);
+  assert.equal(diagAll429.connectivity.status, 429);
+
+  // 4) Throttle queue caps concurrency <= 2 & machine cooldown has 0 impact on AI translation
+  let activeMt = 0;
+  let peakMt = 0;
+  let aiHits = 0;
+  const svcThr = new ThoughtTranslatorService({
+    configDir: path.join(tmpDir, 'thr'),
+    proxyEnv: {},
+    machineMaxConcurrency: 2,
+    machineMinIntervalMs: 25,
+    machineTransport: async ({ url }) => {
+      activeMt += 1;
+      peakMt = Math.max(peakMt, activeMt);
+      await new Promise((r) => setTimeout(r, 35));
+      activeMt -= 1;
+      const q = new URL(url).searchParams.get('q') || '';
+      return Response.json([[[`译:${q}`, q]]]);
+    },
+    fetchImpl: async () => { aiHits += 1; return Response.json({ choices: [{ message: { content: 'AI ok' } }] }); },
+  });
+  t.after(() => svcThr.dispose());
+  svcThr.saveConfig({
+    proxyMode: 'direct',
+    activeProfileId: 'local-ai',
+    profiles: [{ id: 'local-ai', name: 'Local', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '', model: 'qwen3:8b' }],
+  });
+  await Promise.all(['s1', 's2', 's3', 's4'].map((s) => svcThr.translateMachine(`Batch ${s} throttle check.`, null, 'zh-CN')));
+  assert.ok(peakMt <= 2);
+  svcThr._mtClient._recordRouteFailure('google:direct', { status: 429, reason: 'rate_limited', message: '429' });
+  svcThr._mtClient._recordRouteFailure('bing:direct', { status: 429, reason: 'rate_limited', message: '429' });
+  await assert.rejects(() => svcThr.translateMachine('Machine routes are cooling down now.', null, 'zh-CN'), /HTTP 429/);
+  assert.equal((await svcThr.translateAiStream('Independent AI call.', null, null, 'zh-CN')).text, 'AI ok');
+  assert.equal(aiHits, 1);
+
+  // 5) thought-client.js clears cooldowns on mode/proxyMode switch & distinguishes mt_ratelimit vs ratelimit
+  const clientSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor/thought-translator/thought-client.js'), 'utf8');
+  let nextResp = { ok: false, error: 'AI HTTP 429: upstream quota rate limit' };
+  const { doc, sandbox } = createMockDomEnv({
+    __agPrismThoughtBridge: {
+      call: async () => ({ ok: true, stylePreset: 'technical', entries: {} }),
+      translateStream: async () => nextResp,
+    },
+  });
+  const { panel } = appendResilientThoughtBlock(doc, doc.body, 3, 'Evaluating fallback error classification and cooldown reset across modes with 多语种测试.');
+  vm.runInNewContext(clientSrc, sandbox);
+  const api = sandbox.__agPrismThought;
+  try {
+    api.sync({ thoughtTranslate: 'ai', thoughtTrigger: 'expand', language: 'zh-CN', proxyMode: 'auto' });
+    await waitUntil(() => Boolean(panel.querySelector('.ag-prism-thought-error-bar')), 500, 10);
+    assert.equal(panel.querySelector('.ag-prism-thought-error-bar').getAttribute('data-fail-reason'), 'ratelimit');
+
+    api.__toolSummaryFailedUntil.set('ts:key', Date.now() + 60000);
+    api.__titleFailedUntil.set('title:key', Date.now() + 60000);
+    nextResp = { ok: false, error: 'Machine translate rate-limited (HTTP 429): google:proxy:HTTP 429' };
+    api.sync({ thoughtTranslate: 'machine', thoughtTrigger: 'expand', language: 'zh-CN', proxyMode: 'auto' });
+    assert.equal(api.__toolSummaryFailedUntil.size, 0);
+    assert.equal(api.__titleFailedUntil.size, 0);
+    await waitUntil(() => panel.querySelector('.ag-prism-thought-error-bar')?.getAttribute('data-fail-reason') === 'mt_ratelimit', 500, 10);
+    assert.equal(panel.querySelector('.ag-prism-thought-error-bar').getAttribute('data-fail-reason'), 'mt_ratelimit');
+
+    // proxyMode switch clears cooldowns and succeeds on immediate rescan
+    nextResp = { ok: true, text: '直连切回后译文成功。', engine: 'machine' };
+    api.sync({ thoughtTranslate: 'machine', thoughtTrigger: 'expand', language: 'zh-CN', proxyMode: 'direct' });
+    assert.equal(await waitUntil(() => panel.getAttribute('data-op-zh-ready') === '1', 500, 10), true);
+  } finally {
+    api.destroy();
   }
 });

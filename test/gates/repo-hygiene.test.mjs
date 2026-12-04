@@ -6,9 +6,9 @@ import { execFileSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
-// Phase 1 root-file allowlist ratchet (see RFC #69):
-// Metadata files + existing runtime modules awaiting Phase 2 src/ migration.
-// Adding new ad-hoc files to the repository root fails this gate.
+// Phase 2 root-file allowlist ratchet (see ADR-007):
+// Only repository metadata + 3 Node CLI entry files (cdp.js, inject.js, remove.js) belong at root.
+// All browser frontend assets live under src/frontend/.
 const ALLOWED_ROOT_FILES = new Set([
   // Repository & package metadata
   '.gitattributes',
@@ -24,72 +24,14 @@ const ALLOWED_ROOT_FILES = new Set([
   'config.example.json',
   'package.json',
   'plugin.json',
-  // Legacy runtime modules pending Phase 2 src/ consolidation
-  'animated-icons.js',
+  // Node CLI entrypoints
   'cdp.js',
-  'context-menu-btw.js',
-  'conv-aura.js',
-  'crystal-prism-core.js',
-  'dual-mascot-rig.js',
-  'home-ripple-host.js',
-  'home-studio-panel.js',
-  'host-workbench-enhancer.js',
-  'i18n-core.js',
-  'i18n-locales.js',
   'inject.js',
-  'model-glyph-crystal.js',
-  'motion-engine.js',
-  'prism-rim-canvas.js',
-  'pulse-vial-bridge.js',
   'remove.js',
-  'ripple-core.js',
-  'settings-panel.js',
-  'smooth-caret.js',
-  'stream-choreography.js',
-  'style.css',
-  'ui-runtime.js',
-  'usage-core.js',
-  'vial-core.js',
 ]);
 
-// Existing legacy version-stamped test files grandfathered until Phase 3 consolidation.
-// New tests MUST be named by domain (or appended to existing domain tests), never v10x-* / issueXX-*.
-const LEGACY_VERSIONED_TESTS = new Set([
-  'v107-beta2-thought-proxy.test.mjs',
-  'v107-beta2-ui.test.mjs',
-  'v107-beta3-compact-ctx.test.mjs',
-  'v107-beta3-installer-hardening.test.mjs',
-  'v107-beta3-qa-spinner.test.mjs',
-  'v107-beta3-slider-slash.test.mjs',
-  'v107-beta3-update-resilience.test.mjs',
-  'v107-beta3-wallpaper.test.mjs',
-  'v107-beta4-features.test.mjs',
-  'v107-bundle-cache.test.mjs',
-  'v107-channel5-thought.test.mjs',
-  'v107-channel6-inline-diff.test.mjs',
-  'v107-clawd-physics.test.mjs',
-  'v107-context-menu-btw.test.mjs',
-  'v107-notranslate-deadcode.test.mjs',
-  'v107-redteam-regressions.test.mjs',
-  'v107-select-dark-contrast.test.mjs',
-  'v107-settings-and-fullscreen.test.mjs',
-  'v107-settings-modules-fps.test.mjs',
-  'v107-sidebar-resize-perf.test.mjs',
-  'v107-vram-reclaim.test.mjs',
-  'v107-wave3-canvas-i18n-perf.test.mjs',
-  'v107-wave3-daemon-perf.test.mjs',
-  'v107-wave3-ui-perf.test.mjs',
-  'v108-conv-ripple.test.mjs',
-  'v108-i18n-and-host-off.test.mjs',
-  'v108-issue57-58.test.mjs',
-  'v108-linux-support.test.mjs',
-  'v108-ls-memory-guard.test.mjs',
-  'v108-periodic-lock-and-cssom.test.mjs',
-  'v108-split-view-multipane.test.mjs',
-  'v234-compat.test.mjs',
-  'v235-effort-and-locked-selectors.test.mjs',
-  'v235-sidecar-theme-sync.test.mjs',
-]);
+// Phase 3 test naming ratchet: 0 version-stamped or issue-stamped test files allowed.
+const LEGACY_VERSIONED_TESTS = new Set([]);
 
 function listTrackedRootFiles() {
   try {
@@ -120,6 +62,7 @@ const ADR_FILES = [
   'docs/adr/ADR-004-ch1-budget-and-single-channel-registry.md',
   'docs/adr/ADR-005-explicit-fsm-and-composition.md',
   'docs/adr/ADR-006-zero-innerhtml-and-cssom-hygiene.md',
+  'docs/adr/ADR-007-oyatsu-v238-fusion-and-pruning.md',
 ];
 
 test('Phase 1 directory hygiene: community docs live in .github/, multilingual docs in docs/, Windows bat scripts in scripts/win/, and root stays within allowlist', () => {

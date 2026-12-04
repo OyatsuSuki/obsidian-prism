@@ -113,10 +113,120 @@
     return Object.prototype.hasOwnProperty.call(CHAT_FONT_PRESETS, mode) ? CHAT_FONT_PRESETS[mode] : '';
   }
 
-  function resolveCodeFontStack(codeFont, codeFontCustom) {
-    const mode = typeof codeFont === 'string' ? codeFont.trim() : 'default';
-    if (mode !== 'custom') return '';
-    return sanitizeFontFamilyInput(codeFontCustom, 'code');
+  const CODE_FONT_PRESETS = Object.freeze({
+    jetbrains: "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, ui-monospace, monospace",
+    cascadia: "'Cascadia Code', 'Cascadia Mono', 'Fira Code', Consolas, ui-monospace, monospace",
+    sfmono: "'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, ui-monospace, monospace",
+  });
+  const XTERM_DEFAULT_FONT = 'monospace';
+  const xtermOriginals = new WeakMap(), xtermApplied = new WeakMap(), xtermNudging = new WeakSet();
+  let xtermDesiredFont = '', xtermUnsub = null, xtermFallbackMo = null, xtermSyncTimer = 0, xtermObservedDoc = null, xtermFontsReadyHooked = false;
+  const resolveCodeFontStack = (f, c) => (typeof f === 'string' && f.trim() === 'custom' ? sanitizeFontFamilyInput(c, 'code') : '');
+  const resolveTerminalFontStack = (cfg) => {
+    const m = typeof cfg?.codeFont === 'string' ? cfg.codeFont.trim() : 'default';
+    if (!m || m === 'default') return '';
+    return m === 'custom' ? sanitizeFontFamilyInput(cfg.codeFontCustom, 'code') : Object.prototype.hasOwnProperty.call(CODE_FONT_PRESETS, m) ? CODE_FONT_PRESETS[m] : '';
+  };
+  const isXterm = (o, el) => !!(o && typeof o === 'object' && o.options && typeof o.options === 'object' && typeof o.resize === 'function' && typeof o.refresh === 'function' && o.element && typeof o.element === 'object' && (!el || o.element === el));
+  const getFiber = (n) => {
+    if (!n || typeof n !== 'object') return null;
+    try { const k = Object.keys(n).find((x) => x.startsWith('__reactFiber$') || x.startsWith('__reactInternalInstance$')); return k ? n[k] || null : null; } catch { return null; }
+  };
+  const findXtermFromFiber = (f0, el) => {
+    for (let d = 0, f = f0; f && d < 10; d++, f = f.return) {
+      if (isXterm(f.stateNode, el)) return f.stateNode;
+      for (let s = 0, h = f.memoizedState; h && s < 32; s++, h = h.next) {
+        const v = h.memoizedState;
+        if (isXterm(v, el)) return v;
+        if (v && typeof v === 'object' && isXterm(v.current, el)) return v.current;
+      }
+    }
+    return null;
+  };
+  const findXterms = (doc) => {
+    let els;
+    try { els = doc?.querySelectorAll?.('.xterm'); } catch { return []; }
+    if (!els?.length) return [];
+    const out = new Set();
+    for (let i = 0; i < els.length; i++) {
+      let cur = els[i], hit = null;
+      for (let up = 0; cur && up < 5 && !hit; up++, cur = cur.parentElement) { const f = getFiber(cur); if (f) hit = findXtermFromFiber(f, els[i]); }
+      if (hit) out.add(hit);
+    }
+    return Array.from(out);
+  };
+  const nudgeResize = (t, win) => {
+    const h = t?.element?.parentElement;
+    const raf = (win && typeof win.requestAnimationFrame === 'function' && win.requestAnimationFrame.bind(win)) || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+    if (!h?.style || xtermNudging.has(h) || !raf) return;
+    xtermNudging.add(h);
+    const pw = h.style.width || '';
+    raf(() => {
+      try { h.style.width = 'calc(100% - 1px)'; } catch { xtermNudging.delete(h); return; }
+      raf(() => { try { h.style.width = pw; } catch {} xtermNudging.delete(h); });
+    });
+  };
+  const applyTermFont = (t, tf, win) => {
+    if (!t?.options) return false;
+    if (tf) {
+      if (!xtermOriginals.has(t)) xtermOriginals.set(t, typeof t.options.fontFamily === 'string' && t.options.fontFamily ? t.options.fontFamily : XTERM_DEFAULT_FONT);
+      if (t.options.fontFamily === tf && xtermApplied.get(t) === tf) return false;
+      try { t.options.fontFamily = tf; xtermApplied.set(t, tf); nudgeResize(t, win); return true; } catch { return false; }
+    }
+    if (!xtermOriginals.has(t)) return false;
+    const orig = xtermOriginals.get(t) || XTERM_DEFAULT_FONT;
+    xtermOriginals.delete(t); xtermApplied.delete(t);
+    try { if (t.options.fontFamily !== orig) { t.options.fontFamily = orig; nudgeResize(t, win); return true; } } catch {}
+    return false;
+  };
+  const stopXtermWatcher = () => {
+    if (xtermSyncTimer) { try { clearTimeout(xtermSyncTimer); } catch {} xtermSyncTimer = 0; }
+    if (typeof xtermUnsub === 'function') { try { xtermUnsub(); } catch {} xtermUnsub = null; }
+    if (xtermFallbackMo) { try { xtermFallbackMo.disconnect(); } catch {} xtermFallbackMo = null; }
+    xtermObservedDoc = null;
+  };
+  const hasAddedXterm = (recs) => {
+    if (!recs?.length) return false;
+    for (let i = 0; i < recs.length; i++) {
+      const a = recs[i]?.addedNodes;
+      if (!a?.length) continue;
+      for (let j = 0; j < a.length; j++) {
+        const n = a[j];
+        if (!n || n.nodeType !== 1) continue;
+        try { if (n.classList?.contains?.('xterm') || n.getAttribute?.('data-testid') === 'terminal-active' || n.querySelector?.('.xterm')) return true; } catch {}
+      }
+    }
+    return false;
+  };
+  const ensureXtermWatcher = (doc) => {
+    if (!doc || !xtermDesiredFont || (xtermObservedDoc === doc && (xtermUnsub || xtermFallbackMo))) return;
+    stopXtermWatcher();
+    const win = doc.defaultView || (typeof window !== 'undefined' ? window : G);
+    const onMut = (recs) => {
+      if (!xtermDesiredFont || xtermSyncTimer || !hasAddedXterm(recs)) return;
+      xtermSyncTimer = setTimeout(() => { xtermSyncTimer = 0; if (xtermDesiredFont) syncTerminalFonts(doc, xtermDesiredFont); }, 60);
+    };
+    const bus = win?.__agPrismDomBus || G.__agPrismDomBus;
+    if (typeof bus?.subscribe === 'function') {
+      try { xtermUnsub = bus.subscribe('font-customizer-xterm', onMut, { priority: 'low', throttleMs: 80, doc }); xtermObservedDoc = doc; return; } catch {}
+    }
+    const MO = win?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null), r = doc.body || doc.documentElement;
+    if (MO && r && typeof r === 'object') { try { const mo = new MO(onMut); mo.observe(r, { childList: true, subtree: true }); xtermFallbackMo = mo; xtermObservedDoc = doc; } catch {} }
+  };
+  function syncTerminalFonts(doc, tf) {
+    if (!doc) return 0;
+    const win = doc.defaultView || (typeof window !== 'undefined' ? window : G), terms = findXterms(doc);
+    let n = 0;
+    for (let i = 0; i < terms.length; i++) if (applyTermFont(terms[i], tf, win)) n++;
+    if (tf && !xtermFontsReadyHooked && doc.fonts && doc.fonts.status !== 'loaded' && typeof doc.fonts.ready?.then === 'function') {
+      xtermFontsReadyHooked = true;
+      doc.fonts.ready.then(() => {
+        xtermFontsReadyHooked = false;
+        if (xtermDesiredFont !== tf) return;
+        for (const t of findXterms(doc)) if (t?.options?.fontFamily === tf) { try { t.options.fontFamily = XTERM_DEFAULT_FONT; t.options.fontFamily = tf; nudgeResize(t, win); } catch {} }
+      }).catch(() => { xtermFontsReadyHooked = false; });
+    }
+    return n;
   }
 
   function buildCustomFontsCss(cfg) {
@@ -168,6 +278,16 @@
           de.removeAttribute?.(CHAT_FONT_ATTR);
         }
       } catch {}
+    }
+
+    const termFont = resolveTerminalFontStack(conf);
+    xtermDesiredFont = termFont;
+    if (termFont) {
+      ensureXtermWatcher(doc);
+      syncTerminalFonts(doc, termFont);
+    } else {
+      stopXtermWatcher();
+      syncTerminalFonts(doc, '');
     }
 
     const css = buildCustomFontsCss(conf);
@@ -226,7 +346,10 @@
 
   function dispose(docOverride) {
     const doc = docOverride || (typeof document !== 'undefined' ? document : null);
+    xtermDesiredFont = '';
+    stopXtermWatcher();
     if (!doc) return;
+    syncTerminalFonts(doc, '');
     try { doc.getElementById?.(STYLE_ID)?.remove?.(); } catch {}
     try { doc.documentElement?.removeAttribute?.(CHAT_FONT_ATTR); } catch {}
   }
@@ -238,12 +361,15 @@
     DEFAULT_CHAT_FALLBACK,
     DEFAULT_CODE_FALLBACK,
     CHAT_FONT_PRESETS,
+    CODE_FONT_PRESETS,
     sanitizeFontFamilyList,
     sanitizeFontFamilyInput,
     resolveChatFontStack,
     resolveCodeFontStack,
+    resolveTerminalFontStack,
     buildCustomFontsCss,
     applyCustomFonts,
+    syncTerminalFonts,
     listLocalFontFamilies,
     dispose,
   };

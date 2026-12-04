@@ -831,37 +831,37 @@ namespace AgyClaudeStyle
             return pages;
         }
 
-        private static readonly string[] CanonicalLangValues = new string[] { "auto", "zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "tr" };
+        private static readonly string[] CanonicalLangValues = new string[] { "auto", "zh-CN", "en", "ja", "de" };
         private static readonly string[] OnOffValues = new string[] { "on", "off" };
         private static readonly string[] AutoOnOffValues = new string[] { "auto", "on", "off" };
         private static readonly string[] StrictOnBoolKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit" };
-        private static readonly string[] NotOffBoolKeys = new string[] { "homeGlow", "smoothCaret", "contextMenu" };
-        private static readonly string[] BoolToOnOffKeys = new string[] { "telemetryModule", "effortSliderModule", "effortMemory", "sidebarNavFold", "projectPartitions", "omniModule", "sidebarStudio", "autoUpdate" };
+        private static readonly string[] NotOffBoolKeys = new string[] { "homeGlow", "smoothCaret" };
+        private static readonly string[] BoolToOnOffKeys = new string[] { "telemetryModule", "effortSliderModule", "effortMemory", "omniModule", "autoUpdate" };
 
-        // Schema 表（与 schema.cjs 56 键对齐）
+        // Schema 表（与 schema.cjs 51 键对齐）
         private static readonly string[,] EnumSchemaSpecs = new string[,]
         {
             { "language", "auto", "L" }, { "lang", "auto", "L" },
             { "palette", "obsidian", "host,obsidian,warm,claude" }, { "lightPreset", "crystal", "crystal,alabaster" },
             { "darkAuraStyle", "prism", "prism,neon" }, { "motionLevel", "ultra", "off,subtle,standard,ultra" },
             { "performanceMode", "balanced", "balanced,performance,quality,auto,eco" }, { "targetFps", "180", "60,120,180,native" },
-            { "telemetryModule", "auto", "A" }, { "telemetryQuotaMode", "compact", "compact,both" },
-            { "effortSliderModule", "auto", "A" }, { "effortMemory", "on", "O" }, { "periodicModelPicker", "standard", "standard,keyboard3d,off" },
+            { "telemetryModule", "auto", "A" },
+            { "effortSliderModule", "auto", "A" }, { "effortMemory", "on", "O" },
             { "thoughtTranslate", "off", "off,machine,ai" }, { "thoughtTrigger", "preload", "preload,expand" },
             { "homeLayout", "studio", "studio,classic,off" }, { "homeMode", "studio", "studio,classic,off" },
             { "convRipple", "off", "off,subtle,medium,full" }, { "ripple", "on", "O" }, { "composer", "on", "O" },
             { "placeholderStyle", "studio", "studio,host" }, { "promptStyle", "studio", "studio,host" },
             { "mascot", "crab", "crab,minis,quad,quad-minis,dual,off" }, { "logoInk", "accent", "accent,foreground" },
-            { "sidebar", "on", "O" }, { "sidebarNavFold", "off", "off,on" }, { "projectPartitions", "off", "O" },
+            { "sidebar", "on", "O" },
             { "scrollBottomMotion", "smooth", "smooth,instant" }, { "accentTone", "follow", "follow,cobalt,iris,amber,mono" },
             { "cornerStyle", "balanced", "sharp,balanced,soft" }, { "chatFont", "default", "default,system-sans,noto-sans,inter,harmony,custom" },
             { "codeFont", "default", "default,jetbrains,cascadia,sfmono,custom" }, { "ambientIntensity", "100", "0,35,70,100" },
             { "darkAura", "balanced", "subtle,balanced,vivid" }, { "convAura", "breathe", "breathe,static,off" }, { "storageGuard", "auto", "auto,off" }, { "thoughtView", "immersive", "immersive,bilingual" },
             { "omniModule", "on", "O" }, { "linkTarget", "builtin", "builtin,external" },
-            { "sidebarStudio", "off", "O" }, { "hostLocalization", "auto", "A" },
+            { "hostLocalization", "auto", "A" },
             { "autoUpdate", "on", "O" }, { "updateChannel", "stable", "stable,beta" }
         };
-        private static readonly string[] BoolSchemaDefaultTrueKeys = new string[] { "homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu" };
+        private static readonly string[] BoolSchemaDefaultTrueKeys = new string[] { "homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret" };
         private static readonly string[] BoolSchemaDefaultFalseKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit" };
         private static readonly string[] StringSchemaKeys = new string[] { "telemetryMetrics", "chatFontCustom", "codeFontCustom" };
 
@@ -992,10 +992,25 @@ namespace AgyClaudeStyle
             if (res.TryGetValue("language", out langObj) && langObj is string)
             {
                 string lowLang = ((string)langObj).Trim().ToLowerInvariant().Replace('_', '-');
-                if (lowLang == "yue" || lowLang.StartsWith("yue-", StringComparison.Ordinal) || lowLang == "zh-yue" || lowLang.IndexOf("cantonese", StringComparison.Ordinal) >= 0)
+                if (lowLang == "yue" || lowLang.StartsWith("yue-", StringComparison.Ordinal) || lowLang == "zh-yue" || lowLang.IndexOf("cantonese", StringComparison.Ordinal) >= 0 || lowLang == "zh" || lowLang.StartsWith("zh-", StringComparison.Ordinal))
                 {
                     res["language"] = "zh-CN";
                     res["lang"] = "zh-CN";
+                }
+                else if (lowLang == "ja" || lowLang.StartsWith("ja-", StringComparison.Ordinal))
+                {
+                    res["language"] = "ja";
+                    res["lang"] = "ja";
+                }
+                else if (lowLang == "de" || lowLang.StartsWith("de-", StringComparison.Ordinal))
+                {
+                    res["language"] = "de";
+                    res["lang"] = "de";
+                }
+                else if (lowLang != "auto" && lowLang != "en")
+                {
+                    res["language"] = "en";
+                    res["lang"] = "en";
                 }
             }
 
@@ -1028,12 +1043,6 @@ namespace AgyClaudeStyle
             {
                 if (cr is bool) res["convRipple"] = (bool)cr ? "medium" : "off";
                 else if (cr is string) { string lc = ((string)cr).Trim().ToLowerInvariant(); if (lc == "on" || lc == "true") res["convRipple"] = "medium"; else if (lc == "off" || lc == "false") res["convRipple"] = "off"; else if (lc == "subtle" || lc == "medium" || lc == "full") res["convRipple"] = lc; }
-            }
-            object pp;
-            if (res.TryGetValue("periodicModelPicker", out pp))
-            {
-                if (pp is bool) res["periodicModelPicker"] = (bool)pp ? "standard" : "off";
-                else if (pp is string) { string lp = ((string)pp).Trim().ToLowerInvariant(); if (lp == "on" || lp == "true" || lp == "2d" || lp == "lowpower" || lp == "standard") res["periodicModelPicker"] = "standard"; else if (lp == "3d" || lp == "keyboard3d") res["periodicModelPicker"] = "keyboard3d"; else if (lp == "off" || lp == "false") res["periodicModelPicker"] = "off"; }
             }
             for (int i = 0; i < StrictOnBoolKeys.Length; i++) { object sv; if (res.TryGetValue(StrictOnBoolKeys[i], out sv) && (sv is bool || sv is string)) res[StrictOnBoolKeys[i]] = ToStrictOnBool(sv); }
             for (int i = 0; i < NotOffBoolKeys.Length; i++) { object sv; if (res.TryGetValue(NotOffBoolKeys[i], out sv) && (sv is bool || sv is string)) res[NotOffBoolKeys[i]] = ToBoolOnOff(sv); }
@@ -3533,19 +3542,10 @@ namespace AgyClaudeStyle
                     "    try { w.__agPrismThought?.sync?.(e); } catch {}\n" +
                     "    try { w.__agPrismInlineDiff?.sync?.(e); } catch {}\n" +
                     "    try { if (e.omniModule === 'off') w.__agPrismOmni?.destroy?.(); else w.__agPrismOmni?.sync?.(e, w.__agPrismOmniServerMeta || null); } catch {}\n" +
-                    "    if (e && e.sidebarStudio !== 'on') {\n" +
-                    "      try { w.__agPrismSidebar?.sync?.(e, w.__agPrismSidebarMeta || null); } catch {}\n" +
-                    "      try { w.__agPrismSidebar?.destroy?.(); } catch {}\n" +
-                    "      try { delete w.__agPrismSidebar; } catch {}\n" +
-                    "      try { if (de) ['data-ag-prism-mode', 'data-ag-prism-chat-kind', 'data-ag-prism-chat-telemetry', 'data-ag-cs-space', 'data-ag-cs-space-palette', 'data-ag-cs-space-accent'].forEach((a) => de.removeAttribute(a)); } catch {}\n" +
-                    "    } else {\n" +
-                    "      try { w.__agPrismSidebar?.sync?.(e, w.__agPrismSidebarMeta || null); } catch {}\n" +
-                    "    }\n" +
-                    "    try { const hiMode = e.hostLocalization; const hiLang = e.language; const navL = String((typeof navigator !== 'undefined' && ((navigator.languages && navigator.languages[0]) || navigator.language)) || '').trim(); if (hiMode === 'off') window.__agPrismHostI18n?.setMode?.('off'); else if (hiMode === 'on') w.__agPrismHostI18n?.setMode?.('on'); else if ((hiLang && hiLang !== 'zh-CN' && hiLang !== 'tr' && hiLang !== 'auto') || ((!hiLang || hiLang === 'auto') && navL && !/^(?:zh(?:$|-(?:cn|hans|sg)(?:-|$))|tr(?:$|-))/i.test(navL))) w.__agPrismHostI18n?.destroy?.(); else w.__agPrismHostI18n?.setMode?.('auto'); } catch {}\n" +
+                    "    try { const hiMode = e.hostLocalization; const hiLang = e.language; const navL = String((typeof navigator !== 'undefined' && ((navigator.languages && navigator.languages[0]) || navigator.language)) || '').trim(); if (hiMode === 'off') w.__agPrismHostI18n?.setMode?.('off'); else if (hiMode === 'on') w.__agPrismHostI18n?.setMode?.('on'); else if ((hiLang && hiLang !== 'zh-CN' && hiLang !== 'auto') || ((!hiLang || hiLang === 'auto') && navL && !/^zh(?:$|-(?:cn|hans|sg)(?:-|$))/i.test(navL))) w.__agPrismHostI18n?.destroy?.(); else w.__agPrismHostI18n?.setMode?.('auto'); } catch {}\n" +
                     "    if (de) {\n" +
                     "      if (e && e.thoughtTranslate && e.thoughtTranslate !== 'off') de.setAttribute('data-ag-prism-thought-view', e.thoughtView === 'bilingual' ? 'bilingual' : 'immersive');\n" +
                     "      else de.removeAttribute('data-ag-prism-thought-view');\n" +
-                    "      de.setAttribute('data-ag-prism-sidebar-studio', e && e.sidebarStudio === 'on' ? 'on' : 'off');\n" +
                     "      const pm = e && e.performanceMode, bus = w.__agPrismDomBus || w.__agDomBus || globalThis.__agDomBus;\n" +
                     "      if (bus?.applyPerformanceMode) { try { bus.applyPerformanceMode(pm, document, w); } catch {} }\n" +
                     "      else if (pm) de.setAttribute('data-ag-cs-perf-mode', pm === 'eco' ? 'performance' : pm === 'auto' ? 'balanced' : pm);\n" +
@@ -3857,7 +3857,9 @@ namespace AgyClaudeStyle
         public static string BuildInjectExpression(string baseDir, PluginManifest manifest)
         {
             Dictionary<string, object> initCfg = new Dictionary<string, object>(ReadConfig(baseDir, manifest), StringComparer.Ordinal);
-            string css = File.ReadAllText(Path.Combine(baseDir, "style.css"), Encoding.UTF8);
+            string frontendCssPath = ResolveSafePluginFile(baseDir, "src/frontend/style.css");
+            string cssPath = !string.IsNullOrEmpty(frontendCssPath) ? frontendCssPath : Path.Combine(baseDir, "style.css");
+            string css = File.ReadAllText(cssPath, Encoding.UTF8);
             string bundle = ReadRuntimeBundle(baseDir, manifest);
             string codeHash = ComputeHash(bundle);
             initCfg["binding"] = manifest.SettingBinding;

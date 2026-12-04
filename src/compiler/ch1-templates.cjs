@@ -34,14 +34,8 @@ function normalizeLangIdNode(rawLang, fallback = 'en') {
   if (!raw || raw === 'auto') return fallback;
   if (raw === 'en' || raw.startsWith('en-') || raw === 'english') return 'en';
   if (raw === 'ja' || raw.startsWith('ja-') || raw === 'jp' || raw === 'japanese') return 'ja';
-  if (raw === 'ko' || raw.startsWith('ko-') || raw === 'kr' || raw === 'korean') return 'ko';
-  if (raw === 'es' || raw.startsWith('es-') || raw === 'spanish') return 'es';
-  if (raw === 'fr' || raw.startsWith('fr-') || raw === 'french') return 'fr';
   if (raw === 'de' || raw.startsWith('de-') || raw === 'german') return 'de';
-  if (raw === 'tr' || raw.startsWith('tr-') || raw === 'turkish' || raw === 'türkçe' || raw === 'turkce') return 'tr';
-  if (raw === 'yue' || raw.startsWith('yue-') || raw === 'zh-yue' || raw.includes('cantonese')) return 'zh-CN';
-  if (raw === 'zh-tw' || raw === 'zh-hk' || raw.startsWith('zh-hk-') || raw === 'zh-mo' || raw === 'zh-hant' || raw.startsWith('zh-hant-') || raw === 'tw' || raw === 'hant') return 'zh-TW';
-  if (raw === 'zh' || raw === 'zh-cn' || raw === 'zh-hans' || raw.startsWith('zh-')) return 'zh-CN';
+  if (raw === 'zh' || raw.startsWith('zh-') || raw === 'yue' || raw.startsWith('yue-') || raw.includes('cantonese') || raw === 'tw' || raw === 'hant') return 'zh-CN';
   return fallback;
 }
 
@@ -139,7 +133,7 @@ function createCh1Templates({
   }
 
   function loadLocalesModuleFresh() {
-    const locPath = path.join(rootDir, 'i18n-locales.js');
+    const locPath = path.join(rootDir, 'src', 'frontend', 'i18n-locales.js');
     if (!fs.existsSync(locPath)) return null;
     try {
       const sig = getFileSig(locPath);
@@ -194,19 +188,14 @@ function createCh1Templates({
         const dw = (s, p = '') => s.split(',').forEach((k) => { T(() => delete W[p + k]); T(() => delete G[p + k]); });
         T(() => (off(e?.telemetryModule) ? (api.detachTelemetry?.(), P('Telemetry')?.destroy?.()) : (P('Telemetry')?.sync?.(e), api.syncTelemetry?.())));
         T(() => (off(e?.effortSliderModule) ? P('EffortSlider')?.destroy?.() : P('EffortSlider')?.sync?.(e)));
-        if (off(e?.contextMenu)) T(() => P('ContextMenu')?.destroy?.());
         T(() => P('Thought')?.sync?.(e));
         T(() => P('InlineDiff')?.sync?.(e));
         T(() => (e?.omniModule === 'off' ? P('Omni')?.destroy?.() : P('Omni')?.sync?.(e, P('OmniServerMeta') || null)));
-        if (e?.sidebarStudio !== 'on') {
-          T(() => { P('Sidebar')?.sync?.(e, P('SidebarMeta') || null); P('Sidebar')?.destroy?.(); delete W.__agPrismSidebar; });
-          T(() => ra('data-ag-prism-mode,data-ag-prism-chat-kind,data-ag-prism-chat-telemetry,data-ag-cs-space,data-ag-cs-space-palette,data-ag-cs-space-accent'));
-        } else T(() => P('Sidebar')?.sync?.(e, P('SidebarMeta') || null));
         T(() => {
           const m = e?.hostLocalization, l = e?.language, hi = W.__agPrismHostI18n;
           const navL = String((typeof navigator !== 'undefined' && (navigator.languages?.[0] || navigator.language)) || '').trim();
           if (m === 'off' || m === 'on') hi?.setMode?.(m);
-          else if ((l && l !== 'zh-CN' && l !== 'tr' && l !== 'auto') || ((!l || l === 'auto') && navL && !/^(?:zh(?:$|-(?:cn|hans|sg)(?:-|$))|tr(?:$|-))/i.test(navL))) hi?.destroy?.();
+          else if ((l && l !== 'zh-CN' && l !== 'auto') || ((!l || l === 'auto') && navL && !/^zh(?:$|-(?:cn|hans|sg)(?:-|$))/i.test(navL))) hi?.destroy?.();
           else hi?.setMode?.('auto');
         });
         if (off(e?.mascot)) {
@@ -223,21 +212,9 @@ function createCh1Templates({
             dw('__agPrismHomeStudioPanel,__agHomeStudioPanel');
           });
         }
-        if (off(e?.periodicModelPicker)) {
-          T(() => {
-            P('PeriodicStub')?.destroy?.();
-            P('PeriodicPicker')?.destroy?.();
-            ra('data-ag-prism-periodic-picker,data-ag-pp-open,data-ag-pp-holding');
-            rm('#ag-prism-periodic-stub-css,#ag-prism-periodic-picker-css,#ag-prism-periodic-picker-root,.ag-pp-hold-ring,.ag-pp-mini-keycap');
-            dw('PeriodicStub,PeriodicStubFactory,PeriodicPicker,PeriodicPickerFactory,Keyboard3D,PeriodicKeyboard3D,OledScreen,GrainAssets', '__agPrism');
-            dw('PendingOpen,FullLoaded,StubHash,AudioFx,ModelCatalog,HostBridge,BentoUi,PbrGrainAssets,OledScreen,Keyboard3D', '__agPeriodic');
-          });
-        }
-        T(() => P('ProjectPartitions')?.[e?.projectPartitions === 'on' || e?.projectPartitions === true ? 'sync' : 'destroy']?.(e));
         if (de) {
           if (e?.thoughtTranslate && e.thoughtTranslate !== 'off') de.setAttribute('data-ag-prism-thought-view', e.thoughtView === 'bilingual' ? 'bilingual' : 'immersive');
           else de.removeAttribute('data-ag-prism-thought-view');
-          de.setAttribute('data-ag-prism-sidebar-studio', e?.sidebarStudio === 'on' ? 'on' : 'off');
         }
         T(() => {
           const pm = e?.performanceMode;
@@ -468,8 +445,10 @@ function createCh1Templates({
       };
       const r = () => String(D.readyState || '');
       const h = () => T(() => {
-        const a = S(W.location?.href) ? W.location.href : ''; if (!a) return 'ok';
-        const l = a.toLowerCase(), t = String(D.title || ''), x = 'reject', k = 'ok';
+        const x = 'reject', k = 'ok';
+        if (T(() => W.top && W.top !== W)) return x;
+        const a = S(W.location?.href) ? W.location.href : ''; if (!a) return k;
+        const l = a.toLowerCase(), t = String(D.title || '');
         if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/.test(l)) return x;
         if (/^(?:vscode-file|app):\\/\\/|^about:/.test(l)) return /^(?:untitled|launchpad)$/i.test(t.trim()) || /\\/launchpad(?:\\.html)?(?:[?#]|$)/.test(l) ? x : k;
         const z = /^(https?):\\/\\/(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(\\/[^?#]*)?(?:[?#]|$)/.exec(l);

@@ -17,7 +17,7 @@ const ATTR_HOP_SELF = 'data-ag-mascot-hop-self';
 const IGNORE_RM_ATTR = 'data-ag-cs-ignore-rm';
 const MOTION_ATTR = 'data-ag-cs-motion';
 
-const IGNORED_SCOPE_SEL = '#ag-cs-settings-sec, #ag-prism-periodic-picker-root, [role="dialog"]';
+const IGNORED_SCOPE_SEL = '#ag-cs-settings-sec, [role="dialog"]';
 /* @host-compat host-selectors.cjs#HOST_INTERACTION_SELECTORS */
 const TAKEOVER_BOX_SEL = '[data-testid="interaction-takeover-card"], .agy-takeover-frame, [data-testid="side-question-panel"]';
 const COMPOSER_BOX_SEL = '.surface-composer-card, [data-testid="agent-input-box"], #antigravity\\.agentSidePanelInputBox, [data-composer-input], ' + TAKEOVER_BOX_SEL;

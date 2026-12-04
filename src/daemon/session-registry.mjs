@@ -6,7 +6,6 @@ import {
   THOUGHT_BINDING,
   USAGE_BINDING,
   INLINE_DIFF_BINDING,
-  SIDEBAR_BINDING,
   isEligibleTarget,
 } from './constants.mjs';
 import {
@@ -271,7 +270,6 @@ export class SessionRegistry {
           mainFrameId: null,
           hasFrameTree: false,
           contextFrames: new Map(),
-          swarmSubFrames: new Map(),
           pendingAckEpoch: 0,
           _healTimer: null,
           _opChain: Promise.resolve(),
@@ -311,7 +309,6 @@ export class SessionRegistry {
         entry.inlineDiffSkipped = false;
         entry.wallpaperSkipped = false;
         entry.suggesterSkipped = false;
-        entry.projectPartitionsSkipped = false;
         resetEntryForNewDocument(entry);
       };
 
@@ -357,24 +354,6 @@ export class SessionRegistry {
             entry._isoPauseTimers?.add(retryTid);
           }
         }
-        if (!isMainDefault && isDefault && type === 'default' && frameId && frameId !== entry.mainFrameId) {
-          const ctxOriginOrUrl = String(ctx.origin || aux.url || '').trim();
-          const existingSub = entry.swarmSubFrames?.get(frameId);
-          const liveCdp = this._deps.getCdp();
-          const isSwarmSub =
-            Boolean(existingSub) ||
-            (ctxOriginOrUrl && typeof liveCdp?.isSwarmSidecarUrl === 'function' && liveCdp.isSwarmSidecarUrl(ctxOriginOrUrl));
-          if (isSwarmSub && !this._deps.hasSwarmSession?.(frameId)) {
-            if (!existingSub) {
-              entry.swarmSubFrames.set(frameId, { url: this._deps.redact(ctxOriginOrUrl), contextId: ctx.id, mounted: false, codeHash: '' });
-            } else {
-              existingSub.contextId = ctx.id;
-            }
-            if (this._deps.isRunning() && !entry.session.closed) {
-              void this._deps.onInjectSwarmIntoSubFrame(entry, frameId, ctx.id).catch(() => {});
-            }
-          }
-        }
       });
 
       session.on('Runtime.executionContextDestroyed', (params) => {
@@ -383,14 +362,6 @@ export class SessionRegistry {
           const destroyedMeta = entry.contextFrames.get(destroyedId);
           entry.contextFrames.delete(destroyedId);
           entry.isolatedHostI18nNoExtCtxs?.delete(destroyedId);
-          if (entry.swarmSubFrames instanceof Map) {
-            for (const sub of entry.swarmSubFrames.values()) {
-              if (sub && sub.contextId === destroyedId) {
-                sub.contextId = null;
-                sub.mounted = false;
-              }
-            }
-          }
           const wasMainDefault = Boolean(
             destroyedMeta &&
               destroyedMeta.isDefault === true &&
@@ -408,7 +379,6 @@ export class SessionRegistry {
 
       session.on('Runtime.executionContextsCleared', () => {
         entry.contextFrames.clear();
-        entry.swarmSubFrames?.clear();
         entry.isolatedHostI18nNoExtCtxs?.clear();
         entry.isolatedHostI18nPaused = false;
         revokeSidebarHost();
@@ -425,23 +395,6 @@ export class SessionRegistry {
           entry.verifyDirty = true;
           entry.healthyStreak = 0;
           if (typeof frame.url === 'string' && frame.url) entry.url = frame.url;
-        } else if (frame && frame.parentId && typeof frame.id === 'string' && frame.id) {
-          const fid = frame.id;
-          if (this._deps.isSwarmTargetInfo?.({ type: 'iframe', url: frame.url }) && !this._deps.hasSwarmSession?.(fid)) {
-            let subCtxId = null;
-            for (const [cid, meta] of entry.contextFrames.entries()) {
-              if (meta && meta.frameId === fid && meta.isDefault === true && meta.type === 'default') {
-                subCtxId = cid;
-                break;
-              }
-            }
-            entry.swarmSubFrames.set(fid, { url: this._deps.redact(frame.url || ''), contextId: subCtxId, mounted: false, codeHash: '' });
-            if (typeof subCtxId === 'number' && this._deps.isRunning() && !entry.session.closed) {
-              void this._deps.onInjectSwarmIntoSubFrame(entry, fid, subCtxId).catch(() => {});
-            }
-          } else if (entry.swarmSubFrames.has(fid)) {
-            entry.swarmSubFrames.delete(fid);
-          }
         }
       });
 
@@ -451,7 +404,6 @@ export class SessionRegistry {
 
       const liveCdp = this._deps.getCdp();
       const omniEnabled = Boolean(this._deps.isOmniEnabled?.());
-      const sidebarEnabled = Boolean(this._deps.isSidebarStudioEnabled?.());
       const seenBindings = new Set();
       const addUniqueBinding = (bindingName, swallowErr = false) => {
         if (!bindingName || seenBindings.has(bindingName)) return null;
@@ -460,7 +412,7 @@ export class SessionRegistry {
         return swallowErr ? p.catch(() => {}) : p;
       };
 
-      // 并发打包 CDP 域握手与去重后的 Runtime.addBinding（11 RTT -> 1 并发批次）
+      // 并发打包 CDP 域握手与去重后的 Runtime.addBinding（10 RTT -> 1 并发批次）
       const handshakeTasks = [
         session.send('Page.enable'),
         this.ensureMainFrameId(entry, 4500, 1),
@@ -473,13 +425,11 @@ export class SessionRegistry {
         addUniqueBinding(USAGE_BINDING),
         addUniqueBinding(INLINE_DIFF_BINDING),
         omniEnabled ? addUniqueBinding(OMNI_BINDING) : null,
-        sidebarEnabled ? addUniqueBinding(SIDEBAR_BINDING) : null,
       ].filter(Boolean);
       await Promise.all(handshakeTasks);
       entry.thoughtBindingAdded = true;
       entry.inlineDiffBindingAdded = true;
       if (omniEnabled) entry.omniBindingAdded = true;
-      if (sidebarEnabled) entry.sidebarBindingAdded = true;
 
       const healOnNav = () => {
         if (!this._deps.isRunning() || entry.session.closed) return;
@@ -530,7 +480,6 @@ export class SessionRegistry {
   }
 
   async detachAll(cleanPageDom = false) {
-    await this._deps.onDetachAllSwarmSessions?.(cleanPageDom)?.catch?.(() => {});
     this.closeBrowserDiscovery();
     const entries = [...this.sessions.values()];
     const removeExpr = this._deps.getCdp()?.REMOVE_EXPRESSION;
@@ -538,8 +487,6 @@ export class SessionRegistry {
       entries.map(async (entry) => {
         try {
           await this._deps.onTeardownEntry(entry, entry.session, { removeBindings: true });
-          await this._deps.onCleanupSwarmSubFrames?.(entry, cleanPageDom)?.catch?.(() => {});
-          entry.swarmSubFrames?.clear?.();
           if (cleanPageDom && !entry.session.closed && removeExpr) {
             await entry.session.evaluate(removeExpr).catch(() => {});
           }

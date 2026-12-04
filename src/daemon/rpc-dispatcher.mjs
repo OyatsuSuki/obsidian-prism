@@ -7,10 +7,8 @@ import {
   THOUGHT_BINDING,
   USAGE_BINDING,
   INLINE_DIFF_BINDING,
-  SIDEBAR_BINDING,
   WALLPAPER_BINDING,
   SUGGESTER_BINDING,
-  PARTITIONS_BINDING,
   WALLPAPER_MAX_PAYLOAD_BYTES,
   WALLPAPER_ALLOWED_ACTIONS,
   SUGGESTER_MAX_PAYLOAD_BYTES,
@@ -20,9 +18,7 @@ import { serializeJsonForEval, formatJsonArgForEval } from './fs-atomic.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
 import { INLINE_DIFF_MAX_PAYLOAD_BYTES, INLINE_DIFF_MAX_URI_LENGTH } from './inline-diff-filter.mjs';
 import { readSafeInlineDiff } from './inline-diff-service.mjs';
-import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
-import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
 
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
@@ -148,10 +144,6 @@ async function handleSettingBinding(rpc, entry, payload, executionContextId) {
       await rpc.channelOrchestrator.deliverHomeStudioChannelToEntry(entry, executionContextId);
       return;
     }
-    if (parsed.action === 'request-periodic-picker') {
-      await deliverPeriodicPickerFullToEntry(rpc.channelOrchestrator, entry, executionContextId);
-      return;
-    }
     const updated =
       parsed.action === 'patch-batch' && parsed.entries && typeof parsed.entries === 'object'
         ? rpc.channelOrchestrator.updateConfigBatch(parsed.entries)
@@ -219,15 +211,21 @@ async function handleMetricsBinding(rpc, entry, payload, executionContextId) {
 
   const tel = rpc.telemetrySubsystem;
   const documentGeneration = entry.sidebarDocument;
+  const cfg = rpc.getCdp()?.readConfig?.() || {};
+  const input = parsed?.input && typeof parsed.input === 'object' ? parsed.input : {};
+  const isHomeStudioQuotaOnly =
+    (cfg.homeLayout || cfg.homeMode || 'studio') === 'studio' &&
+    input.conversationId == null &&
+    input.selectLatest === false;
   let result;
-  if (!tel._customMetricsProvider && tel.isDisabled()) {
+  if (!tel._customMetricsProvider && tel.isDisabled() && !isHomeStudioQuotaOnly) {
     tel.releaseIdle(true);
     result = { connection: 'disabled', speed: null, groups: [] };
   } else {
     tel.beginActivity();
     try {
       const collector = await tel.ensureMetricsCollector(entry);
-      result = await collector(parsed.input || {});
+      result = await collector(input);
     } catch (err) {
       result = { connection: 'offline', error: sanitizeSecretText(err?.message || 'Metrics unavailable'), speed: null, groups: [] };
     } finally {
@@ -493,54 +491,6 @@ async function handleOmniBinding(rpc, entry, payload, executionContextId) {
   }
 }
 
-async function handleSidebarBinding(rpc, entry, payload, executionContextId) {
-  const initialCtx = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
-  const services = rpc.channelOrchestrator.services;
-  const checkHost = () =>
-    isTrustedHostContext(entry, executionContextId, null, {
-      stopped: Boolean(services._sidebarStopped),
-      expectedContext: initialCtx,
-      requireTrackedFrames: true,
-      strictContextType: true,
-    });
-  if (!checkHost()) return;
-  const cdp = rpc.getCdp();
-  if (cdp?.readConfig?.()?.sidebarStudio !== 'on') {
-    return { ok: false, error: 'Chat Beta is disabled' };
-  }
-  if (typeof payload !== 'string') return;
-  const SIDEBAR_MAX_PAYLOAD_BYTES = 12 * 1024 * 1024;
-  if (payload.length > SIDEBAR_MAX_PAYLOAD_BYTES) return;
-  const payloadBytes = Buffer.byteLength(payload, 'utf8');
-  if (payloadBytes > SIDEBAR_MAX_PAYLOAD_BYTES) return;
-  let parsed;
-  try { parsed = JSON.parse(payload); } catch { return; }
-  if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(parsed.id) || parsed.id < 1) return;
-  if (parsed.action !== 'import-spark-file' && payloadBytes > 128 * 1024) return;
-  const { id, input: _transportCopy, ...request } = parsed;
-  const safeId = serializeJsonForEval(Math.trunc(Number(id)));
-  const unavailable = {
-    ok: false,
-    error: { code: 'CAPABILITY_UNAVAILABLE', message: 'Sidebar Studio service unavailable', retryable: true },
-  };
-  let result = unavailable;
-  try {
-    if (rpc.getCdp()?.readConfig?.()?.sidebarStudio === 'on') {
-      const svc = await rpc.channelOrchestrator.ensureSidebarService();
-      if (!checkHost()) return;
-      if (typeof svc?.handleRpc === 'function') result = await svc.handleRpc(request);
-    } else {
-      result = { ok: false, error: 'Chat Beta is disabled' };
-    }
-  } catch {}
-  if (checkHost()) {
-    const jsonRes = formatJsonArgForEval(result);
-    const resolveExpr = `(() => { const r = ${jsonRes}; const b = window.__agPrismSidebarBridge; if (b && typeof b.resolve === 'function') b.resolve(${safeId}, r); if (typeof window.__agPrismSidebarResolve === 'function' && (!b || window.__agPrismSidebarResolve !== b.resolve)) window.__agPrismSidebarResolve(${safeId}, r); })()`;
-    await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
-  }
-  return result;
-}
-
 async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
   const initialCtx = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
   const expectedDocGen = typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : null;
@@ -703,9 +653,6 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
   return result;
 }
 
-const PARTITIONS_RPC_HELPERS = Object.freeze({ isTrustedHostContext, resolveTrustedBroadcastContextId, sendFireAndForgetEval });
-const dispatchProjectPartitionsBinding = (rpc, entry, payload, ctxId) => handleProjectPartitionsBinding(rpc, entry, payload, ctxId, PARTITIONS_RPC_HELPERS);
-
 const STATIC_BINDING_TABLE = Object.freeze({
   [REPO_BINDING]: handleRepoBinding,
   [METRICS_BINDING]: handleMetricsBinding,
@@ -713,10 +660,8 @@ const STATIC_BINDING_TABLE = Object.freeze({
   [USAGE_BINDING]: handleUsageBinding,
   [INLINE_DIFF_BINDING]: handleInlineDiffBinding,
   [OMNI_BINDING]: handleOmniBinding,
-  [SIDEBAR_BINDING]: handleSidebarBinding,
   [WALLPAPER_BINDING]: handleWallpaperBinding,
   [SUGGESTER_BINDING]: handleSuggesterBinding,
-  [PARTITIONS_BINDING]: dispatchProjectPartitionsBinding,
 });
 
 export class RpcDispatcher {
@@ -782,9 +727,6 @@ export class RpcDispatcher {
     const activeSuggesterBinding = cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING;
     if (name === activeSuggesterBinding) {
       return handleSuggesterBinding(this, entry, payload, executionContextId);
-    }
-    if (name === (cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING)) {
-      return dispatchProjectPartitionsBinding(this, entry, payload, executionContextId);
     }
     const handler = STATIC_BINDING_TABLE[name];
     if (typeof handler === 'function') {

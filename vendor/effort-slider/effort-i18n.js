@@ -1,4 +1,4 @@
-// Obsidian Prism — Effort Slider Settings 9-Locale Dictionary (UMD, 0 CJK in non-CJK locales)
+// Obsidian Prism — Effort Slider Settings 4-Locale Dictionary (UMD, 0 CJK in non-CJK locales)
 (function (root, factory) {
   var api = factory();
   if (typeof module === 'object' && module && typeof module.exports === 'object') module.exports = api;
@@ -32,17 +32,6 @@
       '隐藏', '不显示任何刻度点',
       '复制诊断', '已复制', '恢复默认', '关闭',
     ]),
-    'zh-TW': pack([
-      '動畫效果',
-      '快速動畫', '撥過 1/3 即切檔 · ~70ms 快速吸附',
-      '簡潔動畫', '無過渡 · 直接跳檔',
-      '完整動畫', '勻變速追趕 + 星塵漸亮',
-      '已到達檔位的刻度點',
-      '亮白顯示', '預設 · 已滑過檔位高亮',
-      '與未到達同色', '所有刻度點保持柔和半透明',
-      '隱藏', '不顯示任何刻度點',
-      '複製診斷', '已複製', '恢復預設', '關閉',
-    ]),
     en: pack([
       'Animation',
       'Fast', 'Snaps after 1/3 travel (~70ms)',
@@ -65,39 +54,6 @@
       '非表示', '目盛りを表示しない',
       '診断コピー', 'コピー済', 'リセット', '閉じる',
     ]),
-    ko: pack([
-      '애니메이션',
-      '빠름', '1/3 이동 시 즉시 스냅 (~70ms)',
-      '즉시', '전환 없이 바로 단계 이동',
-      '전체', '부드러운 물리 추격 + 별빛 효과',
-      '도달한 눈금 표시',
-      '밝게', '기본 · 지나온 단계 눈금 강조',
-      '은은하게', '모든 눈금을 부드럽게 유지',
-      '숨김', '모든 눈금 숨기기',
-      '진단 복사', '복사됨', '초기화', '닫기',
-    ]),
-    es: pack([
-      'Animación',
-      'Rápida', 'Ajusta tras 1/3 del recorrido (~70 ms)',
-      'Instantánea', 'Sin transición, salto inmediato',
-      'Completa', 'Física suave y brillo estelar',
-      'Marcas alcanzadas',
-      'Brillantes', 'Predet.: resaltar marcas alcanzadas',
-      'Suaves', 'Mantener todas las marcas atenuadas',
-      'Ocultas', 'Ocultar todas las marcas',
-      'Copiar dep.', 'Copiado', 'Restablecer', 'Cerrar',
-    ]),
-    fr: pack([
-      'Animation',
-      'Rapide', 'Aimantation après 1/3 (~70 ms)',
-      'Instantanée', 'Sans transition, saut direct',
-      'Complète', 'Physique fluide et poussière d’étoiles',
-      'Repères atteints',
-      'Lumineux', 'Défaut : éclairer les repères atteints',
-      'Discrets', 'Garder tous les repères discrets',
-      'Masqués', 'Masquer tous les repères',
-      'Copier diag.', 'Copié', 'Réinitialiser', 'Fermer',
-    ]),
     de: pack([
       'Animation',
       'Schnell', 'Rastet nach 1/3 Weg ein (~70 ms)',
@@ -108,17 +64,6 @@
       'Dezent', 'Alle Punkte einheitlich dezent',
       'Ausblenden', 'Alle Skalenpunkte ausblenden',
       'Diagnose', 'Kopiert', 'Zurücksetzen', 'Schließen',
-    ]),
-    tr: pack([
-      'Animasyon',
-      'Hızlı', '1/3 kaydırmada hızla kilitlenir (~70 ms)',
-      'Anında', 'Geçişsiz, doğrudan kademe atlama',
-      'Tam', 'Akıcı fizik takibi ve yıldız parıltısı',
-      'Ulaşılan Kademe Noktaları',
-      'Parlak', 'Varsayılan: ulaşılan noktaları vurgula',
-      'Soluk', 'Tüm noktaları yumuşak tonda tut',
-      'Gizli', 'Tüm kademe noktalarını gizle',
-      'Tanı Kopyala', 'Kopyalandı', 'Sıfırla', 'Kapat',
     ]),
   });
 

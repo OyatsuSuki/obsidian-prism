@@ -24,28 +24,21 @@
   const RUNNING_SEL =
     '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="agent-loading"], [data-testid="thinking-collapsible-trigger"][data-op-thought-state="streaming"]';
 
-  // 浮层与阻断式交互面板选择器（严格排除周期表、模型菜单、全能菜单、右键菜单、侧栏弹窗、对话框与设置面板）
+  // 浮层与阻断式交互面板选择器（严格排除模型菜单、全能菜单、对话框与设置面板）
   const BLOCKING_UI_SEL = [
     '[data-testid="interaction-takeover-card"]',
     '[data-testid="slash-command-menu"]',
     '[id^="typeahead-item-"][role="option"]',
-    'html[data-ag-pp-open="1"]',
-    '#ag-prism-periodic-picker-root',
     'html[data-ag-cs-model-menu]',
     '[data-testid="model-selector-panel"]',
     '.ag-omni-menu',
-    '.ag-cs-ctx-menu',
-    '.ag-prism-sidebar-modal',
     '[role="dialog"]',
     '#ag-cs-settings-sec',
   ].join(', ');
 
   const BLOCKING_CONTAINER_SEL = [
-    '#ag-prism-periodic-picker-root',
     '[data-testid="model-selector-panel"]',
     '.ag-omni-menu',
-    '.ag-cs-ctx-menu',
-    '.ag-prism-sidebar-modal',
     '[role="dialog"]',
     '#ag-cs-settings-sec',
     '[data-testid="slash-command-menu"]',
@@ -61,17 +54,12 @@
     ['data-ag-no-i18n', ''],
   ];
 
-  // 完整 8 语无障碍标签（去 yue，en/es/fr/de 严格 0 CJK）
+  // 完整 4 语无障碍标签（en/de 严格 0 CJK）
   const ARIA_LABELS = {
     'zh-CN': { accept: '使用建议的提示词' },
-    'zh-TW': { accept: '使用建議的提示詞' },
     en: { accept: 'Use suggested prompt' },
     ja: { accept: '提案されたプロンプトを使用' },
-    ko: { accept: '추천 프롬프트 사용' },
-    es: { accept: 'Usar sugerencia de prompt' },
-    fr: { accept: 'Utiliser la suggestion de prompt' },
     de: { accept: 'Vorgeschlagenen Prompt verwenden' },
-    tr: { accept: 'Önerilen istemi kullan' },
   };
 
   // 运行时高频幽灵建议样式：严格纯 ASCII、0 :has()、行高对齐主输入框 22px，仅在 enabled === true 时注入
@@ -96,19 +84,15 @@
     return el;
   }
 
-  // 对齐全仓 8 语规范（yue -> zh-CN，zh-HK/MO -> zh-TW，未知返回空字符串交由调用方兜底 en）
+  // 对齐全仓 4 语规范（zh-TW/HK/MO/Hant/yue -> zh-CN，未知返回空字符串交由调用方兜底 en）
   function normalizeLang(raw) {
     const s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
     if (!s || s === 'auto') return '';
     if (s === 'yue' || s.startsWith('yue-') || s === 'zh-yue' || s.includes('cantonese')) return 'zh-CN';
-    if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-TW';
+    if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-CN';
     if (/^zh(?:\b|-)/.test(s)) return 'zh-CN';
     if (/^(ja|jp)(?:\b|-)/.test(s) || s === 'japanese') return 'ja';
-    if (/^(ko|kr)(?:\b|-)/.test(s) || s === 'korean') return 'ko';
-    if (/^es(?:\b|-)/.test(s) || s === 'spanish') return 'es';
-    if (/^fr(?:\b|-)/.test(s) || s === 'french') return 'fr';
     if (/^de(?:\b|-)/.test(s) || s === 'german') return 'de';
-    if (/^tr(?:\b|-)/.test(s) || s === 'turkish' || s === 'türkçe' || s === 'turkce') return 'tr';
     if (/^en(?:\b|-)/.test(s) || s === 'english') return 'en';
     return '';
   }
@@ -315,12 +299,11 @@
     return false;
   }
 
-  // 检测周期表（Ch8）、模型菜单、全能菜单、右键菜单、弹窗、设置面板等阻断式浮层是否处于打开状态
+  // 检测模型菜单、全能菜单、弹窗、设置面板等阻断式浮层是否处于打开状态
   function hasBlockingUiOpen(doc) {
     if (!doc) return false;
     const de = doc.documentElement;
     if (de && typeof de.getAttribute === 'function') {
-      if (de.getAttribute('data-ag-pp-open') === '1') return true;
       const modelMenuAttr = de.getAttribute('data-ag-cs-model-menu');
       if (modelMenuAttr !== null && modelMenuAttr !== '0' && modelMenuAttr !== 'off' && modelMenuAttr !== 'false') {
         return true;
@@ -1185,7 +1168,7 @@ if (sawRootAttr) syncOverlayForActiveCascade();
 };
 const obsOpts = {
 childList: true, subtree: true, attributes: true,
-attributeFilter: 'data-cascade-id|data-ag-cs-row-running|data-ag-cs-lang|data-ag-prism-lang|data-ag-pp-open|data-ag-cs-model-menu|hidden|class|data-op-thought-state'.split('|'),
+attributeFilter: 'data-cascade-id|data-ag-cs-row-running|data-ag-cs-lang|data-ag-prism-lang|data-ag-cs-model-menu|hidden|class|data-op-thought-state'.split('|'),
 };
 if (domBus?.subscribe) mutObserver = { disconnect: domBus.subscribe('suggester-dom', onMut, { doc, win, priority: 'low', observeOptions: obsOpts }) };
 else { mutObserver = new win.MutationObserver(onMut); mutObserver.observe(doc.documentElement, obsOpts); }

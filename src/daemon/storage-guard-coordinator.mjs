@@ -226,7 +226,7 @@ export async function handleAddonsAction(upd, action, rawInput = {}) {
 export async function resolveStorageGuardLanguage(upd, targetEntry, cfg = null, _testOverrides = null) {
   let i18nCore = null;
   try {
-    i18nCore = require(path.join(upd.rootDir, 'i18n-core.js'));
+    i18nCore = require(path.join(upd.rootDir, 'src', 'frontend', 'i18n-core.js'));
   } catch {}
   const normalizeLang = (raw, fallback = 'en') => {
     if (typeof i18nCore?.normalizeLanguage === 'function') {
@@ -236,14 +236,8 @@ export async function resolveStorageGuardLanguage(upd, targetEntry, cfg = null, 
     if (!s) return fallback;
     if (s === 'en' || s.startsWith('en-')) return 'en';
     if (s === 'ja' || s.startsWith('ja-')) return 'ja';
-    if (s === 'ko' || s.startsWith('ko-')) return 'ko';
-    if (s === 'es' || s.startsWith('es-')) return 'es';
-    if (s === 'fr' || s.startsWith('fr-')) return 'fr';
     if (s === 'de' || s.startsWith('de-')) return 'de';
-    if (s === 'tr' || s.startsWith('tr-') || s === 'turkish' || s === 'türkçe' || s === 'turkce') return 'tr';
-    if (s === 'yue' || s.startsWith('yue-') || s === 'zh-yue') return 'zh-CN';
-    if (/^zh-(?:tw|hk|mo|hant)(?:-|$)/.test(s)) return 'zh-TW';
-    if (s === 'zh' || s.startsWith('zh-')) return 'zh-CN';
+    if (s === 'zh' || s.startsWith('zh-') || s === 'yue' || s.startsWith('yue-')) return 'zh-CN';
     return fallback;
   };
 
@@ -357,12 +351,8 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
         ? _testOverrides.config
         : upd.getCdp()?.readConfig?.() || {};
     resolvedLang = await resolveStorageGuardLanguage(upd, targetEntry, cfg, _testOverrides);
-    const locales = require(path.join(upd.rootDir, 'i18n-locales.js'));
+    const locales = require(path.join(upd.rootDir, 'src', 'frontend', 'i18n-locales.js'));
     ui = locales.getUiStrings(resolvedLang) || {};
-    try {
-      const extLoc = require(path.join(upd.rootDir, 'src', 'runtime', 'i18n-ext-beta4.js'));
-      if (extLoc?.mergeIntoUiStrings) ui = extLoc.mergeIntoUiStrings(ui, resolvedLang);
-    } catch {}
   } catch {}
 
   const fmtMb = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
@@ -375,14 +365,9 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
 
   const closeLabels = {
     'zh-CN': '关闭',
-    'zh-TW': '關閉',
     en: 'Close',
     ja: '閉じる',
-    ko: '닫기',
-    es: 'Cerrar',
-    fr: 'Fermer',
     de: 'Schließen',
-    tr: 'Kapat',
   };
   const expr = buildStorageGuardBannerExpression({
     autoArchiveOnExit: Boolean(health.autoArchiveOnExit),

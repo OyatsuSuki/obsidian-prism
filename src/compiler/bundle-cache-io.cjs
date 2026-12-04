@@ -139,9 +139,9 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
   function getBundleSourceFiles() {
     const files = [
       ...getCachedSelfFingerprintFiles(),
-      { rel: 'style.css', fullPath: path.join(rootDir, 'style.css'), optional: false },
-      // i18n-locales.js 活跃语言迷你切片会打入 Channel 1 bootCfg.__uiSlice，纳入源哈希确保缓存强一致
-      { rel: 'i18n-locales.js', fullPath: path.join(rootDir, 'i18n-locales.js'), optional: true },
+      { rel: 'src/frontend/style.css', fullPath: path.join(rootDir, 'src', 'frontend', 'style.css'), optional: false },
+      // src/frontend/i18n-locales.js 活跃语言迷你切片会打入 Channel 1 bootCfg.__uiSlice，纳入源哈希确保缓存强一致
+      { rel: 'src/frontend/i18n-locales.js', fullPath: path.join(rootDir, 'src', 'frontend', 'i18n-locales.js'), optional: true },
     ];
     for (const partName of RUNTIME_PARTS) {
       files.push({ rel: partName, fullPath: path.join(rootDir, partName), optional: false });

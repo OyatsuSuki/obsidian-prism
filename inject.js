@@ -1,9 +1,6 @@
 // Inject Obsidian Prism into Antigravity windows over CDP (--watch for daemon hot-reload).
 const fs = require('fs'), path = require('path');
 const cdpMod = require('./cdp');
-const ensurePartBind = (...a) => (typeof cdpMod.ensurePartitionsBinding === 'function' ? cdpMod.ensurePartitionsBinding(...a) : Promise.resolve(false));
-const rmPartBind = (...a) => (typeof cdpMod.removePartitionsBinding === 'function' ? cdpMod.removePartitionsBinding(...a) : Promise.resolve());
-const handlePartitionsBindingCall = (...a) => (typeof cdpMod.handlePartitionsBindingCall === 'function' ? cdpMod.handlePartitionsBindingCall(...a) : Promise.resolve(false));
 const {
   PORT_FILE,
   PID_FILE,
@@ -11,16 +8,12 @@ const {
   SETTING_BINDING,
   LEGACY_SETTING_BINDING,
   OMNI_BINDING,
-  SIDEBAR_BINDING,
   INLINE_DIFF_BINDING,
-  PARTITIONS_BINDING,
   validateConfigEntry,
   reconcileConfigAliases,
   isEligibleTarget,
   readConfig,
   writeConfig,
-  readProjectPartitionsData,
-  writeProjectPartitionsData,
   readPidFromLockFile,
   isExpectedDaemonProcess,
   readPort,
@@ -29,7 +22,6 @@ const {
   buildInjectExpression,
   buildConfigRefreshExpression,
   buildOmniClientExpression,
-  buildSidebarStudioExpression,
   shouldEnableHostI18n,
   buildHostI18nExpression,
   HOST_I18N_REMOVE_EXPRESSION,
@@ -40,9 +32,6 @@ const {
   THOUGHT_REMOVE_EXPRESSION,
   buildInlineDiffInjectExpression,
   INLINE_DIFF_REMOVE_EXPRESSION,
-  shouldEnablePeriodicPicker,
-  buildPeriodicPickerExpression,
-  PERIODIC_PICKER_REMOVE_EXPRESSION,
   buildSettingsChannelExpression,
   shouldEnableMascot,
   buildMascotChannelExpression,
@@ -56,10 +45,10 @@ const FALLBACK_INLINE_DIFF_REMOVE_EXPRESSION =
 const INLINE_DIFF_MAX_PAYLOAD_BYTES = 16384;
 const INLINE_DIFF_MAX_URI_LENGTH = 2048;
 
-// 全部运行期下沉通道（Ch13~Ch16）与清理句柄均直接从 cdp.CHANNEL_REGISTRY 唯一真相源派生
+// 全部运行期下沉通道（Ch13~Ch15）与清理句柄均直接从 cdp.CHANNEL_REGISTRY 唯一真相源派生
 function getRuntimeRegistryChannels(mod) {
   return Array.isArray(mod?.CHANNEL_REGISTRY)
-    ? mod.CHANNEL_REGISTRY.filter((ch) => ch && (ch.tier === 'runtime' || ch.id === 'projectPartitions'))
+    ? mod.CHANNEL_REGISTRY.filter((ch) => ch && ch.tier === 'runtime')
     : [];
 }
 function buildRuntimeChannelBundleMap(mod, cfg, cacheOpts = null) {
@@ -105,7 +94,7 @@ async function syncRuntimeChannelScriptsOnEntry(entry, items) {
 async function clearAllEntryScripts(entry, mod = cdpMod) {
   const regKeys = Array.isArray(mod?.CHANNEL_REGISTRY)
     ? mod.CHANNEL_REGISTRY.map((c) => c?.fields?.scriptField).filter(Boolean)
-    : ['omniScriptId', 'sidebarScriptId', 'hostI18nScriptId', 'thoughtScriptId', 'inlineDiffScriptId', 'periodicPickerScriptId', 'mascotScriptId'];
+    : ['omniScriptId', 'hostI18nScriptId', 'thoughtScriptId', 'inlineDiffScriptId', 'mascotScriptId'];
   for (const key of ['scriptId', ...regKeys]) {
     if (entry[key]) {
       await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry[key] }).catch(() => {});
@@ -124,7 +113,7 @@ function isThoughtEnabledForConfig(cfg, checker = shouldEnableThought) {
     return Boolean(m && m !== 'off');
   } catch { return false; }
 }
-const WATCH = process.argv.includes('--watch'), LOG_FILE = path.join(__dirname, 'watch.log'), BUNDLE_CACHE_PATH = path.join(__dirname, '.bundle-cache.json'), PERIODIC_PICKER_CACHE_OPTS = Object.freeze({ cachePath: BUNDLE_CACHE_PATH });
+const WATCH = process.argv.includes('--watch'), LOG_FILE = path.join(__dirname, 'watch.log'), BUNDLE_CACHE_PATH = path.join(__dirname, '.bundle-cache.json'), BUNDLE_CACHE_OPTS = Object.freeze({ cachePath: BUNDLE_CACHE_PATH });
 
 const SECRET_TOKEN_RE =
   /(sk-[A-Za-z0-9_\-]{6,}|AIza[A-Za-z0-9_\-]{12,}|xai-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|Bearer\s+[A-Za-z0-9._\-]{8,})/gi;
@@ -204,7 +193,6 @@ function createFastConfigRefreshBroadcaster({
   buildInjectExpression: buildInj = buildInjectExpression,
   buildConfigRefreshExpression: buildRefresh = buildConfigRefreshExpression,
   buildOmniClientExpression: buildOmni = buildOmniClientExpression,
-  buildSidebarStudioExpression: buildSidebar = buildSidebarStudioExpression,
   shouldEnableHostI18n: shouldHostI18n = shouldEnableHostI18n,
   buildHostI18nExpression: buildHostI18n = buildHostI18nExpression,
   hostI18nRemoveExpression = HOST_I18N_REMOVE_EXPRESSION,
@@ -217,19 +205,10 @@ function createFastConfigRefreshBroadcaster({
     buildExpression: buildInlineDiffInjectExpression,
     removeExpression: INLINE_DIFF_REMOVE_EXPRESSION || FALLBACK_INLINE_DIFF_REMOVE_EXPRESSION,
   }),
-  shouldEnablePeriodicPicker: shouldPeriodicPicker = shouldEnablePeriodicPicker,
-  buildPeriodicPickerExpression: buildPeriodicPicker = (cfg) =>
-    buildPeriodicPickerExpression(cfg, PERIODIC_PICKER_CACHE_OPTS),
-  periodicPickerRemoveExpression = PERIODIC_PICKER_REMOVE_EXPRESSION,
   shouldEnableMascot: shouldMascot = undefined,
   buildMascotChannelExpression: buildMascot = undefined,
   mascotRemoveExpression = MASCOT_REMOVE_EXPRESSION,
   getOmniServerInfo = () => null,
-  getSidebarServiceReady = () => false,
-  sidebarBinding = SIDEBAR_BINDING,
-  ensureSidebarBinding = async () => false,
-  partitionsBinding = PARTITIONS_BINDING,
-  ensurePartitionsBinding = async () => false,
   getRuntimeChannelCdp = undefined,
   onExpressionsUpdated = null,
 } = {}) {
@@ -245,7 +224,7 @@ function createFastConfigRefreshBroadcaster({
     typeof buildMascot === 'function'
       ? buildMascot
       : useDefaultMascot || typeof shouldMascot === 'function'
-        ? (cfg) => buildMascotChannelExpression(cfg, PERIODIC_PICKER_CACHE_OPTS)
+        ? (cfg) => buildMascotChannelExpression(cfg, BUNDLE_CACHE_OPTS)
         : null;
   return async function broadcastFastConfigRefresh() {
     const perEntryAck = new Map();
@@ -257,15 +236,10 @@ function createFastConfigRefreshBroadcaster({
     }
     const cfgNow = typeof readCfg === 'function' ? readCfg() : {};
     const omniEnabled = cfgNow?.omniModule !== 'off';
-    const sidebarEnabled = cfgNow?.sidebarStudio === 'on';
     const expr = buildInj();
     const omniExpr =
       omniEnabled && typeof buildOmni === 'function'
         ? buildOmni(getOmniServerInfo())
-        : '';
-    const sidebarExpr =
-      sidebarEnabled && typeof buildSidebar === 'function'
-        ? buildSidebar({ binding: sidebarBinding, serviceReady: Boolean(getSidebarServiceReady()) })
         : '';
     const hostI18nEnabled = typeof shouldHostI18n === 'function' ? shouldHostI18n(cfgNow) : false;
     const hostI18nExpr =
@@ -287,28 +261,21 @@ function createFastConfigRefreshBroadcaster({
     const inlineDiffHashMatch = inlineDiffExpr ? /const targetHash = "([^"]+)"/.exec(inlineDiffExpr) : null;
     const inlineDiffHash = inlineDiffHashMatch ? inlineDiffHashMatch[1] : inlineDiffExpr;
     const inlineDiffRemoveExpr = inlineDiffHooks.removeExpression || FALLBACK_INLINE_DIFF_REMOVE_EXPRESSION;
-    const periodicPickerEnabled = typeof shouldPeriodicPicker === 'function' ? shouldPeriodicPicker(cfgNow) : false;
-    const periodicPickerExpr =
-      periodicPickerEnabled && typeof buildPeriodicPicker === 'function'
-        ? buildPeriodicPicker(cfgNow)
-        : '';
     const mascotEnabled = typeof resolveShouldMascot === 'function' ? Boolean(resolveShouldMascot(cfgNow)) : false;
     const mascotExpr =
       mascotEnabled && typeof resolveBuildMascot === 'function'
         ? resolveBuildMascot(cfgNow)
         : '';
     const rtCdp = typeof resolveRuntimeCdp === 'function' ? resolveRuntimeCdp() : null;
-    const runtimeChannelItems = rtCdp ? buildRuntimeChannelBundleMap(rtCdp, cfgNow, PERIODIC_PICKER_CACHE_OPTS) : [];
+    const runtimeChannelItems = rtCdp ? buildRuntimeChannelBundleMap(rtCdp, cfgNow, BUNDLE_CACHE_OPTS) : [];
     if (typeof onExpressionsUpdated === 'function') {
-      onExpressionsUpdated({ expr, omniExpr, sidebarExpr, hostI18nExpr, thoughtExpr, inlineDiffExpr, periodicPickerExpr, mascotExpr });
+      onExpressionsUpdated({ expr, omniExpr, hostI18nExpr, thoughtExpr, inlineDiffExpr, mascotExpr });
     }
     const canFastRefresh = typeof buildRefresh === 'function';
     const baseRefreshExpr = canFastRefresh ? buildRefresh() : null;
     for (const entry of attached.values()) {
       if (!entry || entry.session.closed) continue;
       try {
-        await ensureSidebarBinding(entry.session, entry, cfgNow);
-        await ensurePartitionsBinding(entry.session, entry, cfgNow);
         const hostI18nOffNow = cfgNow?.hostLocalization === 'off';
         const isoPauseRes = hostI18nOffNow ? await syncIsolatedHostI18nOnEntry(entry, true) : null;
         const entryAck = perEntryAck.get(entry) || 0;
@@ -320,7 +287,6 @@ function createFastConfigRefreshBroadcaster({
           const fast = await entry.session.evaluate(refreshExpr).catch(() => null);
           if (fast && fast.refreshed) {
             if (omniEnabled && omniExpr && !fast.skippedStale) await entry.session.evaluate(omniExpr).catch(() => {});
-            if (sidebarEnabled && sidebarExpr && !fast.skippedStale) await entry.session.evaluate(sidebarExpr).catch(() => {});
             if (!fast.skippedStale) {
               let hiRes = null;
               if (hostI18nExpr && hostI18nEnabled) hiRes = await entry.session.evaluate(hostI18nExpr).catch(() => null);
@@ -361,13 +327,6 @@ function createFastConfigRefreshBroadcaster({
                 entry.inlineDiffSkipped = false;
                 entry.lastInlineDiffHash = '';
               }
-              if (periodicPickerExpr && periodicPickerEnabled) {
-                const ppRes = await entry.session.evaluate(periodicPickerExpr).catch(() => null);
-                if (ppRes && ppRes.ok) entry.periodicPickerMounted = true;
-              } else if (!periodicPickerEnabled && (entry.periodicPickerScriptId || entry.periodicPickerMounted)) {
-                if (periodicPickerRemoveExpression) await entry.session.evaluate(periodicPickerRemoveExpression).catch(() => {});
-                entry.periodicPickerMounted = false;
-              }
               if (mascotExpr && mascotEnabled) {
                 const mRes = await entry.session.evaluate(mascotExpr).catch(() => null);
                 if (mRes && mRes.ok) entry.mascotMounted = true;
@@ -381,22 +340,15 @@ function createFastConfigRefreshBroadcaster({
             const reRes = await entry.session.evaluate(expr).catch(() => null);
             entry.sidebarHostVerified = Boolean(reRes && reRes.status === 'ok');
             if (reRes && reRes.status === 'skipped-non-host') {
-              if (entry.sidebarBindingAdded && sidebarBinding) {
-                await entry.session.send('Runtime.removeBinding', { name: sidebarBinding }).catch(() => {});
-                entry.sidebarBindingAdded = false;
-              }
               if (INLINE_DIFF_BINDING) {
                 await entry.session.send('Runtime.removeBinding', { name: INLINE_DIFF_BINDING }).catch(() => {});
                 entry.inlineDiffBindingAdded = false;
               }
-              await rmPartBind(entry.session, entry, partitionsBinding);
               entry.inlineDiffMounted = false;
               entry.inlineDiffSkipped = true;
               continue;
             }
-            await ensurePartitionsBinding(entry.session, entry, cfgNow);
             if (omniEnabled && omniExpr) await entry.session.evaluate(omniExpr).catch(() => {});
-            if (sidebarEnabled && sidebarExpr) await entry.session.evaluate(sidebarExpr).catch(() => {});
             if (hostI18nExpr && hostI18nEnabled) await entry.session.evaluate(hostI18nExpr).catch(() => {});
             else if (hostI18nRemoveExpression) await entry.session.evaluate(hostI18nRemoveExpression).catch(() => {});
             if (thoughtExpr && thoughtEnabled) {
@@ -428,13 +380,6 @@ function createFastConfigRefreshBroadcaster({
               entry.inlineDiffSkipped = false;
               entry.lastInlineDiffHash = '';
             }
-            if (periodicPickerExpr && periodicPickerEnabled) {
-              const ppRes = await entry.session.evaluate(periodicPickerExpr).catch(() => null);
-              if (ppRes && ppRes.ok) entry.periodicPickerMounted = true;
-            } else if (!periodicPickerEnabled && (entry.periodicPickerScriptId || entry.periodicPickerMounted)) {
-              if (periodicPickerRemoveExpression) await entry.session.evaluate(periodicPickerRemoveExpression).catch(() => {});
-              entry.periodicPickerMounted = false;
-            }
             if (mascotExpr && mascotEnabled) {
               const mRes = await entry.session.evaluate(mascotExpr).catch(() => null);
               if (mRes && mRes.ok) entry.mascotMounted = true;
@@ -447,13 +392,11 @@ function createFastConfigRefreshBroadcaster({
         }
         await syncEntryNewDocScript(entry, 'scriptId', expr);
         await syncEntryNewDocScript(entry, 'omniScriptId', omniEnabled && omniExpr ? omniExpr : '');
-        await syncEntryNewDocScript(entry, 'sidebarScriptId', sidebarEnabled && sidebarExpr ? sidebarExpr : '');
         await syncEntryNewDocScript(entry, 'hostI18nScriptId', hostI18nExpr && hostI18nEnabled ? hostI18nExpr : '');
         await syncEntryNewDocScript(entry, 'thoughtScriptId', thoughtExpr && thoughtEnabled ? thoughtExpr : '');
         if (await syncEntryNewDocScript(entry, 'inlineDiffScriptId', inlineDiffExpr || '')) {
           entry.lastInlineDiffHash = inlineDiffHash;
         }
-        await syncEntryNewDocScript(entry, 'periodicPickerScriptId', periodicPickerExpr && periodicPickerEnabled ? periodicPickerExpr : '');
         await syncEntryNewDocScript(entry, 'mascotScriptId', mascotExpr && mascotEnabled ? mascotExpr : '');
         if (runtimeChannelItems.length) await syncRuntimeChannelScriptsOnEntry(entry, runtimeChannelItems);
       } catch {}
@@ -478,13 +421,8 @@ async function injectOnce() {
   log(`[+] 调试端口 ${port}，发现 ${targets.length} 个窗口`);
   const cfgNow = typeof readConfig === 'function' ? readConfig() : {};
   const omniEnabled = cfgNow?.omniModule !== 'off';
-  const sidebarEnabled = cfgNow?.sidebarStudio === 'on';
   const expr = buildInjectExpression();
   const omniExpr = omniEnabled && typeof buildOmniClientExpression === 'function' ? buildOmniClientExpression(null) : '';
-  const sidebarExpr =
-    sidebarEnabled && typeof buildSidebarStudioExpression === 'function'
-      ? buildSidebarStudioExpression({ binding: SIDEBAR_BINDING })
-      : '';
   const hostI18nExpr =
     typeof buildHostI18nExpression === 'function'
       ? buildHostI18nExpression()
@@ -497,28 +435,22 @@ async function injectOnce() {
     typeof buildInlineDiffInjectExpression === 'function'
       ? buildInlineDiffInjectExpression(cfgNow)
       : '';
-  const periodicPickerEnabled =
-    typeof shouldEnablePeriodicPicker === 'function' ? shouldEnablePeriodicPicker(cfgNow) : true;
-  const periodicPickerExpr =
-    periodicPickerEnabled && typeof buildPeriodicPickerExpression === 'function'
-      ? buildPeriodicPickerExpression(cfgNow, PERIODIC_PICKER_CACHE_OPTS)
-      : '';
   const settingsExpr =
     typeof buildSettingsChannelExpression === 'function'
-      ? buildSettingsChannelExpression(cfgNow, PERIODIC_PICKER_CACHE_OPTS)
+      ? buildSettingsChannelExpression(cfgNow, BUNDLE_CACHE_OPTS)
       : '';
   const mascotEnabled =
     typeof shouldEnableMascot === 'function' ? shouldEnableMascot(cfgNow) : cfgNow?.mascot !== 'off';
   const mascotExpr =
     mascotEnabled && typeof buildMascotChannelExpression === 'function'
-      ? buildMascotChannelExpression(cfgNow, PERIODIC_PICKER_CACHE_OPTS)
+      ? buildMascotChannelExpression(cfgNow, BUNDLE_CACHE_OPTS)
       : '';
   for (const page of targets) {
     let session = null;
     try {
       session = await CdpSession.connect(page.webSocketDebuggerUrl);
       const res = await session.evaluate(expr);
-      await applyRuntimeChannelsOnce(session, cdpMod, cfgNow, PERIODIC_PICKER_CACHE_OPTS);
+      await applyRuntimeChannelsOnce(session, cdpMod, cfgNow, BUNDLE_CACHE_OPTS);
       if (settingsExpr) {
         await session.evaluate(settingsExpr).catch(() => {});
       }
@@ -529,9 +461,6 @@ async function injectOnce() {
       }
       if (omniExpr) {
         await session.evaluate(omniExpr).catch(() => {});
-      }
-      if (sidebarExpr) {
-        await session.evaluate(sidebarExpr).catch(() => {});
       }
       if (hostI18nExpr) {
         await session.evaluate(hostI18nExpr).catch(() => {});
@@ -545,11 +474,6 @@ async function injectOnce() {
       }
       if (inlineDiffExpr) {
         await session.evaluate(inlineDiffExpr).catch(() => {});
-      }
-      if (periodicPickerExpr) {
-        await session.evaluate(periodicPickerExpr).catch(() => {});
-      } else if (!periodicPickerEnabled && PERIODIC_PICKER_REMOVE_EXPRESSION) {
-        await session.evaluate(PERIODIC_PICKER_REMOVE_EXPRESSION).catch(() => {});
       }
       log(`[✓] ${shortTitle(page)} (obsidian-prism ${res.version} · 状态: ${res.status})`);
     } catch (err) {
@@ -621,49 +545,12 @@ async function watch() {
     log(`[!] Omni 流式网关启动跳过: ${err.message}`);
   }
 
-  let sidebarService = null;
-  try {
-    const sidebarMod = await import('./vendor/sidebar-studio/sidebar-service.mjs');
-    const Ctor = sidebarMod && (sidebarMod.SidebarStudioService || sidebarMod.default);
-    if (typeof Ctor === 'function') {
-      let hostAdapter = null;
-      try {
-        const adapterMod = await import('./vendor/sidebar-studio/live-host-adapter.mjs');
-        if (typeof adapterMod?.createLiveHostAdapter === 'function') {
-          hostAdapter = adapterMod.createLiveHostAdapter({
-            logger: (m) => log(m),
-            evaluateInHost: async (evalExpr, timeoutMs = 4500) => {
-              for (const ent of attached.values()) {
-                if (ent && ent.session && !ent.session.closed && ent.sidebarHostVerified === true) {
-                  return ent.session.evaluate(evalExpr, true, timeoutMs);
-                }
-              }
-              return { ok: false, error: 'no-verified-host-window' };
-            },
-          });
-        }
-      } catch {}
-      sidebarService = new Ctor({ logger: (m) => log(m), hostAdapter });
-      process.on('exit', () => {
-        try {
-          if (typeof sidebarService.dispose === 'function') sidebarService.dispose();
-        } catch {}
-      });
-    }
-  } catch (err) {
-    log(`[!] Sidebar Studio 后端服务启动跳过: ${err.message}`);
-  }
-
   const initCfg = readConfig();
   let activeRuntimeCdp = cdpMod;
   let expr = buildInjectExpression();
   let omniExpr =
     initCfg?.omniModule !== 'off' && typeof buildOmniClientExpression === 'function'
       ? buildOmniClientExpression(omniServer ? omniServer.getServerInfo() : null)
-      : '';
-  let sidebarExpr =
-    initCfg?.sidebarStudio === 'on' && typeof buildSidebarStudioExpression === 'function'
-      ? buildSidebarStudioExpression({ binding: SIDEBAR_BINDING, serviceReady: Boolean(sidebarService) })
       : '';
   let hostI18nExpr =
     typeof buildHostI18nExpression === 'function'
@@ -683,10 +570,6 @@ async function watch() {
   let inlineDiffExpr =
     typeof activeBuildInlineDiffExpression === 'function'
       ? activeBuildInlineDiffExpression(initCfg)
-      : '';
-  let periodicPickerExpr =
-    typeof buildPeriodicPickerExpression === 'function'
-      ? buildPeriodicPickerExpression(initCfg, PERIODIC_PICKER_CACHE_OPTS)
       : '';
   let _lazyReadSafeInlineDiff = null;
   async function loadReadSafeInlineDiff() {
@@ -714,34 +597,12 @@ async function watch() {
     return true;
   }
 
-  async function ensureSidebarBinding(session, entry, cfg = readConfig()) {
-    if (!SIDEBAR_BINDING || !session || session.closed || !entry) return false;
-    if (cfg?.sidebarStudio !== 'on') return false;
-    if (entry.sidebarBindingAdded) return true;
-    if (entry.sidebarBindingPending) return entry.sidebarBindingPending;
-    const pending = session
-      .send('Runtime.addBinding', { name: SIDEBAR_BINDING })
-      .then(() => {
-        entry.sidebarBindingAdded = true;
-        return true;
-      })
-      .catch(() => false)
-      .finally(() => {
-        if (entry.sidebarBindingPending === pending) entry.sidebarBindingPending = null;
-      });
-    entry.sidebarBindingPending = pending;
-    return pending;
-  }
-
-  const ensurePartitionsBinding = (session, entry, cfg = readConfig()) => ensurePartBind(session, entry, cfg, PARTITIONS_BINDING);
-
   const broadcastFastConfigRefresh = createFastConfigRefreshBroadcaster({
     attached,
     readConfig,
     buildInjectExpression,
     buildConfigRefreshExpression,
     buildOmniClientExpression,
-    buildSidebarStudioExpression,
     shouldEnableHostI18n,
     buildHostI18nExpression,
     hostI18nRemoveExpression: HOST_I18N_REMOVE_EXPRESSION,
@@ -754,27 +615,17 @@ async function watch() {
       buildExpression: activeBuildInlineDiffExpression,
       removeExpression: activeInlineDiffRemoveExpression,
     }),
-    shouldEnablePeriodicPicker,
-    buildPeriodicPickerExpression: (cfg) => buildPeriodicPickerExpression(cfg, PERIODIC_PICKER_CACHE_OPTS),
-    periodicPickerRemoveExpression: PERIODIC_PICKER_REMOVE_EXPRESSION,
     shouldEnableMascot,
-    buildMascotChannelExpression: (cfg) => buildMascotChannelExpression(cfg, PERIODIC_PICKER_CACHE_OPTS),
+    buildMascotChannelExpression: (cfg) => buildMascotChannelExpression(cfg, BUNDLE_CACHE_OPTS),
     mascotRemoveExpression: MASCOT_REMOVE_EXPRESSION,
     getOmniServerInfo: () => (omniServer ? omniServer.getServerInfo() : null),
-    getSidebarServiceReady: () => Boolean(sidebarService),
-    sidebarBinding: SIDEBAR_BINDING,
-    ensureSidebarBinding,
-    partitionsBinding: PARTITIONS_BINDING,
-    ensurePartitionsBinding,
     getRuntimeChannelCdp: () => activeRuntimeCdp,
     onExpressionsUpdated: (next) => {
       expr = next.expr;
       omniExpr = next.omniExpr;
-      sidebarExpr = next.sidebarExpr;
       hostI18nExpr = next.hostI18nExpr;
       thoughtExpr = next.thoughtExpr;
       inlineDiffExpr = next.inlineDiffExpr;
-      periodicPickerExpr = next.periodicPickerExpr;
     },
   });
 
@@ -793,15 +644,10 @@ async function watch() {
     entry.sidebarHostVerified = Boolean(res && res.status === 'ok');
     if (res && res.status === 'skipped-non-host') {
       await clearAllEntryScripts(entry);
-      if (entry.sidebarBindingAdded && SIDEBAR_BINDING) {
-        await entry.session.send('Runtime.removeBinding', { name: SIDEBAR_BINDING }).catch(() => {});
-        entry.sidebarBindingAdded = false;
-      }
       if (INLINE_DIFF_BINDING) {
         await entry.session.send('Runtime.removeBinding', { name: INLINE_DIFF_BINDING }).catch(() => {});
         entry.inlineDiffBindingAdded = false;
       }
-      await rmPartBind(entry.session, entry, PARTITIONS_BINDING);
       entry.thoughtMounted = false;
       entry.inlineDiffMounted = false;
       entry.inlineDiffSkipped = true;
@@ -811,13 +657,8 @@ async function watch() {
 
     const cfgNow = readConfig();
     const omniEnabled = cfgNow?.omniModule !== 'off';
-    const sidebarEnabled = cfgNow?.sidebarStudio === 'on';
     await syncEntryNewDocScript(entry, 'omniScriptId', omniEnabled && omniExpr ? omniExpr : '');
     if (omniEnabled && omniExpr) await entry.session.evaluate(omniExpr).catch(() => {});
-
-    await ensureSidebarBinding(entry.session, entry, cfgNow);
-    await syncEntryNewDocScript(entry, 'sidebarScriptId', sidebarEnabled && sidebarExpr ? sidebarExpr : '');
-    if (sidebarEnabled && sidebarExpr) await entry.session.evaluate(sidebarExpr).catch(() => {});
 
     if (cfgNow?.hostLocalization === 'off') await syncIsolatedHostI18nOnEntry(entry, true);
     await syncEntryNewDocScript(entry, 'hostI18nScriptId', hostI18nExpr || '');
@@ -870,27 +711,11 @@ async function watch() {
       entry.lastInlineDiffHash = '';
     }
 
-    const hadPeriodicPicker = Boolean(entry.periodicPickerScriptId || entry.periodicPickerMounted);
-    await syncEntryNewDocScript(entry, 'periodicPickerScriptId', periodicPickerExpr || '');
-    if (periodicPickerExpr) {
-      const ppEvalRes = await entry.session.evaluate(periodicPickerExpr).catch(() => null);
-      if (ppEvalRes && ppEvalRes.ok) entry.periodicPickerMounted = true;
-    } else if (
-      hadPeriodicPicker &&
-      (typeof shouldEnablePeriodicPicker !== 'function' || !shouldEnablePeriodicPicker(cfgNow)) &&
-      PERIODIC_PICKER_REMOVE_EXPRESSION
-    ) {
-      await entry.session.evaluate(PERIODIC_PICKER_REMOVE_EXPRESSION).catch(() => {});
-      entry.periodicPickerMounted = false;
-    } else if (!periodicPickerExpr) {
-      entry.periodicPickerMounted = false;
-    }
-
     const hadMascot = Boolean(entry.mascotScriptId || entry.mascotMounted);
     const mascotEnabledNow = typeof shouldEnableMascot === 'function' ? shouldEnableMascot(cfgNow) : cfgNow?.mascot !== 'off';
     const mascotExprNow =
       mascotEnabledNow && typeof buildMascotChannelExpression === 'function'
-        ? buildMascotChannelExpression(cfgNow, PERIODIC_PICKER_CACHE_OPTS)
+        ? buildMascotChannelExpression(cfgNow, BUNDLE_CACHE_OPTS)
         : '';
     await syncEntryNewDocScript(entry, 'mascotScriptId', mascotExprNow || '');
     if (mascotExprNow) {
@@ -900,8 +725,7 @@ async function watch() {
       await entry.session.evaluate(MASCOT_REMOVE_EXPRESSION).catch(() => {});
       entry.mascotMounted = false;
     }
-    await ensurePartitionsBinding(entry.session, entry, cfgNow);
-    const rtItems = buildRuntimeChannelBundleMap(activeRuntimeCdp, cfgNow, PERIODIC_PICKER_CACHE_OPTS);
+    const rtItems = buildRuntimeChannelBundleMap(activeRuntimeCdp, cfgNow, BUNDLE_CACHE_OPTS);
     await syncRuntimeChannelScriptsOnEntry(entry, rtItems);
     await evalRuntimeChannelsOnEntry(entry, rtItems);
     return res;
@@ -916,9 +740,6 @@ async function watch() {
         session,
         scriptId: null,
         omniScriptId: null,
-        sidebarScriptId: null,
-        sidebarBindingAdded: false,
-        sidebarBindingPending: null,
         hostI18nScriptId: null,
         thoughtScriptId: null,
         thoughtMounted: false,
@@ -927,14 +748,8 @@ async function watch() {
         inlineDiffMounted: false,
         inlineDiffSkipped: false,
         lastInlineDiffHash: '',
-        periodicPickerScriptId: null,
-        periodicPickerMounted: false,
         mascotScriptId: null,
         mascotMounted: false,
-        projectPartitionsScriptId: null,
-        projectPartitionsMounted: false,
-        projectPartitionsBindingAdded: false,
-        projectPartitionsBindingPending: null,
         docGen: 0,
         mainFrameId: null,
         hasFrameTree: false,
@@ -1021,55 +836,6 @@ async function watch() {
           }
           return;
         }
-        if (name === SIDEBAR_BINDING) {
-          const context = entry.contextFrames?.get(executionContextId);
-          const isCurrentHost = () =>
-            !session.closed &&
-            entry.sidebarHostVerified === true &&
-            context?.isDefault === true &&
-            context.type === 'default' &&
-            Boolean(entry.mainFrameId) &&
-            context.frameId === entry.mainFrameId &&
-            entry.contextFrames.get(executionContextId) === context;
-          const MAX_RPC_BYTES = 131072;
-          const MAX_SPARK_IMPORT_BYTES = 12 * 1024 * 1024;
-          const payloadBytes = typeof payload === 'string' ? Buffer.byteLength(payload, 'utf8') : Infinity;
-          if (!isCurrentHost() || typeof payload !== 'string' || payloadBytes > MAX_SPARK_IMPORT_BYTES) return;
-          let parsed;
-          try {
-            parsed = JSON.parse(payload);
-          } catch {
-            return;
-          }
-          const reqId = parsed && Number.isSafeInteger(parsed.id) && parsed.id >= 1 ? parsed.id : null;
-          if (reqId === null) return;
-          if (parsed.action !== 'import-spark-file' && payloadBytes > MAX_RPC_BYTES) return;
-          const { id: _transportId, input: _transportCopy, ...request } = parsed;
-          let result;
-          if (readConfig()?.sidebarStudio !== 'on') {
-            result = { ok: false, error: 'Chat Beta is disabled' };
-          } else {
-            try {
-              if (!sidebarService) {
-                result = { ok: false, error: { code: 'CAPABILITY_UNAVAILABLE', message: 'SidebarStudioService unavailable', retryable: true } };
-              } else if (typeof sidebarService.handleRpc === 'function') {
-                result = await sidebarService.handleRpc(request);
-              } else {
-                result = { ok: false, error: { code: 'CAPABILITY_UNAVAILABLE', message: 'SidebarStudioService missing v2 handleRpc' } };
-              }
-            } catch {
-              result = { ok: false, error: { code: 'CAPABILITY_UNAVAILABLE', message: 'Sidebar Studio service unavailable', retryable: true } };
-            }
-          }
-          if (isCurrentHost()) {
-            const jsonRes = formatJsonArgForEval(result);
-            const resolveExpr = `(() => { const r = ${jsonRes}; const b = window.__agPrismSidebarBridge; if (b && typeof b.resolve === 'function') b.resolve(${reqId}, r); if (typeof window.__agPrismSidebarResolve === 'function' && (!b || window.__agPrismSidebarResolve !== b.resolve)) window.__agPrismSidebarResolve(${reqId}, r); })()`;
-            const evalParams = { expression: resolveExpr, returnByValue: true };
-            if (executionContextId) evalParams.contextId = executionContextId;
-            await session.send('Runtime.evaluate', evalParams).catch(() => {});
-          }
-          return;
-        }
         if (name === INLINE_DIFF_BINDING) {
           const context = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
           const expectedDocGen = entry.docGen;
@@ -1122,16 +888,12 @@ async function watch() {
           }
           return;
         }
-        if (PARTITIONS_BINDING && name === PARTITIONS_BINDING) {
-          await handlePartitionsBindingCall({ session, entry, payload, executionContextId, attached, isTrustedMainFrameContext, readConfig, readProjectPartitionsData, writeProjectPartitionsData });
-          return;
-        }
         if (name !== SETTING_BINDING && name !== LEGACY_SETTING_BINDING) return;
         try {
           const parsed = JSON.parse(payload);
           if (parsed && parsed.action === 'request-settings-panel') {
             if (typeof buildSettingsChannelExpression === 'function') {
-              const sExpr = buildSettingsChannelExpression(null, PERIODIC_PICKER_CACHE_OPTS);
+              const sExpr = buildSettingsChannelExpression(null, BUNDLE_CACHE_OPTS);
               if (sExpr) {
                 const evalParams = { expression: sExpr, returnByValue: true };
                 if (typeof executionContextId === 'number' && executionContextId > 0) evalParams.contextId = executionContextId;
@@ -1172,7 +934,6 @@ async function watch() {
         await session.send('Runtime.addBinding', { name: INLINE_DIFF_BINDING }).catch(() => {});
         entry.inlineDiffBindingAdded = true;
       }
-      await ensureSidebarBinding(session, entry, readConfig());
       const res = await apply(entry);
       log(`[✓] 已注入 obsidian-prism: ${shortTitle(page)} (${res.status})`);
     } catch (err) {
@@ -1228,10 +989,6 @@ async function watch() {
           freshCfg?.omniModule !== 'off' && typeof freshCdp.buildOmniClientExpression === 'function'
             ? freshCdp.buildOmniClientExpression(omniServer ? omniServer.getServerInfo() : null)
             : '';
-        sidebarExpr =
-          freshCfg?.sidebarStudio === 'on' && typeof freshCdp.buildSidebarStudioExpression === 'function'
-            ? freshCdp.buildSidebarStudioExpression({ binding: SIDEBAR_BINDING, serviceReady: Boolean(sidebarService) })
-            : '';
         hostI18nExpr =
           typeof freshCdp.buildHostI18nExpression === 'function'
             ? freshCdp.buildHostI18nExpression()
@@ -1248,10 +1005,6 @@ async function watch() {
         inlineDiffExpr =
           typeof activeBuildInlineDiffExpression === 'function'
             ? activeBuildInlineDiffExpression(freshCfg)
-            : '';
-        periodicPickerExpr =
-          typeof freshCdp.buildPeriodicPickerExpression === 'function'
-            ? freshCdp.buildPeriodicPickerExpression(freshCfg, PERIODIC_PICKER_CACHE_OPTS)
             : '';
       } catch (err) {
         log(`[!] 读取文件失败: ${err.message}`);

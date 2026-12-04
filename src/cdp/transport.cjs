@@ -42,7 +42,6 @@ function isEligibleTarget(target) {
 }
 
 const SENSITIVE_URL_QUERY_RE = /([?&](?:token|auth|signature|key|secret)=)[^&\s#"']+/gi;
-const SWARM_SIDECAR_HOST_RE = /^swarm--swarm_board-\d+$/;
 
 function redactSensitiveUrl(rawUrl) {
   if (rawUrl === null || rawUrl === undefined) return '';
@@ -51,48 +50,12 @@ function redactSensitiveUrl(rawUrl) {
     .replace(SENSITIVE_URL_QUERY_RE, '$1<REDACTED>');
 }
 
-function isSwarmSidecarUrl(rawUrl) {
-  const s = String(rawUrl || '').trim();
-  if (!s) return false;
-  try {
-    const u = new URL(s);
-    return (
-      u.protocol === 'plugin:' &&
-      SWARM_SIDECAR_HOST_RE.test(u.hostname || '') &&
-      !u.port &&
-      !u.username &&
-      !u.password &&
-      u.pathname === '/'
-    );
-  } catch {
-    return false;
-  }
-}
-
 async function listPages(port) {
   const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(2000),
   });
   const targets = await res.json();
   return targets.filter(isEligibleTarget);
-}
-
-async function listSwarmTargets(port) {
-  const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
-    signal: AbortSignal.timeout(2000),
-  });
-  const targets = await res.json();
-  if (!Array.isArray(targets)) return [];
-  return targets
-    .filter((t) => {
-      if (!t || (t.type !== 'iframe' && t.type !== 'page') || !t.webSocketDebuggerUrl) return false;
-      return isSwarmSidecarUrl(t.url);
-    })
-    .map((t) => ({
-      ...t,
-      url: redactSensitiveUrl(t.url || ''),
-      title: redactSensitiveUrl(t.title || t.url || ''),
-    }));
 }
 
 async function getBrowserWsUrl(port) {
@@ -325,9 +288,7 @@ class CdpSession {
 module.exports = {
   isEligibleTarget,
   redactSensitiveUrl,
-  isSwarmSidecarUrl,
   listPages,
-  listSwarmTargets,
   getBrowserWsUrl,
   CdpSession,
 };

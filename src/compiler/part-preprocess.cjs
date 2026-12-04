@@ -23,16 +23,13 @@ const {
 
 // 按需独立通道模块（不打入 Channel 1 主包以严控体积 < 390 KB，仍纳入 SYNC_ROOT_FILES 随安装包/热更新同步）
 const DEFERRED_ROOT_MODULES = [
-  'i18n-locales.js',
-  'crystal-prism-core.js',
-  'dual-mascot-rig.js',
-  'settings-panel.js',
-  'usage-core.js',
-  'home-studio-panel.js',
-  'vial-core.js',
-  'pulse-vial-bridge.js',
-  'host-workbench-enhancer.js',
-  'context-menu-btw.js',
+  'src/frontend/i18n-locales.js',
+  'src/frontend/crystal-prism-core.js',
+  'src/frontend/dual-mascot-rig.js',
+  'src/frontend/settings-panel.js',
+  'src/frontend/usage-core.js',
+  'src/frontend/home-studio-panel.js',
+  'src/frontend/host-workbench-enhancer.js',
 ];
 
 const RUNTIME_PARTS = [
@@ -41,17 +38,17 @@ const RUNTIME_PARTS = [
   'src/runtime/font-customizer.js',
   'src/runtime/titlebar-overlay.js',
   'src/runtime/ripple-worker.js',
-  'i18n-core.js',
-  'animated-icons.js',
-  'motion-engine.js',
-  'ripple-core.js',
-  'conv-aura.js',
-  'smooth-caret.js',
-  'home-ripple-host.js',
-  'model-glyph-crystal.js',
-  'stream-choreography.js',
-  'prism-rim-canvas.js',
-  'ui-runtime.js',
+  'src/frontend/i18n-core.js',
+  'src/frontend/animated-icons.js',
+  'src/frontend/motion-engine.js',
+  'src/frontend/ripple-core.js',
+  'src/frontend/conv-aura.js',
+  'src/frontend/smooth-caret.js',
+  'src/frontend/home-ripple-host.js',
+  'src/frontend/model-glyph-crystal.js',
+  'src/frontend/stream-choreography.js',
+  'src/frontend/prism-rim-canvas.js',
+  'src/frontend/ui-runtime.js',
 ];
 
 const REPO_ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -70,7 +67,7 @@ const BASE_SYNC_ROOT_FILES = Object.freeze([
   'cdp.js',
   'inject.js',
   'remove.js',
-  'style.css',
+  'src/frontend/style.css',
   'tools/install-plugin.cjs',
   'workbench/app.js',
   ...DEFERRED_ROOT_MODULES,
@@ -214,14 +211,14 @@ function stripUnusedUpstreamMenuObserver(src) {
 function preprocessPartToUnits(partName, rawSource, rootDir = path.resolve(__dirname, '..', '..')) {
   const glslCleaned = minifyEmbeddedGlslTemplates(rawSource);
   if (
-    partName === 'pulse-vial-bridge.js' ||
+    partName === 'src/frontend/settings-panel.js' ||
+    partName === 'src/frontend/home-studio-panel.js' ||
     partName === 'settings-panel.js' ||
-    partName === 'home-studio-panel.js' ||
-    partName === 'vendor/pulse-dashboard/inline-fallback.js'
+    partName === 'home-studio-panel.js'
   ) {
     return [{ key: partName, src: minifyEmbeddedCssTemplate(glslCleaned), prefix: '' }];
   }
-  if (partName === 'i18n-locales.js') {
+  if (partName === 'src/frontend/i18n-locales.js' || partName === 'i18n-locales.js') {
     return [{ key: partName, src: compactStaticStringArrayMap(glslCleaned, 'UI_TABLE'), prefix: '' }];
   }
   if (partName === 'vendor/effort-slider/slider-coexist.js') {

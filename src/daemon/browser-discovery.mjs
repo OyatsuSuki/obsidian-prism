@@ -24,13 +24,6 @@ function normalizeDocUrlWithoutHashOrTab(rawUrl) {
 
 const SPA_CONV_PATH_RE = /^\/(?:c\/[0-9a-f-]{8,}\/?)?$/i;
 
-function normalizeSwarmUrlKey(rawUrl) {
-  const s = String(rawUrl || '').trim();
-  if (!s) return '';
-  const hashIdx = s.indexOf('#');
-  return hashIdx >= 0 ? s.slice(0, hashIdx) : s;
-}
-
 /**
  * 判断两次 URL 变化是否属于同源 HTTP(S) SPA 内的普通对话切换（例如 /c/<id1> -> /c/<id2> 或 / <-> /c/<id>），
  * 仅在同协议、同 host、同 remoteAuthority 且同 scopeKey 时返回 true；跨 HTML 文档（如 vscode-file://）或跨源绝不放行。
@@ -69,8 +62,6 @@ export function closeBrowserDiscovery(reg) {
     reg._discoverTimer = null;
   }
   reg._discoverTimerTargetAt = 0;
-  reg._swarmTargetUrls?.clear?.();
-  reg._deps.onSwarmCloseAllLocal?.();
   if (reg.browserSession) {
     const bs = reg.browserSession;
     reg.browserSession = null;
@@ -121,21 +112,6 @@ export function handleBrowserTargetEvent(reg, params) {
   const info = params?.targetInfo;
   if (!info) return { handled: false, dirty: false };
   const tid = info.targetId || info.id || '';
-  const isSwarmInfo = Boolean(reg._deps.isSwarmTargetInfo?.(info));
-  const hasSwarm = Boolean(tid && reg._deps.hasSwarmSession?.(tid));
-  if (isSwarmInfo || hasSwarm) {
-    if (!(reg._swarmTargetUrls instanceof Map)) reg._swarmTargetUrls = new Map();
-    const normSwarmUrl = normalizeSwarmUrlKey(info.url);
-    if (hasSwarm && isSwarmInfo && normSwarmUrl && reg._swarmTargetUrls.get(tid) === normSwarmUrl) {
-      return { handled: true, dirty: false, swarm: true, skipped: true };
-    }
-    if (tid) {
-      if (isSwarmInfo && normSwarmUrl) reg._swarmTargetUrls.set(tid, normSwarmUrl);
-      else reg._swarmTargetUrls.delete(tid);
-    }
-    void reg._deps.onSwarmTargetEvent?.(info)?.catch?.(() => {});
-    return { handled: true, dirty: false, swarm: true };
-  }
   if (info.type !== 'page') return { handled: false, dirty: false };
 
   for (const existing of reg.sessions.values()) {
@@ -211,7 +187,6 @@ export async function ensureBrowserDiscovery(reg, port) {
         reg.browserPort = null;
         reg._browserDiscoverySubscribed = false;
         reg._lastListPagesAt = 0;
-        reg._deps.onSwarmCloseAllLocal?.();
       }
     };
     const onTargetEvent = (params) => {
@@ -219,30 +194,12 @@ export async function ensureBrowserDiscovery(reg, port) {
     };
     bSession.on('Target.targetCreated', onTargetEvent);
     bSession.on('Target.targetInfoChanged', onTargetEvent);
-    bSession.on('Target.targetDestroyed', (params) => {
-      const tid = String(params?.targetId || '').trim();
-      if (tid) {
-        reg._swarmTargetUrls?.delete?.(tid);
-        reg._deps.onSwarmCleanupLocal?.(tid);
-      }
-    });
-    bSession.on('Target.detachedFromTarget', (params) => {
-      const tid = String(params?.targetId || '').trim();
-      if (tid && reg._deps.hasSwarmSession?.(tid)) {
-        reg._swarmTargetUrls?.delete?.(tid);
-        reg._deps.onSwarmCleanupLocal?.(tid);
-        return;
-      }
-      const sid = String(params?.sessionId || '').trim();
-      if (sid) reg._deps.onSwarmCleanupBySessionId?.(sid);
-    });
     const subOk = await bSession
       .send('Target.setDiscoverTargets', { discover: true }, 1500)
       .then(() => true)
       .catch(() => false);
     if (reg.browserSession === bSession && !bSession.closed && subOk) {
       reg._browserDiscoverySubscribed = true;
-      void reg._deps.onScanExistingSwarmTargets?.(bSession)?.catch?.(() => {});
     }
   } catch {}
 }

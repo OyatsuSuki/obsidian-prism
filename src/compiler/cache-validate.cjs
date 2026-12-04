@@ -17,19 +17,7 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const CODE_HASH_RE = /^[0-9a-z]{1,16}$/;
 const BUNDLE_CACHE_ROOT_MEM_TTL_MS = 500;
 
-// 通道附属分片槽位（如 Ch8 轻桩与 2D 标准分包），不污染 CHANNEL_CACHE_NAMES 唯一 16 通道清单
-const CHANNEL_SUB_SLOTS = Object.freeze({
-  periodicPickerStub: Object.freeze({
-    parentChannel: 'periodicPicker',
-    format: 'minRuntime',
-    shardFile: 'ch-periodicPicker-stub.json',
-  }),
-  periodicPicker2d: Object.freeze({
-    parentChannel: 'periodicPicker',
-    format: 'minRuntime',
-    shardFile: 'ch-periodicPicker-2d.json',
-  }),
-});
+const CHANNEL_SUB_SLOTS = Object.freeze({});
 
 function isShardedCachePath(cachePath, opts = null) {
   if (!cachePath || typeof cachePath !== 'string') return false;
@@ -187,7 +175,6 @@ function isValidChannelCacheEntry(channelName, entry) {
   if (format === 'minCode') {
     if (!hasOwn('minCode') || typeof entry.minCode !== 'string' || entry.minCode.length === 0) return false;
     if (Buffer.byteLength(entry.minCode, 'utf8') > CHANNEL_CACHE_MAX_PAYLOAD_BYTES) return false;
-    if (channelName === 'sidebar' && /setPrefValues?/i.test(entry.minCode)) return false;
     if (computeHash(entry.minCode) !== entry.codeHash) return false;
     return sha256Text(`${entry.codeHash}\0${entry.minCode}`) === entry.payloadSha256;
   }

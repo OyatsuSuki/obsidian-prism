@@ -529,10 +529,10 @@ function transformArchiveFile(normRel, rawBuf, cleanVer) {
   if (PLATFORM_ADAPT_TARGETS.has(normRel)) {
     return Buffer.from(adaptPlatformModuleForAgyDock(normRel, rawBuf.toString('utf8')), 'utf8');
   }
-  if (normRel === 'settings-panel.js') {
+  if (normRel === 'src/frontend/settings-panel.js' || normRel === 'settings-panel.js') {
     return Buffer.from(adaptSettingsPanelForAgyDock(rawBuf.toString('utf8')), 'utf8');
   }
-  if (normRel === 'style.css') {
+  if (normRel === 'src/frontend/style.css' || normRel === 'style.css') {
     return Buffer.from(rawBuf.toString('utf8') + AGY_DOCK_MANAGED_HIDE_CSS, 'utf8');
   }
   if (normRel === 'sidecars/daemon/update-service.mjs') {

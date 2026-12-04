@@ -23,15 +23,16 @@ const REQUIRED_CONTRACT_IDS = [
   'sidebarSplit',
   'hoverCardPortal',
   'modelSelectorTrigger',
+  'modelSelectorIcon',
   'modelSelectorPanel',
   'composerFooter',
+  'contextUsageIndicator',
   'composerEditor',
   'conversationView',
   'autoscrollViewport',
   'overviewPanelHost',
   'chatBackdropChain',
   'stepPlan',
-  'sideQuestionButton',
   'mainContentBody',
 ];
 
@@ -50,8 +51,8 @@ function buildFullPrimarySnapshotHtml() {
         </div>
         <div data-testid="agent-input-box">
           <div data-testid="composer-footer">
-            <button data-testid="model-selector-trigger">Model</button>
-            <button data-testid="side-question-button">/btw</button>
+            <button data-testid="model-selector-trigger"><svg data-testid="model-selector-icon"></svg>Model</button>
+            <button data-testid="context-usage-indicator">12%</button>
           </div>
         </div>
       </div>

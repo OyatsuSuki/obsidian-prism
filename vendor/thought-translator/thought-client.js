@@ -81,17 +81,11 @@
   const SAFE_TRUNCATE_BUDGET = 46000;
   const INFLIGHT_TTL_MS = 185000;
 
-  const ZH_TW_PACK = '原文|收起原文|機翻降級|AI 未就緒，已降級機翻|重新轉譯|轉譯未完成|↻ 重試|機翻中…|AI 轉譯中…|思考輸出中…|收束中…|代理或網路不可達|請求限流冷卻中|金鑰或權限異常|轉譯逾時|後台服務未連線|代理失敗 · 重試|限流冷卻 · 重試|驗證失敗 · 重試|逾時 · 重試|服務離線 · 重試|轉譯失敗 · 重試|已安全分段譯前 {0}k 字（共 {1}k）|免費機翻出口限流（可換節點或切直連）|機翻限流 · 重試'.split('|');
   const CLIENT_I18N = {
     'zh-CN': '原文|收起原文|机翻降级|AI 未就绪，已降级机翻|重新转译|转译未完成|↻ 重试|机翻中…|AI 转译中…|思考输出中…|收束中…|代理或网络不可达|请求限流冷却中|密钥或权限异常|转译超时|后台服务未连接|代理失败 · 重试|限流冷却 · 重试|鉴权失败 · 重试|超时 · 重试|服务离线 · 重试|转译失败 · 重试|已安全分段译前 {0}k 字（共 {1}k）|免费机翻出口限流（可换节点或切直连）|机翻限流 · 重试'.split('|'),
-    'zh-TW': ZH_TW_PACK,
     en: 'Raw|Hide Raw|Fallback|AI unavailable; machine fallback|Retranslate|Translation incomplete|↻ Retry|Translating…|AI polishing…|Streaming…|Settling…|Proxy or network unreachable|Rate-limited (cooling down)|API key or auth error|Translation timed out|Daemon service offline|Proxy error · Retry|Rate limit · Retry|Auth error · Retry|Timed out · Retry|Offline · Retry|Failed · Retry|Translated first {0}k / {1}k chars|Free MT exit rate-limited (switch proxy or use direct)|MT limit · Retry'.split('|'),
     ja: '原文|原文を隠す|機械翻訳代替|AI未設定・機械翻訳代替|再翻訳|翻訳未完了|↻ 再試行|翻訳中…|AI翻訳中…|出力中…|整理中…|プロキシまたは接続不可|レート制限クールダウン中|APIキーまたは認証エラー|翻訳タイムアウト|バックグラウンド未接続|プロキシ失敗 · 再試行|制限中 · 再試行|認証エラー · 再試行|タイムアウト · 再試行|オフライン · 再試行|失敗 · 再試行|先頭 {0}k 字を翻訳済（全 {1}k 字）|無料機械翻訳が制限中（ノード変更か直結へ切替）|機翻制限 · 再試行'.split('|'),
-    ko: '원문|원문 숨기기|기계 번역 대체|AI 미준비로 기계 번역 사용|재번역|번역 미완료|↻ 재시도|번역 중…|AI 다듬는 중…|출력 중…|정리 중…|프록시 또는 네트워크 연결 불가|요청 제한 대기 중|API 키 또는 인증 오류|번역 시간 초과|백그라운드 서비스 오프라인|프록시 오류 · 재시도|요청 제한 · 재시도|인증 실패 · 재시도|시간 초과 · 재시도|오프라인 · 재시도|번역 실패 · 재시도|앞부분 {0}k / 전체 {1}k자 번역 완료|무료 기계 번역 속도 제한(노드 변경 또는 직접 연결)|기계 번역 제한 · 재시도'.split('|'),
-    es: 'Original|Ocultar original|Respaldo MT|IA no disponible; traducción automática|Retraducir|Traducción incompleta|↻ Reintentar|Traduciendo…|Puliendo con IA…|Transmitiendo…|Finalizando…|Proxy o red inaccesible|Límite de tasa (en espera)|Error de clave API o autenticación|Tiempo de espera agotado|Servicio en segundo plano desconectado|Error de proxy · Reintentar|Límite · Reintentar|Error auth · Reintentar|Tiempo agotado · Reintentar|Sin conexión · Reintentar|Error · Reintentar|Primeros {0}k / {1}k caracteres traducidos|Límite en MT gratuita (cambia de nodo o usa conexión directa)|Límite MT · Reintentar'.split('|'),
-    fr: 'Original|Masquer l’original|Secours MT|IA indisponible ; traduction auto|Retraduire|Traduction incomplète|↻ Réessayer|Traduction…|Affinage IA…|Diffusion…|Finalisation…|Proxy ou réseau inaccessible|Limite atteinte (refroidissement)|Erreur de clé API ou d’authentification|Délai dépassé|Service d’arrière-plan hors ligne|Erreur proxy · Réessayer|Limite · Réessayer|Erreur auth · Réessayer|Délai · Réessayer|Hors ligne · Réessayer|Échec · Réessayer|Premiers {0}k / {1}k caractères traduits|Limite sur la MT gratuite (changez de nœud ou passez en direct)|Limite MT · Réessayer'.split('|'),
     de: 'Original|Original ausblenden|MT-Fallback|KI nicht verfügbar; maschineller Fallback|Neu übersetzen|Übersetzung unvollständig|↻ Erneut|Übersetze…|KI-Feinschliff…|Streaming…|Abschluss…|Proxy oder Netzwerk nicht erreichbar|Rate-Limit (Abkühlung)|API-Schlüssel- oder Auth-Fehler|Zeitüberschreitung|Hintergrunddienst offline|Proxy-Fehler · Erneut|Rate-Limit · Erneut|Auth-Fehler · Erneut|Zeitlimit · Erneut|Offline · Erneut|Fehlgeschlagen · Erneut|Erste {0}k / {1}k Zeichen übersetzt|Gratis-MT-Limit erreicht (Proxy wechseln oder Direktverbindung)|MT-Limit · Erneut'.split('|'),
-    tr: 'Ham|Ham Gizle|Yedek|YZ kullanılamıyor; makine yedeği|Yeniden çevir|Çeviri tamamlanmadı|↻ Tekrar|Çevriliyor…|YZ iyileştiriyor…|Akışta…|Sonlanıyor…|Proxy veya ağ erişilemiyor|Hız sınırı (beklemede)|API anahtarı veya kimlik hatası|Çeviri zaman aşımına uğradı|Arka plan servisi çevrimdışı|Proxy hatası · Tekrar|Hız sınırı · Tekrar|Kimlik hatası · Tekrar|Zaman aşımı · Tekrar|Çevrimdışı · Tekrar|Başarısız · Tekrar|İlk {0}k / {1}k karakter çevrildi|Ücretsiz MT hız sınırı (düğümü değiştirin veya doğrudan bağlanın)|MT sınırı · Tekrar'.split('|'),
   };
 
   const memCache = new Map();
@@ -327,14 +321,10 @@
     const s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
     if (!s || s === 'auto') return '';
     if (s === 'yue' || s.startsWith('yue-') || s === 'zh-yue' || s.includes('cantonese')) return 'zh-CN';
-    if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-TW';
+    if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-CN';
     if (/^zh(?:\b|-)/.test(s)) return 'zh-CN';
     if (/^(ja|jp)(?:\b|-)/.test(s) || s === 'japanese') return 'ja';
-    if (/^(ko|kr)(?:\b|-)/.test(s) || s === 'korean') return 'ko';
-    if (/^es(?:\b|-)/.test(s) || s === 'spanish') return 'es';
-    if (/^fr(?:\b|-)/.test(s) || s === 'french') return 'fr';
     if (/^de(?:\b|-)/.test(s) || s === 'german') return 'de';
-    if (/^tr(?:\b|-)/.test(s) || s === 'turkish' || s === 'türkçe') return 'tr';
     if (/^en(?:\b|-)/.test(s) || s === 'english') return 'en';
     return '';
   }
@@ -574,8 +564,6 @@ trackedWaitPanels.delete(panel);
       const c = countScripts(para);
       if (tl === 'ja') {
         if ((c.lw >= 6 && c.kana < c.lw * 1.5) || (c.cjk >= 12 && c.kana === 0)) return true;
-      } else if (tl === 'ko') {
-        if ((c.lw >= 6 && c.han < c.lw * 1.5) || (c.cjk >= 12 && c.han === 0) || c.kana >= 6) return true;
       } else if (tl === 'en') {
         if (c.cjk + c.kana + c.han >= 4) return true;
       } else if ((c.lw >= 6 && c.cjk < c.lw * 1.5) || c.kana >= 6 || c.han >= 6) {
@@ -613,18 +601,11 @@ trackedWaitPanels.delete(panel);
       return c.kana >= 8;
     }
 
-    if (tl === 'ko') {
-      if (c.lw >= 8 || hasForeignProseParagraph(prose, 'ko')) return false;
-      return c.han >= 8;
-    }
-
-    if (tl === 'es' || tl === 'fr' || tl === 'de' || tl === 'tr') return false;
+    if (tl === 'de') return false;
 
     if (c.lw >= 8 || c.kana >= 6 || c.han >= 6 || hasForeignProseParagraph(prose, tl)) {
       return false;
     }
-
-    if (tl === 'zh-TW') return false;
 
     return c.lw < 6 && c.kana < 4 && c.han < 4 && c.cjk >= 6;
   }
@@ -686,9 +667,8 @@ trackedWaitPanels.delete(panel);
     if (tl === 'en') return cjk + kana + han >= 2;
     const hasLatin = latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose));
     if (tl === 'ja') return hasLatin || (cjk >= 4 && kana === 0);
-    if (tl === 'ko') return hasLatin || cjk >= 4 || kana >= 3;
     if (skipZhCn && tl === 'zh-CN' && cjk >= 2 && latinWords < 2 && kana === 0 && han === 0) return false;
-    return hasLatin || kana >= 3 || han >= 3 || ((tl === 'es' || tl === 'fr' || tl === 'de' || tl === 'tr') && cjk >= 2);
+    return hasLatin || kana >= 3 || han >= 3 || (tl === 'de' && cjk >= 2);
   }
 
   function isTitleCandidate(raw, targetLang = currentLang) {
@@ -3181,42 +3161,28 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const TITLE_SKIP_TAGS = new Set('SCRIPT,STYLE,SVG,NOSCRIPT,PRE,CODE,INPUT,TEXTAREA,SELECT,TIME,KBD,SAMP'.split(','));
  const TITLE_HEADING_TAGS = new Set('H1,H2,H3,H4,H5,H6'.split(','));
  const TITLE_CHILD_BADGE_CLS_RE =
- /\b(?:badge|pill|chip|timestamp|time|meta|metadata|count|counter|hotkey|shortcut|avatar|icon|spinner|status|actions?|subtitle|sub-title|subtext|preview|excerpt|snippet|description|desc|caption|footnote|workspace|folder|repo|branch|ag-prism-sb-)\b/i;
+ /\b(?:badge|pill|chip|timestamp|time|meta|metadata|count|counter|hotkey|shortcut|avatar|icon|spinner|status|actions?|subtitle|sub-title|subtext|preview|excerpt|snippet|description|desc|caption|footnote|workspace|folder|repo|branch)\b/i;
  const TITLE_CHILD_BADGE_TID_RE =
  /badge|time|date|action|menu|delete|pin|archive|count|status|icon|subtitle|sub-title|preview|excerpt|summary|desc|meta|workspace|folder|repo|branch|pill|chip|avatar|spinner/i;
  const TITLE_PRIMARY_TID_RE = /(?:^|[-_])title(?:$|[-_])/i;
  const TITLE_STATUS_WORD_RE =
  /^(?:new|active|running|working|thinking|generating|pending|queued|idle|done|completed|finished|failed|error|paused|stopped|draft|pinned|unread|archived|updated|edited|in\s+progress|waiting)$/i;
- function isSidebarStudioActive() {
- try {
- const rootEl = docRoot();
- if (rootEl && ga(rootEl, 'data-ag-prism-sidebar-studio') === 'on') {
- return true;
- }
- return W.__agPrism?.getState?.()?.cfg?.sidebarStudio === 'on';
- } catch (_) {
- return false;
- }
- }
- function isTitleContainerExcluded(container, sidebarOn) {
+ function isTitleContainerExcluded(container) {
  let cur = container;
  while (cur && cur.nodeType === 1) {
  if (isOverlayOrIgnoredElement(cur)) return true;
- if (hasAttr(cur, 'data-ag-prism-sidebar-owned')) return true;
  const cls = String(ga(cur, 'class') || cur.className || '');
- if (cls.includes('ag-prism-sb-native-hidden') || cls.includes('ag-prism-chat-row-hidden')) return true;
- if (sidebarOn && (cls.includes('ag-prism-sb-') || cls.includes('ag-sb-'))) return true;
+ if (cls.includes('ag-prism-chat-row-hidden')) return true;
  const tid = ga(cur, 'data-testid') || '';
  if (tid === 'prism-thought-ai-config' || tid === 'prism-thought-general-config') return true;
  cur = parEl(cur);
  }
  return false;
  }
- function isExcludedTitleChild(el, containerRoot, sidebarOn) {
+ function isExcludedTitleChild(el, containerRoot) {
  if (!el || el.nodeType !== 1) return true;
  if (isOverlayOrIgnoredElement(el)) return true;
  if (
- hasAttr(el, 'data-ag-prism-sidebar-owned') ||
  hasAttr(el, 'data-ag-no-i18n') ||
  hasAttr(el, 'data-file-href') ||
  hasAttr(el, 'data-file-path') ||
@@ -3228,7 +3194,6 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
  if (TITLE_SKIP_TAGS.has(tag)) return true;
  const cls = String(ga(el, 'class') || el.className || '');
- if (sidebarOn && (cls.includes('ag-prism-sb-') || cls.includes('ag-sb-'))) return true;
  if (el !== containerRoot) {
  if (tag === 'BUTTON') return true;
  if (ga(el, 'aria-hidden') === 'true') return true;
@@ -3240,19 +3205,19 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  }
  return false;
  }
- function findExplicitPrimaryTitleEl(rootEl, containerRoot, sidebarOn) {
+ function findExplicitPrimaryTitleEl(rootEl, containerRoot) {
  if (!rootEl || rootEl.nodeType !== 1) return null;
  const chs = rootEl[K_CN];
  if (!chs || !chs.length) return null;
  for (let i = 0; i < chs.length; i++) {
  const ch = chs[i];
  if (!ch || ch.nodeType !== 1) continue;
- if (isExcludedTitleChild(ch, containerRoot, sidebarOn)) continue;
+ if (isExcludedTitleChild(ch, containerRoot)) continue;
  const tid = ga(ch, 'data-testid') || '';
  if (tid && TITLE_PRIMARY_TID_RE.test(tid) && !/subtitle|sub-title/i.test(tid)) return ch;
  const tag = ch.tagName ? String(ch.tagName).toUpperCase() : '';
  if (TITLE_HEADING_TAGS.has(tag)) return ch;
- const nested = findExplicitPrimaryTitleEl(ch, containerRoot, sidebarOn);
+ const nested = findExplicitPrimaryTitleEl(ch, containerRoot);
  if (nested) return nested;
  }
  return null;
@@ -3285,7 +3250,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  if (!trimmed || trimmed.length < 2) return true;
  return TITLE_TIME_RE.test(trimmed) || TITLE_NUM_SYM_RE.test(trimmed) || TITLE_STATUS_WORD_RE.test(trimmed);
  }
- function collectTitleTextNodes(rootNode, containerRoot, outList, visitedNodes, sidebarOn, activeLang, primaryOnly = false) {
+ function collectTitleTextNodes(rootNode, containerRoot, outList, visitedNodes, activeLang, primaryOnly = false) {
  if (!rootNode || outList.length >= 40) return false;
  const nt = rootNode.nodeType;
  if (nt === 3) {
@@ -3316,11 +3281,11 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  outList.push({ tn: rootNode, el: parEl(rootNode), raw: val, trimmed });
  return primaryOnly;
  }
- if (nt !== 1 || isExcludedTitleChild(rootNode, containerRoot, sidebarOn)) return false;
+ if (nt !== 1 || isExcludedTitleChild(rootNode, containerRoot)) return false;
  const chs = rootNode[K_CN];
  if (!chs || !chs.length) return false;
  for (let i = 0; i < chs.length && outList.length < 40; i++) {
- if (collectTitleTextNodes(chs[i], containerRoot, outList, visitedNodes, sidebarOn, activeLang, primaryOnly)) {
+ if (collectTitleTextNodes(chs[i], containerRoot, outList, visitedNodes, activeLang, primaryOnly)) {
  return true;
  }
  }
@@ -3366,11 +3331,6 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  titleScanTimer = setTimeout(() => {
  titleScanTimer = null;
  if (!translateTitles || currentMode === 'off' || isDocHiddenOrSleep()) return;
- const rEl = docRoot();
- if (rEl && ga(rEl, 'data-ag-pp-open') === '1') {
- scheduleTitleScan(600);
- return;
- }
  scanConversationTitles();
  }, delayMs);
  titleScanTimer?.unref?.();
@@ -3528,7 +3488,6 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  hasOffscreenTitles = false;
  return;
  }
- const sidebarOn = isSidebarStudioActive();
  const activeLang = resolveActiveLang();
  const activeMode = currentMode;
  const modePrefix = `${activeMode}:${activeLang}:`;
@@ -3540,7 +3499,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  for (let i = 0; i < nodes.length && candidates.length < 40; i++) {
  const c = nodes[i];
  if (!c || !isConn(c)) continue;
- if (isTitleContainerExcluded(c, sidebarOn)) continue;
+ if (isTitleContainerExcluded(c)) continue;
  const tid = ga(c, 'data-testid') || '';
  if (tid === 'breadcrumb-segment') {
  const gRoot = findBreadcrumbGroupRoot(c);
@@ -3554,8 +3513,8 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  }
  if (probeViewportBand(c, vp, true) === 0) { sawOffscreen = true; watchOff(c, 'c'); continue; }
  if (isHiddenByAncestor(null, c)) continue;
- const explicitTitleEl = findExplicitPrimaryTitleEl(c, c, sidebarOn);
- collectTitleTextNodes(explicitTitleEl || c, c, candidates, visitedNodes, sidebarOn, activeLang, true);
+ const explicitTitleEl = findExplicitPrimaryTitleEl(c, c);
+ collectTitleTextNodes(explicitTitleEl || c, c, candidates, visitedNodes, activeLang, true);
  }
  for (const segs of bcGroups.values()) {
  if (candidates.length >= 40) break;
@@ -3563,7 +3522,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const lastSeg = segs[segs.length - 1];
  if (probeViewportBand(lastSeg, vp, true) === 0) { sawOffscreen = true; watchOff(lastSeg, 'c'); continue; }
  if (isHiddenByAncestor(null, lastSeg)) continue;
- collectTitleTextNodes(lastSeg, lastSeg, candidates, visitedNodes, sidebarOn, activeLang, true);
+ collectTitleTextNodes(lastSeg, lastSeg, candidates, visitedNodes, activeLang, true);
  }
  hasOffscreenTitles = sawOffscreen;
  if (!candidates.length) return;

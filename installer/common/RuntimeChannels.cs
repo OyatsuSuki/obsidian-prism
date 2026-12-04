@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace AgyClaudeStyle
 {
     /// <summary>
-    /// Precompiled static Ch13-Ch16 runtime channel fallback loader for native Windows Watcher.
+    /// Precompiled static Ch13-Ch15 runtime channel fallback loader for native Windows Watcher.
     /// Reads precompiled expressions from runtime-channels/&lt;id&gt;.js gated by config.json without concatenating JS.
     /// </summary>
     public static class RuntimeChannelFallback
@@ -16,8 +16,7 @@ namespace AgyClaudeStyle
         {
             "telemetry",
             "effortSlider",
-            "workbenchEnhancer",
-            "contextMenu"
+            "workbenchEnhancer"
         };
 
         private static bool IsOffValue(object val)
@@ -63,17 +62,11 @@ namespace AgyClaudeStyle
             {
                 if (reconciled.TryGetValue("workbenchEnhancer", out val) && IsOffValue(val)) return false;
                 bool restyleOff = reconciled.TryGetValue("sidebarRestyle", out val) && IsOffValue(val);
-                bool navFoldOff = reconciled.TryGetValue("sidebarNavFold", out val) && IsOffValue(val);
                 string scrollMode = GetLowerString(reconciled, "scrollBottomMotion");
                 string motionMode = GetLowerString(reconciled, "motionLevel");
                 bool scrollOff = scrollMode == "instant" || scrollMode == "off";
                 bool motionOff = motionMode == "off" || motionMode == "minimal";
-                if (restyleOff && navFoldOff && scrollOff && motionOff) return false;
-                return true;
-            }
-            if (string.Equals(channelId, "contextMenu", StringComparison.Ordinal))
-            {
-                if (reconciled.TryGetValue("contextMenu", out val)) return !IsOffValue(val);
+                if (restyleOff && scrollOff && motionOff) return false;
                 return true;
             }
             return false;

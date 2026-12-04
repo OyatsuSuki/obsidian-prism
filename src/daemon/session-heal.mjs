@@ -22,7 +22,7 @@ import {
   healSecondaryChannels,
 } from './session-heal-channels.mjs';
 
-const EARLY_SYNC_EXCLUDED_IDS = new Set(['omni', 'sidebar', 'hostI18n', 'swarmI18n', 'settings']);
+const EARLY_SYNC_EXCLUDED_IDS = new Set(['omni', 'hostI18n', 'settings']);
 
 function anyChannelNeedsEarlySync(orch, entry, cfg, now, force = false) {
   for (const spec of CHANNEL_STATIC_SPECS) {
@@ -122,9 +122,7 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
 
     const plan = planChannelsForHeal(orch, entry, cfg, probe, now);
     const omniPlan = plan.items.find((i) => i.spec.id === 'omni');
-    const sidebarPlan = plan.items.find((i) => i.spec.id === 'sidebar');
     const omniEnabled = Boolean(omniPlan?.enabled);
-    const sidebarEnabled = Boolean(sidebarPlan?.enabled);
 
     const needsCh1Heal =
       (entry.sidebarHostVerified === false && probe.isHostDom) ||
@@ -142,7 +140,6 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
       transitionEntryState(entry, ENTRY_FSM_STATES.HEALING, 'ch1-heal');
       healed = true;
       if (omniEnabled) await orch.ensureOmniServer().catch(() => null);
-      if (sidebarEnabled) await orch.ensureSidebarService().catch(() => null);
       const seenBind = new Set();
       const bindTask = (name) => {
         if (!name || seenBind.has(name)) return null;
@@ -158,7 +155,6 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
           bindTask(USAGE_BINDING),
           orch.ensureBinding(entry, 'inlineDiff', 2600, true),
           omniEnabled ? bindTask(OMNI_BINDING) : null,
-          sidebarEnabled ? orch.ensureBinding(entry, 'sidebar', 2600, true) : null,
         ].filter(Boolean)
       );
       entry.thoughtBindingAdded = true;

@@ -1,10 +1,16 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { collectNativePluginEntries } from '../scripts/build-common.mjs';
+import { collectLinuxPortableEntries } from '../scripts/build-linux.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const rig = require('../dual-mascot-rig.js');
+const rig = require('../src/frontend/dual-mascot-rig.js');
 
 test('dual-mascot-rig aligns strictly with official Claude Clawd PX=3 TICK=100 DOZE_TICK=400 open geometry', () => {
   assert.equal(rig.PX, 3);
@@ -962,65 +968,84 @@ test('Issue #1 & perf guard: dual mascots (cat + clawd) track side-panel push/dr
     globalThis.ResizeObserver = prevRO;
   }
 
-  // 5) Verify inline-fallback 5-tier 0-reflow ResizeObserver behavior
-  const fbMod = require('../vendor/pulse-dashboard/inline-fallback.js');
-  let ftRoCb = null, rectCalls = 0, ftRoDisc = false;
-  class PulseRO {
-    constructor(cb) { ftRoCb = cb; }
-    observe() {}
-    disconnect() { ftRoDisc = true; }
-  }
-  const ftAttrs = new Map(), barAttrs = new Map();
-  const footer = {
-    isConnected: true, className: 'agy-composer-footer', hidden: false, children: [],
-    getAttribute: (k) => ftAttrs.get(k) ?? null,
-    setAttribute: (k, v) => ftAttrs.set(k, String(v)),
-    removeAttribute: (k) => ftAttrs.delete(k),
-    getBoundingClientRect: () => { rectCalls++; return { width: 700, height: 30 }; },
-    appendChild(c) { this.children.push(c); c.parentElement = this; },
-    closest: () => null,
+  // 5) Verify v2.38 telemetry-bar.js mounts Shadow DOM #ag-prism-pulse-bar with includeQuota:false and cleans up on destroy()
+  const tbMod = require('../vendor/pulse-dashboard/telemetry-bar.js');
+  const makeTbNode = (tag) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      className: '',
+      hidden: false,
+      isConnected: true,
+      parentNode: null,
+      parentElement: null,
+      children: [],
+      textContent: '',
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') this.id = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentNode = el; c.parentElement = el; el.children.push(c); return c; },
+      insertBefore(c, ref) {
+        c.parentNode = el; c.parentElement = el;
+        const idx = el.children.indexOf(ref);
+        if (idx >= 0) el.children.splice(idx, 0, c);
+        else el.children.push(c);
+        return c;
+      },
+      removeChild(c) { const i = el.children.indexOf(c); if (i >= 0) el.children.splice(i, 1); c.parentNode = c.parentElement = null; return c; },
+      remove() { if (el.parentNode) el.parentNode.removeChild(el); el.isConnected = false; },
+      attachShadow() {
+        el.shadowRoot = makeTbNode('shadow-root');
+        return el.shadowRoot;
+      },
+      addEventListener(t, fn) { listeners.set(t, fn); },
+      removeEventListener(t) { listeners.delete(t); },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+    };
+    return el;
   };
-  let injectedTierCss = '';
-  const extBar = {
-    id: 'ag-pulse-status-bar', isConnected: true, hidden: false,
-    shadowRoot: { querySelector: () => null, appendChild(el) { if (el?.textContent) injectedTierCss = el.textContent; } },
-    getAttribute: (k) => barAttrs.get(k) ?? null,
-    setAttribute: (k, v) => barAttrs.set(k, String(v)),
-    removeAttribute: (k) => barAttrs.delete(k),
-    getBoundingClientRect: () => ({ width: 180, height: 24 }),
-  };
+  const footer = makeTbNode('div');
+  footer.className = 'agy-composer-footer';
+  footer.appendChild(makeTbNode('div'));
+  footer.appendChild(makeTbNode('div'));
   const pDoc = {
     hidden: false,
     documentElement: { getAttribute: () => 'zh-CN' },
-    body: {},
-    createElement: (tag) => ({ tagName: tag, setAttribute() {}, textContent: '' }),
+    body: makeTbNode('body'),
+    createElement: (tag) => makeTbNode(tag),
     querySelector: (sel) => (sel.includes('agy-composer-footer') ? footer : sel.includes('conversation-view') ? {} : null),
-    querySelectorAll: (sel) => (sel.includes('ag-pulse-status-bar') ? [extBar] : []),
-    contains: () => true,
-  };
-  const pWin = {
-    document: pDoc,
-    location: { pathname: '/c/11111111-2222-3333-4444-555555555555' },
-    ResizeObserver: PulseRO,
+    querySelectorAll: () => [],
     addEventListener() {},
     removeEventListener() {},
   };
-  const ctl = fbMod.createTelemetryController({ window: pWin, document: pDoc });
-  ctl.sync({ telemetryModule: 'auto', language: 'zh-CN' });
-  assert.equal(ftAttrs.get('data-t'), '0');
-  const callsAfterInit = rectCalls;
-  ftRoCb([{ contentRect: { width: 610 } }]);
-  assert.equal(ftAttrs.get('data-t'), '0');
-  assert.equal(barAttrs.get('data-t'), '1 2');
-  ftRoCb([{ contentRect: { width: 340 } }]);
-  assert.equal(ftAttrs.get('data-t'), '1 2');
-  assert.equal(barAttrs.get('data-t'), '1 2 3 4 5');
-  assert.equal(rectCalls, callsAfterInit, 'ResizeObserver path must use contentRect.width with 0 getBoundingClientRect reflows');
-  assert.equal(/(?<![a-z-])width:0!important/.test(injectedTierCss), false, 'TIER_CSS must not use non-interpolable width:0!important');
-  assert.equal(injectedTierCss.includes('flex:0 0 0!important'), false, 'TIER_CSS must not use non-interpolable flex:0 0 0!important');
-  assert.ok(injectedTierCss.includes('transform:scale(1.27)'), 'Tier 5 context-ring must scale via GPU transform');
+  const rpcInputs = [];
+  const pWin = {
+    document: pDoc,
+    location: { href: 'http://127.0.0.1/c/11111111-2222-3333-4444-555555555555' },
+    __agPrismMetricsBridge: {
+      getMetrics: async (input) => {
+        rpcInputs.push(input);
+        return { speed: { latestTps: 68.4, cache: { hitRate: 0.91 }, tokens: { totalTokens: 42000 } } };
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const ctl = tbMod.createTelemetryController({ win: pWin, doc: pDoc });
+  ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+  await ctl.refresh(true);
+  const barHost = footer.children.find((c) => c.id === 'ag-prism-pulse-bar');
+  assert.ok(barHost && barHost.shadowRoot, 'telemetry-bar must mount Shadow DOM #ag-prism-pulse-bar inside composer footer');
+  assert.equal(barHost.hidden, false, 'telemetry-bar must show when live speed/cache snapshot arrives');
+  assert.ok(rpcInputs.length >= 1 && rpcInputs.every((i) => i.includeQuota === false), 'telemetry-bar must never poll quota (includeQuota: false)');
   ctl.destroy();
-  assert.equal(ftRoDisc, true, 'destroy() must disconnect pulse ResizeObserver');
+  assert.equal(footer.children.some((c) => c.id === 'ag-prism-pulse-bar'), false, 'destroy() must remove #ag-prism-pulse-bar');
 });
 
 test('Red-team regressions: wide rebound (reducedMotion=false), narrower restore order, mini tower syncTower, TIER_CSS specificity, and late/rebuild ResizeObserver rebind', async () => {
@@ -1202,148 +1227,81 @@ test('Red-team regressions: wide rebound (reducedMotion=false), narrower restore
     }
   }
 
-  // ④ Verify TIER_CSS against external Pulse widget CSS contract: never overrides .collection-label{display:none} or .card positioning
+  // ④ Verify v2.38 telemetry-bar.js native Context popover fusion (TTFT / tok/s / Cache% / >=80% /compact button) and clean destroy()
   {
-    const fbMod = require('../vendor/pulse-dashboard/inline-fallback.js');
-    let injectedTierCss = '';
-    const barAttrs = new Map();
-    const ftAttrs = new Map();
-    const extBar = {
-      id: 'ag-pulse-status-bar',
-      isConnected: true,
-      hidden: false,
-      shadowRoot: {
-        querySelector: () => null,
-        appendChild(el) { if (el?.textContent) injectedTierCss = el.textContent; },
-      },
-      getAttribute: (k) => barAttrs.get(k) ?? null,
-      setAttribute: (k, v) => barAttrs.set(k, String(v)),
-      removeAttribute: (k) => barAttrs.delete(k),
-      getBoundingClientRect: () => ({ width: 180, height: 24 }),
-    };
-    const ft = {
-      isConnected: true,
-      getAttribute: (k) => ftAttrs.get(k) ?? null,
-      setAttribute: (k, v) => ftAttrs.set(k, String(v)),
-      removeAttribute: (k) => ftAttrs.delete(k),
-      getBoundingClientRect: () => ({ width: 420, height: 30 }),
-    };
-    const pDoc = {
-      hidden: false,
-      documentElement: { getAttribute: () => 'zh-CN' },
-      body: {},
-      createElement: (tag) => ({ tagName: tag, setAttribute() {}, textContent: '' }),
-      querySelector: (sel) => (sel.includes('agy-composer-footer') ? ft : sel.includes('conversation-view') ? {} : null),
-      querySelectorAll: (sel) => (sel.includes('ag-pulse-status-bar') ? [extBar] : []),
-      contains: () => true,
-    };
-    const pWin = {
-      document: pDoc,
-      location: { pathname: '/c/11111111-2222-3333-4444-555555555555' },
-      ResizeObserver: class { observe() {} disconnect() {} },
-      addEventListener() {},
-      removeEventListener() {},
-    };
-    const ctl = fbMod.createTelemetryController({ window: pWin, document: pDoc });
-    ctl.sync({ telemetryModule: 'auto', language: 'zh-CN' });
-    assert.ok(injectedTierCss.includes(':where(.bar>.chip>*:not(.context-ring):not(svg))'), 'TIER_CSS must downgrade chip children with :where() (0,0,0 specificity)');
-    assert.ok(injectedTierCss.includes('[hidden]{display:none!important}'), 'TIER_CSS must reinforce [hidden]{display:none!important}');
-    assert.equal(injectedTierCss.includes('display:inline-flex'), false, 'TIER_CSS must not inject display:inline-flex onto external widget children');
-    assert.equal(injectedTierCss.includes(':host([data-t~="4"]) .card'), false, 'TIER_CSS must not override external fixed .card positioning');
-    ctl.destroy();
-  }
-
-  // ⑤ External bar late mount + SPA session switch rebuilding footer triggers ResizeObserver rebind & style[data-pt="1"] re-injection
-  {
-    const fbMod = require('../vendor/pulse-dashboard/inline-fallback.js');
-    const observedEls = [];
-    let disconnectedCount = 0;
-    let moCb = null;
-    class TrackRO {
-      constructor(cb) { this.cb = cb; }
-      observe(el) { observedEls.push(el); }
-      disconnect() { disconnectedCount++; }
-    }
-    class FakeMO {
-      constructor(cb) { moCb = cb; }
-      observe() {}
-      disconnect() {}
-    }
-    const mkFt = (w) => {
+    const tbMod = require('../vendor/pulse-dashboard/telemetry-bar.js');
+    const makeEl = (tag) => {
       const attrs = new Map();
-      return {
+      const el = {
+        tagName: String(tag).toUpperCase(),
+        id: '',
+        className: '',
+        textContent: '',
         isConnected: true,
-        className: 'agy-composer-footer',
+        parentNode: null,
         children: [],
-        getAttribute: (k) => attrs.get(k) ?? null,
-        setAttribute: (k, v) => attrs.set(k, String(v)),
-        removeAttribute: (k) => attrs.delete(k),
-        getBoundingClientRect: () => ({ width: w, height: 30 }),
-        appendChild(c) { this.children.push(c); c.parentElement = this; },
-        closest: () => null,
-      };
-    };
-    const mkExtBar = (id) => {
-      const attrs = new Map();
-      let styleNode = null;
-      return {
-        id,
-        isConnected: true,
-        hidden: false,
-        shadowRoot: {
-          querySelector: (sel) => (sel.includes('data-pt') ? styleNode : null),
-          appendChild(el) { styleNode = el; },
+        get firstChild() { return this.children[0] || null; },
+        setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') this.id = String(v); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        hasAttribute(k) { return attrs.has(k); },
+        removeAttribute(k) { attrs.delete(k); },
+        appendChild(c) { c.parentNode = el; el.children.push(c); return c; },
+        removeChild(c) { const i = el.children.indexOf(c); if (i >= 0) el.children.splice(i, 1); c.parentNode = null; return c; },
+        remove() { if (el.parentNode) el.parentNode.removeChild(el); },
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector(sel) {
+          for (const c of el.children) {
+            if (sel.includes('data-ag-prism-native-telemetry') && c.getAttribute('data-ag-prism-native-telemetry') === '1') return c;
+            if (sel.includes('data-ag-prism-compact-btn') && c.getAttribute('data-ag-prism-compact-btn') === '1') return c;
+            const sub = c.querySelector(sel);
+            if (sub) return sub;
+          }
+          return null;
         },
-        getAttribute: (k) => attrs.get(k) ?? null,
-        setAttribute: (k, v) => attrs.set(k, String(v)),
-        removeAttribute: (k) => attrs.delete(k),
-        getBoundingClientRect: () => ({ width: 180, height: 24 }),
-        hasStyle() { return Boolean(styleNode); },
+        querySelectorAll: () => [],
       };
+      return el;
     };
+    const trigger = makeEl('button');
+    trigger.setAttribute('data-testid', 'context-usage-indicator');
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.setAttribute('aria-controls', 'native-ctx-pop');
+    trigger.setAttribute('aria-label', 'Context 84% used');
+    const popover = makeEl('div');
+    popover.id = 'native-ctx-pop';
+    popover.textContent = 'Context window 84% used';
 
-    let activeFt = mkFt(500);
-    let activeBar = null; // External bar not mounted yet at sync()!
     const pDoc = {
       hidden: false,
-      documentElement: { getAttribute: () => 'zh-CN' },
-      body: {},
-      createElement: (tag) => ({ tagName: tag, setAttribute() {}, textContent: '' }),
-      querySelector: (sel) => (sel.includes('agy-composer-footer') ? activeFt : sel.includes('conversation-view') ? {} : null),
-      querySelectorAll: (sel) => (sel.includes('ag-pulse-status-bar') && activeBar ? [activeBar] : []),
-      contains: () => true,
-    };
-    const pWin = {
-      document: pDoc,
-      location: { pathname: '/c/11111111-2222-3333-4444-555555555555' },
-      ResizeObserver: TrackRO,
-      MutationObserver: FakeMO,
+      documentElement: { getAttribute: () => 'en' },
+      body: makeEl('body'),
+      createElement: (t) => makeEl(t),
+      getElementById: (id) => (id === 'native-ctx-pop' ? popover : null),
+      querySelector: (sel) => (sel.includes('context-usage-indicator') ? trigger : null),
+      querySelectorAll: (sel) => (sel.includes('data-ag-prism-native-telemetry') ? popover.children.filter((c) => c.getAttribute('data-ag-prism-native-telemetry') === '1') : []),
       addEventListener() {},
       removeEventListener() {},
     };
-    const ctl = fbMod.createTelemetryController({ window: pWin, document: pDoc });
-    ctl.sync({ telemetryModule: 'auto', language: 'zh-CN', __fallbackDelayMs: 40 });
-    // External bar mounts right before waitTimerDone fires
-    activeBar = mkExtBar('ag-pulse-status-bar-1');
-    await new Promise((r) => setTimeout(r, 70));
-    assert.equal(observedEls[0], activeFt, 'waitTimerDone() yielding to late external bar must bind ResizeObserver to footer');
-    assert.equal(activeBar.hasStyle(), true, 'Late external bar must receive TIER_CSS style[data-pt="1"]');
-
-    // Simulate SPA conversation switch: old footer detached, new footer + fresh external bar mounted
-    activeFt.isConnected = false;
-    const newFt = mkFt(340);
-    const newBar = mkExtBar('ag-pulse-status-bar-2');
-    activeFt = newFt;
-    activeBar = newBar;
-    moCb([{ target: pDoc.body }]);
-    await new Promise((r) => setTimeout(r, 80));
-
-    assert.ok(disconnectedCount >= 1, 'Session switch rebuilding footer must disconnect stale ResizeObserver');
-    assert.equal(observedEls[observedEls.length - 1], newFt, 'Session switch must rebind ResizeObserver to rebuilt footer');
-    assert.equal(newBar.hasStyle(), true, 'Rebuilt external bar must receive style[data-pt="1"]');
-    assert.equal(newFt.getAttribute('data-t'), '1 2', 'Rebuilt narrow footer must immediately compute decoupled outer footerTier "1 2"');
-    assert.equal(newBar.getAttribute('data-t'), '1 2 3 4 5', 'Rebuilt narrow bar must immediately compute tier 5');
+    const pWin = {
+      document: pDoc,
+      location: { href: 'http://127.0.0.1/c/11111111-2222-3333-4444-555555555555' },
+      requestAnimationFrame: (fn) => { fn(); return 1; },
+      __agPrismMetricsBridge: {
+        getMetrics: async () => ({ speed: { ttftSeconds: 0.42, latestTps: 75.2, peakTps: 98.0, cache: { hitRate: 0.88 } } }),
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const ctl = tbMod.createTelemetryController({ win: pWin, doc: pDoc });
+    ctl.sync({ telemetryModule: 'auto', language: 'en' });
+    await ctl.refresh(true);
+    ctl.__test.syncNativePopover();
+    const sec = popover.querySelector('[data-ag-prism-native-telemetry="1"]');
+    assert.ok(sec, 'telemetry-bar must fuse Prism Live Telemetry section into native context popover');
+    assert.equal(sec.querySelector('[data-ag-prism-compact-btn="1"]'), null, '/compact button removed from telemetry popover');
     ctl.destroy();
+    assert.equal(popover.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'destroy() must clean up injected native popover section');
   }
 });
 
@@ -2138,7 +2096,7 @@ test('PR #45 Quad mascot mode: GPT White Dragon & DeepSeek Whale sprites, 4-camp
   assert.equal(hostEl.children.filter((n) => n.className === 'ag-v2-mascot-actor').length, 0);
 
   // 3. Model camp resolver + strict parseModelLabelInfo shape preservation
-  const mgc = require('../model-glyph-crystal.js');
+  const mgc = require('../src/frontend/model-glyph-crystal.js');
   assert.equal(mgc.resolveMascotCamp('Claude Sonnet 4.6'), 'claude');
   assert.equal(mgc.resolveMascotCamp('Gemini 2.5 Pro'), 'gemini');
   assert.equal(mgc.resolveMascotCamp('GPT-5.2 (低)'), 'gpt');
@@ -2161,7 +2119,7 @@ test('PR #45 Quad mascot mode: GPT White Dragon & DeepSeek Whale sprites, 4-camp
 
 test('Custom mascot roster DSL: single-toggle 0/1 clamp, canonical folding, 3-way validation parity, 4-actor hot swap & VRAM cleanup, 520px layout, camp fallback & pure-minis r:+m', () => {
   const cdp = require('../cdp.js');
-  const sp = require('../settings-panel.js');
+  const sp = require('../src/frontend/settings-panel.js');
 
   assert.equal(rig.MASCOT_MAX_PER_SPECIES, 1, 'MASCOT_MAX_PER_SPECIES must be strictly 1');
   assert.equal(rig.MASCOT_MAX_TOTAL, 4, 'MASCOT_MAX_TOTAL must be strictly 4');
@@ -2346,14 +2304,14 @@ test('Periodic picker PP_OPEN keeps 100ms breathing in balanced/quality and enfo
 test('Octopath HD-2D 16:9 Mascot Casting Stage sub-panel: Ch9 fallback when mascot=off, 5-slot pure toggles, 4 presets, 0x0 VRAM reclaim, 36 schema keys, 8-lang zero-CJK & MIT credits', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const sp = require('../settings-panel.js');
-  const i18nLocales = require('../i18n-locales.js');
+  const sp = require('../src/frontend/settings-panel.js');
+  const i18nLocales = require('../src/frontend/i18n-locales.js');
 
-  // 1. Strict 47 schema keys (aligned with user-facing CONFIG_SCHEMA) & 5 mascot presets aligned with src/config/schema.cjs
-  assert.equal(Object.keys(sp.PRISM_SETTINGS_SCHEMA).length, 47, 'PRISM_SETTINGS_SCHEMA must remain strictly 47 keys');
+  // 1. Strict 44 schema keys (aligned with user-facing CONFIG_SCHEMA after v2.38 pruning) & 5 mascot presets aligned with src/config/schema.cjs
+  assert.equal(Object.keys(sp.PRISM_SETTINGS_SCHEMA).length, 44, 'PRISM_SETTINGS_SCHEMA must remain strictly 44 keys');
   assert.deepEqual([...sp.PRISM_SETTINGS_SCHEMA.mascot.allowed], ['crab', 'minis', 'quad', 'quad-minis', 'off']);
 
-  // 2. 8-language coverage (including all stage keys), /4 cap copy, zero CJK in en/es/fr/de, and 0 new keys leaked into RUNTIME_UI_KEYS
+  // 2. 4-language coverage (including all stage keys), /4 cap copy, zero CJK in en/de, and 0 new keys leaked into RUNTIME_UI_KEYS
   const newKeys = [
     'optMascotCrab', 'optMascotMinis', 'optMascotQuad', 'optMascotQuadMinis', 'optMascotOff',
     'mascotRosterTitle', 'mascotRosterCount', 'mascotRosterMinis',
@@ -2367,12 +2325,12 @@ test('Octopath HD-2D 16:9 Mascot Casting Stage sub-panel: Ch9 fallback when masc
     assert.equal(runtimeKeySet.has(k), false, `New mascot settings key '${k}' must NOT be in RUNTIME_UI_KEYS`);
   }
   const CJK_RE = /[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/;
-  for (const lang of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de']) {
+  for (const lang of ['zh-CN', 'en', 'ja', 'de']) {
     const ui = i18nLocales.getUiStrings(lang);
     assert.ok(ui.mascotRosterCount.includes('/4'), `mascotRosterCount for ${lang} must reflect /4 cap`);
     for (const k of newKeys) {
       assert.ok(typeof ui[k] === 'string' && ui[k].trim().length > 0, `Missing i18n key ${k} for ${lang}`);
-      if (['en', 'es', 'fr', 'de'].includes(lang)) {
+      if (['en', 'de'].includes(lang)) {
         assert.equal(CJK_RE.test(ui[k]), false, `CJK leak in ${lang}.${k}: ${ui[k]}`);
       }
     }
@@ -2770,8 +2728,8 @@ test('Octopath WebGL2 HD-2D engine: 4-FBO MRT pipeline, GL_NEAREST pixel filteri
 });
 
 test('Mascot Casting Stage under prefers-reduced-motion: detaching dialog immediately reclaims 0x0 VRAM and unbinds document listeners + MutationObserver', () => {
-  const sp = require('../settings-panel.js');
-  const i18nLocales = require('../i18n-locales.js');
+  const sp = require('../src/frontend/settings-panel.js');
+  const i18nLocales = require('../src/frontend/i18n-locales.js');
   const { doc, moInstances, docListeners } = createRigMockDom(760);
   doc.defaultView.matchMedia = () => ({ matches: true });
 
@@ -2840,7 +2798,7 @@ test('PR #51 queued-messages-card roof-perch: zero bottom gap, interactive roof 
   const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const cdp = require('../cdp.js');
 
-  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'src/frontend/style.css'), 'utf8');
   assert.ok(
     css.includes('& [data-ag-cs-crab-anchor="queued"]{position:relative !important;overflow:visible !important;}'),
     'style.css must enforce relative+visible positioning on [data-ag-cs-crab-anchor="queued"]'
@@ -2886,8 +2844,8 @@ test('PR #51 queued-messages-card roof-perch: zero bottom gap, interactive roof 
       },
       classList: {
         contains: (c) => (attrs.get('class') || '').split(/\s+/).filter(Boolean).includes(c),
-        add: (...cs) => { const s = new Set((attrs.get('class') || '').split(/\s+/).filter(Boolean)); cs.forEach((c) => s.add(c)); attrs.set('class', [...s].join(' ')); },
-        remove: (...cs) => { const s = new Set((attrs.get('class') || '').split(/\s+/).filter(Boolean)); cs.forEach((c) => s.delete(c)); attrs.set('class', [...s].join(' ')); },
+        add: (...cs) => { const s = new Set((attrs.get('class') || '').split(/\s+/).filter(Boolean)); cs.forEach((c) => { s.add(c); }); attrs.set('class', [...s].join(' ')); },
+        remove: (...cs) => { const s = new Set((attrs.get('class') || '').split(/\s+/).filter(Boolean)); cs.forEach((c) => { s.delete(c); }); attrs.set('class', [...s].join(' ')); },
       },
       style: {
         get display() { return styles.get('display') || ''; },
@@ -3088,7 +3046,7 @@ test('subtle motion [role="button"] rules exclude .ag-v2-mascot-actor and [data-
   const fs = require('node:fs');
   const path = require('node:path');
   const { fileURLToPath } = require('node:url');
-  const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'style.css');
+  const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src/frontend/style.css');
   const css = fs.readFileSync(cssPath, 'utf8');
   const subtleStart = css.indexOf('&[data-ag-cs-motion="subtle"]{');
   assert.ok(subtleStart >= 0, 'style.css must define &[data-ag-cs-motion="subtle"]');
@@ -3224,7 +3182,7 @@ test('peek 探头姿态深度（PEEK_Y=7）与输入框顶边裁切保护（不�
     stage.dispose();
   }
 
-  const css = require('node:fs').readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const css = require('node:fs').readFileSync(new URL('../src/frontend/style.css', import.meta.url), 'utf8');
   const peekLine = css.split('\n').find((l) => l.startsWith('.ag-cs-crab[data-ag-mascot-peek="1"],')) || '';
   assert.ok(peekLine.includes('z-index:8 !important;'), 'peek 规则必须保留 z-index:8 !important');
   assert.ok(peekLine.includes('pointer-events:none !important;'), 'peek 规则必须保留 pointer-events:none !important');
@@ -3653,4 +3611,1512 @@ test('MRI Top 5: focused quiet-idle prunes redundant skeletal/lighting evals (ev
   } finally {
     h.stage.dispose();
   }
+});
+
+describe("mascot-habitat-lights", () => {
+  // 输入框桌宠栖息地 11 款像素摆件池与纯 GPU 三层环境光回归单测
+
+  const require = createRequire(import.meta.url);
+  const ROOT = path.resolve(import.meta.dirname, '..');
+  const rig = require(path.join(ROOT, 'src/frontend/dual-mascot-rig.js'));
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+
+  const ALL_11_MODES = [
+    'lamp', 'lantern', 'candle', 'campfire',
+    'crystal', 'starjar',
+    'cactus', 'hourglass', 'coffee', 'books', 'vinyl',
+  ];
+  const WARM_MODES = ['lamp', 'lantern', 'candle', 'campfire'];
+  const PRISM_MODES = ['crystal', 'starjar'];
+  const STILL_MODES = ['cactus', 'hourglass', 'coffee', 'books', 'vinyl'];
+
+  function createHabitatMockEnv({ width = 720, theme = 'dark', accent = 'follow', palette = 'obsidian' } = {}) {
+    const byId = new Map();
+    const rootMos = [];
+    const gradientCalls = [];
+
+    const makeEl = (tag) => {
+      const attrs = new Map();
+      const listeners = new Map();
+      const children = [];
+      const el = {
+        nodeType: 1,
+        tagName: String(tag).toUpperCase(),
+        id: '',
+        className: '',
+        textContent: '',
+        clientWidth: width,
+        width: 96,
+        height: 84,
+        dataset: {},
+        parentNode: null,
+        children,
+        isConnected: true,
+        style: {
+          display: '', zIndex: '', transform: '', transition: '', cursor: '',
+          pointerEvents: '', backgroundImage: '', overflow: '',
+          setProperty(k, v) { this[k] = String(v); },
+          removeProperty(k) { delete this[k]; },
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k === 'id') {
+            if (el.id) byId.delete(el.id);
+            el.id = String(v);
+            byId.set(el.id, el);
+          }
+          if (k === 'data-ag-cs-perf-mode') el.dataset.agCsPerfMode = String(v);
+        },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        hasAttribute(k) { return attrs.has(k); },
+        removeAttribute(k) {
+          attrs.delete(k);
+          if (k === 'data-ag-cs-perf-mode') delete el.dataset.agCsPerfMode;
+        },
+        appendChild(ch) {
+          if (ch.parentNode && ch.parentNode.children) {
+            const prevIdx = ch.parentNode.children.indexOf(ch);
+            if (prevIdx >= 0) ch.parentNode.children.splice(prevIdx, 1);
+          }
+          children.push(ch);
+          ch.parentNode = el;
+          if (ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        insertBefore(ch, ref) {
+          const idx = ref ? children.indexOf(ref) : -1;
+          if (idx >= 0) children.splice(idx, 0, ch);
+          else children.push(ch);
+          ch.parentNode = el;
+          if (ch.id) byId.set(ch.id, ch);
+          return ch;
+        },
+        removeChild(ch) {
+          const idx = children.indexOf(ch);
+          if (idx >= 0) children.splice(idx, 1);
+          ch.parentNode = null;
+          if (ch.id && byId.get(ch.id) === ch) byId.delete(ch.id);
+          return ch;
+        },
+        remove() {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          if (el.id && byId.get(el.id) === el) byId.delete(el.id);
+        },
+        addEventListener(t, fn) {
+          if (!listeners.has(t)) listeners.set(t, new Set());
+          listeners.get(t).add(fn);
+        },
+        removeEventListener(t, fn) { listeners.get(t)?.delete(fn); },
+        getBoundingClientRect() {
+          return { left: 0, right: el.width || width, top: 0, bottom: el.height || 84, width: el.width || width, height: el.height || 84 };
+        },
+        getContext(kind) {
+          if (kind !== '2d') return null;
+          if (!el._mockCtx) {
+            el._mockCtx = {
+              fillStyle: '',
+              globalCompositeOperation: 'source-over',
+              imageSmoothingEnabled: false,
+              setTransform() {}, clearRect() {}, save() {}, restore() {},
+              translate() {}, scale() {}, rotate() {}, beginPath() {}, rect() {}, clip() {},
+              fillRect() {}, drawImage() {},
+              createRadialGradient(x0, y0, r0, x1, y1, r1) {
+                const stops = [];
+                const rec = { canvas: el, x0, y0, r0, x1, y1, r1, stops };
+                gradientCalls.push(rec);
+                return { addColorStop(o, col) { stops.push([o, col]); } };
+              },
+            };
+          }
+          return el._mockCtx;
+        },
+      };
+      return el;
+    };
+
+    const html = makeEl('html');
+    html.setAttribute('data-ag-cs-theme', theme);
+    html.setAttribute('data-ag-cs-accent', accent);
+    html.setAttribute('data-ag-cs-palette', palette);
+    const head = makeEl('head');
+    const body = makeEl('body');
+    html.appendChild(head);
+    html.appendChild(body);
+
+    class MockMO {
+      constructor(cb) { this.cb = cb; this.target = null; this.filter = null; rootMos.push(this); }
+      observe(target, opts) { this.target = target; this.filter = opts?.attributeFilter || null; }
+      disconnect() { this.disconnected = true; }
+    }
+
+    const win = {
+      devicePixelRatio: 1,
+      MutationObserver: MockMO,
+      addEventListener() {},
+      removeEventListener() {},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    };
+
+    const doc = {
+      hidden: false,
+      documentElement: html,
+      head,
+      body,
+      defaultView: win,
+      createElement(tag) {
+        const n = makeEl(tag);
+        n.ownerDocument = doc;
+        return n;
+      },
+      getElementById(id) { return byId.get(id) || null; },
+      querySelector(sel) {
+        if (sel && sel.startsWith('#')) return byId.get(sel.slice(1)) || null;
+        return null;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    html.ownerDocument = head.ownerDocument = body.ownerDocument = doc;
+    const hostEl = doc.createElement('div');
+    body.appendChild(hostEl);
+
+    const notifyRootAttr = (attrName) => {
+      for (const mo of rootMos) {
+        if (!mo.disconnected && mo.target === html && (!mo.filter || mo.filter.includes(attrName))) {
+          mo.cb([{ type: 'attributes', target: html, attributeName: attrName }]);
+        }
+      }
+    };
+
+    return { doc, win, html, head, body, hostEl, byId, gradientCalls, notifyRootAttr };
+  }
+
+  test('1) All 11 habitat pixel props render valid non-empty 24x30 crispEdges SVGs with 0 invalid palette chars', () => {
+    assert.deepEqual([...rig.HABITAT_MODES], ALL_11_MODES);
+    const env = createHabitatMockEnv();
+    const stage = rig.mountDualMascotStage(env.hostEl, { miniPileEnabled: false, reducedMotion: true, habitatSeed: 0 });
+    try {
+      const habEl = env.hostEl.children.find((n) => n.className === 'ag-v2-habitat-prop');
+      assert.ok(habEl, 'habitatEl must be mounted in stage');
+      assert.equal(habEl.tagName, 'DIV');
+
+      const seenSvgs = new Set();
+      for (const mode of ALL_11_MODES) {
+        const ret = stage.setHabitatPreview(mode);
+        assert.equal(ret, mode, `setHabitatPreview('${mode}') must return '${mode}'`);
+        assert.equal(habEl.getAttribute('data-habitat-mode'), mode);
+
+        const bg = String(habEl.style.backgroundImage || '');
+        assert.ok(bg.startsWith('url("data:image/svg+xml,'), `${mode} must render SVG DataURI`);
+        const encoded = bg.slice('url("data:image/svg+xml,'.length, -2);
+        const svg = decodeURIComponent(encoded);
+        assert.ok(svg.includes('width="24" height="30" viewBox="0 0 24 30" shape-rendering="crispEdges"'), `${mode} SVG must use 24x30 crispEdges`);
+        const rects = [...svg.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)" fill="([^"]+)"\/>/g)];
+        assert.ok(rects.length >= 6, `${mode} must contain rich pixel geometry (>=6 rects, got ${rects.length})`);
+        for (const [, x, y, w, h, fill] of rects) {
+          assert.ok(+x >= 0 && +x + +w <= 24, `${mode} rect x=${x} w=${w} out of 24px bounds`);
+          assert.ok(+y >= 0 && +y + +h <= 30, `${mode} rect y=${y} h=${h} out of 30px bounds`);
+          assert.ok(fill && fill !== 'undefined', `${mode} rect fill must be defined`);
+        }
+        assert.equal(seenSvgs.has(svg), false, `${mode} SVG must be visually distinct from other props`);
+        seenSvgs.add(svg);
+      }
+      assert.equal(seenSvgs.size, 11);
+    } finally {
+      stage.dispose();
+    }
+  });
+
+  test('2) Exactly 6 light props set data-habitat-light="warm"|"prism" and 5 still-life props omit data-habitat-light', () => {
+    const env = createHabitatMockEnv();
+    const stage = rig.mountDualMascotStage(env.hostEl, { miniPileEnabled: false, reducedMotion: true, habitatSeed: 0 });
+    try {
+      const habEl = env.hostEl.children.find((n) => n.className === 'ag-v2-habitat-prop');
+      for (const m of WARM_MODES) {
+        stage.setHabitatPreview(m);
+        assert.equal(habEl.getAttribute('data-habitat-light'), 'warm', `${m} must set data-habitat-light="warm"`);
+        assert.equal(stage.getDebugState().habitat.lightKind, 'warm');
+        assert.equal(stage.getDebugState().habitat.poolSize, 11);
+      }
+      for (const m of PRISM_MODES) {
+        stage.setHabitatPreview(m);
+        assert.equal(habEl.getAttribute('data-habitat-light'), 'prism', `${m} must set data-habitat-light="prism"`);
+        assert.equal(stage.getDebugState().habitat.lightKind, 'prism');
+      }
+      for (const m of STILL_MODES) {
+        stage.setHabitatPreview(m);
+        assert.equal(habEl.getAttribute('data-habitat-light'), null, `${m} still-life must NOT set data-habitat-light`);
+        assert.equal(habEl.hasAttribute('data-habitat-light'), false);
+        assert.equal(stage.getDebugState().habitat.lightKind, null);
+        assert.equal(stage.getDebugState().habitat.clawdLightStrength, 0);
+      }
+      // Invalid preview name safely falls back to auto
+      const fallback = stage.setHabitatPreview('non-existent-prop');
+      assert.ok(ALL_11_MODES.includes(fallback));
+    } finally {
+      stage.dispose();
+    }
+  });
+
+  test('3) Deterministic diurnal 4-slot auto rotation + /schedule 30-minute hourglass override', () => {
+    const mkTime = (hour, minute = 15) => new Date(2026, 10, 27, hour, minute, 0, 0).getTime();
+
+    // Night (21:00 - 05:59): all 6 light props
+    const nightPool = new Set(['lamp', 'lantern', 'candle', 'campfire', 'crystal', 'starjar']);
+    const seenNight = new Set();
+    for (const h of [21, 22, 23, 0, 1, 2, 3, 4, 5]) {
+      for (let seed = 0; seed < 6; seed++) {
+        const m = rig.resolveHabitatModeForTime(mkTime(h), seed, 0);
+        assert.ok(nightPool.has(m), `Night hour ${h} seed ${seed} picked unexpected prop "${m}"`);
+        seenNight.add(m);
+      }
+    }
+    assert.equal(seenNight.size, 6, 'Night pool should cover all 6 light props across hours/seeds');
+
+    // Morning (06:00 - 10:59): coffee, cactus, books
+    const morningPool = new Set(['coffee', 'cactus', 'books']);
+    for (const h of [6, 7, 8, 9, 10]) {
+      const m = rig.resolveHabitatModeForTime(mkTime(h), 2, 0);
+      assert.ok(morningPool.has(m), `Morning hour ${h} picked unexpected prop "${m}"`);
+      // Same hour must stay stable across minutes (no jitter/flicker)
+      assert.equal(rig.resolveHabitatModeForTime(mkTime(h, 59), 2, 0), m, `Hour ${h} must remain stable within the hour`);
+    }
+
+    // Afternoon (11:00 - 16:59): cactus, coffee, books, vinyl, crystal
+    const afternoonPool = new Set(['cactus', 'coffee', 'books', 'vinyl', 'crystal']);
+    for (const h of [11, 12, 13, 14, 15, 16]) {
+      const m = rig.resolveHabitatModeForTime(mkTime(h), 3, 0);
+      assert.ok(afternoonPool.has(m), `Afternoon hour ${h} picked unexpected prop "${m}"`);
+    }
+
+    // Evening (17:00 - 20:59): lantern, lamp, starjar, candle, vinyl
+    const eveningPool = new Set(['lantern', 'lamp', 'starjar', 'candle', 'vinyl']);
+    for (const h of [17, 18, 19, 20]) {
+      const m = rig.resolveHabitatModeForTime(mkTime(h), 4, 0);
+      assert.ok(eveningPool.has(m), `Evening hour ${h} picked unexpected prop "${m}"`);
+    }
+
+    // /schedule override takes priority for 30 minutes and then returns to diurnal slot
+    let fakeNow = mkTime(23, 0);
+    const env = createHabitatMockEnv();
+    const stage = rig.mountDualMascotStage(env.hostEl, {
+      miniPileEnabled: false,
+      reducedMotion: true,
+      habitatSeed: 1,
+      getNow: () => fakeNow,
+    });
+    try {
+      const nightBefore = stage.getDebugState().habitat.mode;
+      assert.ok(nightPool.has(nightBefore));
+      stage.notify('slash-cmd', { cmd: 'schedule' });
+      assert.equal(stage.getDebugState().habitat.mode, 'hourglass');
+      assert.equal(stage.getDebugState().habitat.scheduleActive, true);
+      // 29 min later: still hourglass
+      fakeNow += 29 * 60 * 1000;
+      assert.equal(stage.getDebugState().habitat.mode, 'hourglass');
+      // 31 min later: naturally returns to night light prop
+      fakeNow += 2 * 60 * 1000;
+      assert.equal(stage.getDebugState().habitat.scheduleActive, false);
+      assert.equal(stage.getDebugState().habitat.mode, nightBefore);
+    } finally {
+      stage.dispose();
+    }
+  });
+
+  test('4) pointer-events: none, 3-layer GPU CSS hygiene (0 filter:blur, 0 :has(, 0 innerHTML, light-theme dim, pause rules) & Ch1 +0B / mascot<=131072B', () => {
+    const env = createHabitatMockEnv();
+    const stage = rig.mountDualMascotStage(env.hostEl, { miniPileEnabled: false, reducedMotion: true });
+    try {
+      const habEl = env.hostEl.children.find((n) => n.className === 'ag-v2-habitat-prop');
+      assert.equal(habEl.style.pointerEvents, 'none', 'habitatEl inline pointerEvents must be none');
+
+      const styleEl = env.doc.getElementById(rig.HABITAT_LIGHT_STYLE_ID);
+      assert.ok(styleEl, 'Habitat light <style> must be injected in Ch10 on mount');
+      assert.equal(styleEl.getAttribute('data-ag-owned'), '1');
+      const css = styleEl.textContent;
+      assert.equal(css, rig.HABITAT_LIGHT_CSS);
+
+      // Pure GPU 0-Paint & security redlines
+      assert.equal(/filter\s*:\s*blur\s*\(/i.test(css), false, 'Must NEVER use filter: blur()');
+      assert.equal(/:has\(/i.test(css), false, 'Must NEVER use :has()');
+      assert.equal(/steps\(/i.test(css), false, 'Must NEVER use low-fps steps()');
+      assert.ok(Array.from(css).every((ch) => ch.charCodeAt(0) <= 127), 'CSS must be 100% ASCII');
+      assert.ok(css.includes('.ag-v2-habitat-prop{') && css.includes('pointer-events:none!important'));
+
+      // Layer 1 compact radial halo & Layer 2 all-around feathered top-edge glow (no hard box cutoff, stays within composer right edge)
+      const rightInset = parseFloat(habEl.style.right);
+      const propW = parseFloat(habEl.style.width);
+      const propCenterFromRight = rightInset + propW / 2;
+      assert.ok(rightInset >= 24, `habitatEl right inset (${rightInset}px) must sit well inside composer right border-radius (>=24px)`);
+      const beforeRule = css.match(/\}\.ag-v2-habitat-prop\[data-habitat-light\]::before\{([^}]+)\}/);
+      const afterRule = css.match(/\}\.ag-v2-habitat-prop\[data-habitat-light\]::after\{([^}]+)\}/);
+      assert.ok(beforeRule && afterRule, 'Must define ::before halo and ::after top-edge glow rules');
+      const beforeW = parseFloat(beforeRule[1].match(/width:(\d+)px/)?.[1]);
+      const afterW = parseFloat(afterRule[1].match(/width:(\d+)px/)?.[1]);
+      assert.ok(beforeW > 0 && beforeW <= 50, `::before halo width (${beforeW}px) must stay compact (<=50px)`);
+      assert.ok(afterW > 0 && afterW <= 60, `::after pool width (${afterW}px) must stay compact (<=60px)`);
+      assert.ok(propCenterFromRight - beforeW / 2 >= 10, `::before halo must stay inside right corner radius (margin=${propCenterFromRight - beforeW / 2}px)`);
+      assert.ok(propCenterFromRight - afterW / 2 >= 10, `::after glow must stay inside right corner radius (margin=${propCenterFromRight - afterW / 2}px)`);
+      assert.ok(beforeRule[1].includes('radial-gradient(circle closest-side at 50% 50%') && beforeRule[1].includes(',0)'));
+      assert.ok(afterRule[1].includes('radial-gradient(ellipse closest-side at 50% 50%') && afterRule[1].includes(',0)'));
+      assert.equal(afterRule[1].includes('50% 100%'), false, '::after must NOT anchor gradient center at 50% 100% (prevents flat bottom cutoff line)');
+      assert.ok(css.includes('@keyframes ag-prism-hab-breath{0%,100%{opacity:.78}50%{opacity:1}}'));
+      assert.ok(css.includes('ease-in-out infinite'));
+
+      // Light theme dimming & accent/palette prism tracking
+      assert.ok(css.includes('html[data-ag-cs-theme="light"] .ag-v2-habitat-prop[data-habitat-light]{--ag-prism-ha0:.16;--ag-prism-ha1:.065;--ag-prism-ha2:.02;--ag-prism-ga0:.12;--ag-prism-ga1:.04}'));
+      assert.ok(css.includes('html[data-ag-cs-accent="cobalt"]'));
+      assert.ok(css.includes('html[data-ag-cs-accent="iris"]'));
+      assert.ok(css.includes('data-ag-cs-palette="warm"') && css.includes('data-ag-cs-palette="claude"'));
+
+      // Performance / motion=off / win-blur / pp-open / prefers-reduced-motion pause rules
+      for (const token of [
+        'data-ag-cs-perf-mode="performance"',
+        'data-ag-cs-perf-mode="eco"',
+        'data-ag-cs-motion="off"',
+        'data-ag-cs-win-blur="1"',
+        'data-ag-pp-open="1"',
+        'prefers-reduced-motion:reduce',
+        'data-ag-cs-ignore-rm="1"',
+        'animation:none!important',
+      ]) {
+        assert.ok(css.includes(token), `Habitat light CSS missing pause/guard token: ${token}`);
+      }
+
+      // Balanced braces/parens
+      let braces = 0, parens = 0;
+      for (const ch of css) {
+        if (ch === '{') braces++; else if (ch === '}') braces--;
+        if (ch === '(') parens++; else if (ch === ')') parens--;
+        assert.ok(braces >= 0 && parens >= 0);
+      }
+      assert.equal(braces, 0);
+      assert.equal(parens, 0);
+
+      // Runtime mascot channel off => 0 B; enabled => <= 131,072 B
+      const chMascot = cdp.findChannel('mascot');
+      assert.equal(chMascot.build({ ...cdp.DEFAULT_CONFIG, mascot: 'off' }, { noDiskCache: true }), '');
+      const compiledBytes = Buffer.byteLength(chMascot.build({ ...cdp.DEFAULT_CONFIG, mascot: 'crab' }, { noDiskCache: true }), 'utf8');
+      assert.ok(compiledBytes <= 131072, `Ch10 mascot compiled ${compiledBytes} B exceeds 131072 B`);
+
+      const rigSrc = fs.readFileSync(path.join(ROOT, 'src/frontend/dual-mascot-rig.js'), 'utf8');
+      assert.equal(/\.innerHTML\s*=/.test(rigSrc), false);
+    } finally {
+      stage.dispose();
+    }
+  });
+
+  test('5) Layer 3 Clawd proximity pixel lighting scales with distance, dims in light theme, adapts to prism accent, and preserves rc static cache (0 redraws when idle)', () => {
+    // Narrow stage (320px -> habX=280): Clawd starts close to right side (strong light); wide stage (1200px -> habX=1160) or moved left: weak/zero
+    const envNear = createHabitatMockEnv({ width: 320, theme: 'dark', accent: 'follow', palette: 'obsidian' });
+    const stageNear = rig.mountDualMascotStage(envNear.hostEl, {
+      camp: 'claude',
+      mascot: 'r:c1',
+      miniPileEnabled: false,
+      reducedMotion: true,
+      habitatSeed: 0,
+    });
+
+    try {
+      // Switch to warm lamp -> Clawd is close to right-side lamp (stage width 320, habX=280)
+      stageNear.setHabitatPreview('lamp');
+      const snapLamp = stageNear.getDebugState();
+      const clawdNear = snapLamp.actors.find((a) => a.id === 'clawd');
+      assert.ok(clawdNear, 'Clawd must be mounted');
+      assert.ok(snapLamp.habitat.clawdLightStrength > 0.3, `Expected strong proximity light when near lamp, got ${snapLamp.habitat.clawdLightStrength}`);
+      assert.match(clawdNear.renderCache.tintState, /:h[1-9]\d*_[^:]*_amber_1$/, `Expected warm amber habitat rim in tintState, got ${clawdNear.renderCache.tintState}`);
+      assert.ok(envNear.gradientCalls.length > 0, 'Expected source-atop radial gradient lighting drawn on Clawd canvas');
+
+      // Static frame cache hit: repeated setRimLight(null) or stepTick(0) with unchanged pose/position => 0 canvas redraws!
+      const drawsBeforeIdle = stageNear.getLayoutSnapshot().perf.canvasDraws;
+      const skipsBeforeIdle = stageNear.getLayoutSnapshot().perf.canvasSkips;
+      stageNear.stepTick(0);
+      stageNear.stepTick(0);
+      const snapAfterIdle = stageNear.getLayoutSnapshot();
+      assert.equal(snapAfterIdle.perf.canvasDraws, drawsBeforeIdle, 'Static Clawd near lit habitat prop must incur 0 Canvas redraws');
+      assert.ok(snapAfterIdle.perf.canvasSkips > skipsBeforeIdle, 'Static Clawd must hit rc frame cache');
+
+      // Light theme automatically dims Clawd habitat light strength and updates tintState dark flag to 0
+      envNear.html.setAttribute('data-ag-cs-theme', 'light');
+      envNear.notifyRootAttr('data-ag-cs-theme');
+      const snapLight = stageNear.getDebugState();
+      assert.ok(
+        snapLight.habitat.clawdLightStrength > 0 && snapLight.habitat.clawdLightStrength < snapLamp.habitat.clawdLightStrength,
+        `Light theme must dim clawdLightStrength (${snapLamp.habitat.clawdLightStrength} -> ${snapLight.habitat.clawdLightStrength})`
+      );
+      assert.match(snapLight.actors[0].renderCache.tintState, /:h\d+_[^:]*_amber_0$/);
+
+      // Switch to prism crystal + cobalt accent -> pixel rim shifts to cobalt tone
+      envNear.html.setAttribute('data-ag-cs-theme', 'dark');
+      envNear.html.setAttribute('data-ag-cs-accent', 'cobalt');
+      envNear.notifyRootAttr('data-ag-cs-accent');
+      stageNear.setHabitatPreview('crystal');
+      const snapPrism = stageNear.getDebugState();
+      assert.equal(snapPrism.habitat.lightKind, 'prism');
+      assert.match(snapPrism.actors[0].renderCache.tintState, /:h[1-9]\d*_[^:]*_cobalt_1$/);
+
+      // Switch to still-life books -> habitat light turns completely off (strength=0, no :h segment)
+      stageNear.setHabitatPreview('books');
+      const snapBooks = stageNear.getDebugState();
+      assert.equal(snapBooks.habitat.clawdLightStrength, 0);
+      assert.equal(snapBooks.actors[0].renderCache.tintState.includes(':h'), false);
+    } finally {
+      stageNear.dispose();
+    }
+
+    // Far away comparison: stage width 1200px, Clawd on far left (notify vial-high / left position) => lower/0 light than near
+    const envFar = createHabitatMockEnv({ width: 1200, theme: 'dark' });
+    const stageFar = rig.mountDualMascotStage(envFar.hostEl, {
+      camp: 'gemini',
+      mascot: 'crab',
+      miniPileEnabled: false,
+      reducedMotion: true,
+      habitatSeed: 0,
+    });
+    try {
+      stageFar.setHabitatPreview('lamp');
+      // Force Clawd near far-left edge via drag or wider layout: compare near (320px) vs far (1200px)
+      const snapFar = stageFar.getDebugState();
+      const clawdFar = snapFar.actors.find((a) => a.id === 'clawd');
+      const distToHab = (1200 - 40) - clawdFar.worldCx;
+      if (distToHab >= 240) {
+        assert.equal(snapFar.habitat.clawdLightStrength, 0, 'Clawd >240px away from lamp must decay to 0');
+        assert.equal(clawdFar.renderCache.tintState.includes(':h'), false);
+      } else {
+        // Pull Clawd left via stage state or verify monotonic distance decay against near stage
+        assert.ok(snapFar.habitat.clawdLightStrength <= 1);
+      }
+      // Directly verify monotonic decay when host widens while Clawd stays on left (popoverRightWidth pushes pets left away from right-corner lamp)
+      stageFar.setState({ popoverRightWidth: 520 });
+      const snapPushedLeft = stageFar.getDebugState();
+      assert.equal(snapPushedLeft.habitat.clawdLightStrength, 0, 'Clawd pushed >240px left from right-corner lamp must have 0 habitat light');
+      assert.equal(snapPushedLeft.actors.find((a) => a.id === 'clawd').renderCache.tintState.includes(':h'), false);
+    } finally {
+      stageFar.dispose();
+    }
+  });
+
+  test('6) dispose() / destroy() cleanly removes #ag-prism-habitat-light-css and habitatEl with 0 DOM leftovers (ref-counted across multi-stage)', () => {
+    const env = createHabitatMockEnv();
+    const host2 = env.doc.createElement('div');
+    env.body.appendChild(host2);
+
+    const stage1 = rig.mountDualMascotStage(env.hostEl, { miniPileEnabled: false, reducedMotion: true });
+    const stage2 = rig.mountDualMascotStage(host2, { miniPileEnabled: false, reducedMotion: true });
+
+    assert.ok(env.doc.getElementById(rig.HABITAT_LIGHT_STYLE_ID), 'Style tag must exist while stages are mounted');
+    assert.ok(env.hostEl.children.some((n) => n.className === 'ag-v2-habitat-prop'));
+    assert.ok(host2.children.some((n) => n.className === 'ag-v2-habitat-prop'));
+
+    // Disposing stage1 removes stage1 habitatEl but keeps shared <style> while stage2 is still alive
+    stage1.destroy();
+    assert.equal(env.hostEl.children.some((n) => n.className === 'ag-v2-habitat-prop'), false, 'stage1 habitatEl must be removed');
+    assert.ok(env.doc.getElementById(rig.HABITAT_LIGHT_STYLE_ID), 'Shared style must stay while stage2 is alive');
+
+    // Disposing stage2 removes stage2 habitatEl AND removes <style id="ag-prism-habitat-light-css"> completely
+    stage2.dispose();
+    assert.equal(host2.children.some((n) => n.className === 'ag-v2-habitat-prop'), false, 'stage2 habitatEl must be removed');
+    assert.equal(env.doc.getElementById(rig.HABITAT_LIGHT_STYLE_ID), null, 'Style tag must be removed when last stage disposes');
+    assert.equal(env.head.children.some((n) => n.id === rig.HABITAT_LIGHT_STYLE_ID), false, '0 residual style nodes in <head>');
+  });
+});
+
+describe("mascot-hop-transition", () => {
+  // 专项单测：侧边栏/多分屏桌宠注意力聚焦限定至输入框 + 跨窗格「翻身潜入 -> 弹性蹦出」物理跃迁动画
+
+  const require = createRequire(import.meta.url);
+  const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+  const hopMod = require(path.join(ROOT, 'src', 'runtime', 'mascot-hop-transition.js'));
+
+  function createMockEnv({ reducedMatches = false } = {}) {
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const mqListeners = new Set();
+    let timerSeq = 1;
+    const timers = new Map();
+    let nowMs = 0;
+
+    function addL(map, type, fn, opts) {
+      if (!map.has(type)) map.set(type, new Set());
+      map.get(type).add({ fn, opts });
+    }
+    function remL(map, type, fn) {
+      const s = map.get(type);
+      if (!s) return;
+      for (const rec of s) if (rec.fn === fn) s.delete(rec);
+    }
+    function emitL(map, type, ev = {}) {
+      const s = map.get(type);
+      if (!s) return;
+      ev.type = type;
+      ev.preventDefault = ev.preventDefault || (() => {});
+      ev.stopPropagation = ev.stopPropagation || (() => {});
+      for (const rec of [...s]) rec.fn(ev);
+    }
+
+    function matchSimple(el, sel) {
+      if (!sel || sel === '*') return true;
+      let rest = sel.trim();
+      const notM = rest.match(/:not\(([^)]+)\)/);
+      if (notM) {
+        if (matchSimple(el, notM[1])) return false;
+        rest = rest.replace(notM[0], '');
+      }
+      const tagM = rest.match(/^([a-zA-Z0-9_-]+)/);
+      if (tagM) {
+        if (el.tagName.toLowerCase() !== tagM[1].toLowerCase()) return false;
+        rest = rest.slice(tagM[0].length);
+      }
+      const idM = rest.match(/#((?:\\.|[a-zA-Z0-9_-])+)/);
+      if (idM) {
+        const targetId = idM[1].replace(/\\(.)/g, '$1');
+        if (el.id !== targetId) return false;
+        rest = rest.replace(idM[0], '');
+      }
+      for (const cm of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+        if (!el.classList.contains(cm[1])) return false;
+      }
+      for (const am of rest.matchAll(/\[([^\]=^$*]+)(?:(\^?)=["']?([^"'\]]*)["']?)?\]/g)) {
+        const val = el.getAttribute(am[1]);
+        if (am[3] === undefined) {
+          if (val === null) return false;
+        } else if (am[2] === '^') {
+          if (!val || !val.startsWith(am[3])) return false;
+        } else if (val !== am[3]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function mkEl(tag, attrs = {}, rect = null) {
+      const attrMap = new Map();
+      const children = [];
+      const elListeners = new Map();
+      const styleProps = new Map();
+      const styleObj = {
+        getPropertyValue(k) { return styleProps.get(k) || ''; },
+        setProperty(k, v) { styleProps.set(k, String(v)); this[k] = String(v); },
+        removeProperty(k) { styleProps.delete(k); delete this[k]; },
+      };
+      const el = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        parentNode: null,
+        get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; },
+        children,
+        childNodes: children,
+        get firstChild() { return children[0] || null; },
+        get firstElementChild() { return children[0] || null; },
+        get lastElementChild() { return children[children.length - 1] || null; },
+        get isConnected() {
+          let c = this;
+          while (c) {
+            if (c === doc || c === html) return true;
+            c = c.parentNode || c.host || null;
+          }
+          return false;
+        },
+        hidden: false,
+        disabled: false,
+        style: styleObj,
+        _text: '',
+        _rect: rect || { left: 20, top: 400, width: 620, height: 96, right: 640, bottom: 496 },
+        offsetHeight: 48,
+        clientWidth: rect?.width ?? 620,
+        clientHeight: rect?.height ?? 96,
+        get textContent() { return children.length ? children.map((c) => c.textContent).join('') : this._text; },
+        set textContent(v) { this._text = String(v ?? ''); children.length = 0; },
+        get className() { return attrMap.get('class') || ''; },
+        set className(v) { attrMap.set('class', String(v || '')); },
+        get id() { return attrMap.get('id') || ''; },
+        set id(v) { if (v) attrMap.set('id', String(v)); else attrMap.delete('id'); },
+        classList: {
+          contains: (c) => (attrMap.get('class') || '').split(/\s+/).includes(c),
+          add: (...cs) => {
+            const s = new Set((attrMap.get('class') || '').split(/\s+/).filter(Boolean));
+            cs.forEach((c) => { s.add(c); });
+            attrMap.set('class', [...s].join(' '));
+          },
+          remove: (...cs) => {
+            const s = new Set((attrMap.get('class') || '').split(/\s+/).filter(Boolean));
+            cs.forEach((c) => { s.delete(c); });
+            attrMap.set('class', [...s].join(' '));
+          },
+        },
+        setAttribute(k, v) { attrMap.set(k, String(v)); },
+        getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+        hasAttribute(k) { return attrMap.has(k); },
+        removeAttribute(k) { attrMap.delete(k); },
+        appendChild(c) {
+          if (c.parentNode) c.remove();
+          c.parentNode = this;
+          children.push(c);
+          return c;
+        },
+        insertBefore(c, ref) {
+          if (c.parentNode) c.remove();
+          c.parentNode = this;
+          const idx = ref ? children.indexOf(ref) : -1;
+          if (idx >= 0) children.splice(idx, 0, c);
+          else children.push(c);
+          return c;
+        },
+        removeChild(c) {
+          const i = children.indexOf(c);
+          if (i >= 0) { children.splice(i, 1); c.parentNode = null; }
+          return c;
+        },
+        replaceChildren() {
+          while (children.length) { const c = children.pop(); c.parentNode = null; }
+        },
+        remove() {
+          if (!this.parentNode) return;
+          const i = this.parentNode.children.indexOf(this);
+          if (i >= 0) this.parentNode.children.splice(i, 1);
+          this.parentNode = null;
+        },
+        contains(other) {
+          for (let c = other; c; c = c.parentNode) if (c === this) return true;
+          return false;
+        },
+        matches(sel) {
+          return sel.split(',').map((s) => s.trim()).filter(Boolean).some((part) => {
+            const toks = part.split(/\s+/);
+            if (!matchSimple(this, toks[toks.length - 1])) return false;
+            if (toks.length === 1) return true;
+            let p = this.parentElement;
+            let idx = toks.length - 2;
+            while (p && idx >= 0) {
+              if (matchSimple(p, toks[idx])) idx -= 1;
+              p = p.parentElement;
+            }
+            return idx < 0;
+          });
+        },
+        closest(sel) {
+          for (let c = this; c && c.nodeType === 1; c = c.parentElement) if (c.matches(sel)) return c;
+          return null;
+        },
+        querySelectorAll(sel) {
+          const res = [];
+          const walk = (n) => {
+            for (const c of n.children) {
+              if (c.matches(sel)) res.push(c);
+              walk(c);
+            }
+          };
+          walk(this);
+          return res;
+        },
+        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+        getElementById(id) {
+          const target = String(id);
+          const find = (n) => {
+            for (const c of n.children) {
+              if (c.id === target) return c;
+              const hit = find(c);
+              if (hit) return hit;
+            }
+            return null;
+          };
+          return find(this);
+        },
+        getBoundingClientRect() { return this._rect; },
+        get ownerDocument() { return doc; },
+        dataset: {},
+        getContext: tag.toLowerCase() === 'canvas'
+          ? () => ({
+              clearRect() {}, save() {}, restore() {}, fillRect() {}, setTransform() {},
+              translate() {}, scale() {}, rotate() {}, beginPath() {}, arc() {}, fill() {},
+              stroke() {}, moveTo() {}, lineTo() {}, drawImage() {},
+            })
+          : undefined,
+        focus() { doc.activeElement = this; },
+        addEventListener(t, fn) { addL(elListeners, t, fn); },
+        removeEventListener(t, fn) { remL(elListeners, t, fn); },
+        dispatchEvent(ev) { emitL(elListeners, ev.type, { ...ev, target: ev.target || this }); },
+      };
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'text') el.textContent = v;
+        else el.setAttribute(k, v);
+      }
+      return el;
+    }
+
+    const html = mkEl('html');
+    const head = mkEl('head');
+    const body = mkEl('body');
+    html.appendChild(head);
+    html.appendChild(body);
+
+    const mql = {
+      matches: reducedMatches,
+      media: '(prefers-reduced-motion: reduce)',
+      addEventListener(type, fn) { if (type === 'change') mqListeners.add(fn); },
+      removeEventListener(type, fn) { if (type === 'change') mqListeners.delete(fn); },
+      emitChange(nextVal) {
+        this.matches = !!nextVal;
+        for (const fn of [...mqListeners]) fn({ matches: this.matches });
+      },
+    };
+
+    const moInstances = [];
+    class MockMutationObserver {
+      constructor(cb) { this.cb = cb; this.target = null; this.disconnected = false; moInstances.push(this); }
+      observe(target, opts) { this.target = target; this.opts = opts; }
+      disconnect() { this.disconnected = true; }
+      takeRecords() { return []; }
+      trigger(records) { if (!this.disconnected) this.cb(records); }
+    }
+
+    const win = {
+      location: { pathname: '/c/11111111-1111-1111-1111-111111111111' },
+      navigator: { language: 'zh-CN' },
+      devicePixelRatio: 1,
+      performance: { now: () => nowMs },
+      requestAnimationFrame: (fn) => { fn(nowMs + 16); return 1; },
+      cancelAnimationFrame() {},
+      setTimeout(fn, ms = 0) {
+        const id = timerSeq++;
+        timers.set(id, { fn, runAt: nowMs + Math.max(0, Number(ms) || 0) });
+        return id;
+      },
+      clearTimeout(id) { timers.delete(id); },
+      setInterval: () => 1,
+      clearInterval() {},
+      matchMedia: (q) => (String(q).includes('prefers-reduced-motion') ? mql : { matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'relative' }),
+      Event: class { constructor(t) { this.type = t; } },
+      MutationObserver: MockMutationObserver,
+      ResizeObserver: class { observe() {} disconnect() {} },
+      addEventListener: (t, fn, opts) => addL(winListeners, t, fn, opts),
+      removeEventListener: (t, fn) => remL(winListeners, t, fn),
+      Map, Set, WeakMap, WeakSet, Array, Object, Math, Number, String, Boolean, Date, Promise, RegExp, JSON, Proxy,
+    };
+
+    const doc = {
+      hidden: false,
+      defaultView: win,
+      documentElement: html,
+      head,
+      body,
+      activeElement: body,
+      hasFocus: () => true,
+      createElement: (t) => mkEl(t),
+      createElementNS: (_ns, t) => mkEl(t),
+      querySelector: (s) => html.querySelector(s),
+      querySelectorAll: (s) => html.querySelectorAll(s),
+      getElementById: (id) => html.getElementById(id),
+      contains: (n) => html.contains(n),
+      addEventListener: (t, fn, opts) => addL(docListeners, t, fn, opts),
+      removeEventListener: (t, fn) => remL(docListeners, t, fn),
+      dispatch: (t, ev) => emitL(docListeners, t, ev),
+    };
+
+    win.document = doc;
+    win.window = win;
+    win.globalThis = win;
+
+    function advanceTimers(deltaMs) {
+      const target = nowMs + deltaMs;
+      while (true) {
+        let nextId = null;
+        let nextRec = null;
+        for (const [id, rec] of timers.entries()) {
+          if (rec.runAt <= target && (!nextRec || rec.runAt < nextRec.runAt)) {
+            nextId = id;
+            nextRec = rec;
+          }
+        }
+        if (!nextRec) break;
+        timers.delete(nextId);
+        nowMs = nextRec.runAt;
+        nextRec.fn();
+      }
+      nowMs = target;
+    }
+
+    return {
+      win, doc, html, head, body, mkEl, mql, timers, moInstances,
+      advanceTimers,
+      dispatchWin: (t, ev) => emitL(winListeners, t, ev),
+    };
+  }
+
+  function buildConversationPane(mkEl, parent, opts = {}) {
+    const {
+      cid = '11111111-1111-1111-1111-111111111111',
+      isSidePanel = false,
+      isMainBody = false,
+      tilingPane = null,
+      rect = { left: 40, top: 520, width: 620, height: 96, right: 660, bottom: 616 },
+    } = opts;
+
+    let container = parent;
+    if (tilingPane != null) {
+      const tp = mkEl('div', { 'data-tiling-pane': String(tilingPane) });
+      parent.appendChild(tp);
+      container = tp;
+    }
+    if (isMainBody) {
+      const mb = mkEl('div', { 'data-main-content-body': 'true' });
+      container.appendChild(mb);
+      container = mb;
+    }
+    if (isSidePanel) {
+      const sp = mkEl('aside', { 'data-side-panel-body': 'true', 'data-side-panel-focus-scope': 'true', class: 'agent-side-panel' });
+      container.appendChild(sp);
+      container = sp;
+    }
+
+    const cv = mkEl('div', { 'data-testid': 'conversation-view', 'data-cascade-id': cid });
+    const header = mkEl('header', { class: 'pane-header', text: 'Session Title' });
+    const viewport = mkEl('div', { 'data-testid': 'autoscroll-viewport' });
+    const msgPara = mkEl('p', { class: 'message-body', text: 'Assistant message content' });
+    const thinkingBtn = mkEl('button', { 'data-testid': 'thinking-collapsible-trigger', text: 'Thought for 4s' });
+    const pre = mkEl('pre');
+    const codeCopyBtn = mkEl('button', { 'aria-label': 'Copy code', text: 'Copy' });
+    pre.appendChild(codeCopyBtn);
+    viewport.appendChild(msgPara);
+    viewport.appendChild(thinkingBtn);
+    viewport.appendChild(pre);
+
+    const boxAttrs = { 'data-testid': 'agent-input-box' };
+    if (isSidePanel) boxAttrs.id = 'antigravity.agentSidePanelInputBox';
+    const box = mkEl('div', boxAttrs, rect);
+    const card = mkEl('div', { class: 'surface-composer-card' }, rect);
+    const editor = mkEl('div', { contenteditable: 'true', 'data-lexical-editor': 'true', role: 'textbox' });
+    const textarea = mkEl('textarea', { class: 'composer-textarea' });
+    const sendBtn = mkEl('button', { 'data-testid': 'input-send-button', text: 'Send' });
+    card.appendChild(editor);
+    card.appendChild(textarea);
+    card.appendChild(sendBtn);
+    box.appendChild(card);
+
+    cv.appendChild(header);
+    cv.appendChild(viewport);
+    cv.appendChild(box);
+    container.appendChild(cv);
+
+    return { container, cv, header, viewport, msgPara, thinkingBtn, codeCopyBtn, box, card, editor, textarea, sendBtn };
+  }
+
+  function buildMockStage(mkEl, { species = ['cat', 'clawd', 'dragon', 'whale'], withMinis = true } = {}) {
+    const stage = mkEl('div', { class: 'ag-cs-crab ag-cs-dual-stage', 'data-mascot-stage': 'true' });
+    const miniPile = mkEl('div', { class: 'ag-v2-mini-pile' });
+    const minis = [];
+    if (withMinis) {
+      ['cowboy', 'shades', 'wizard'].forEach((id, idx) => {
+        const mc = mkEl('canvas', { class: 'ag-v2-mini-crab-canvas' });
+        mc.dataset.miniCrab = id;
+        mc.style.transform = `translate3d(${14 + idx * 36}px, 0px, 0)`;
+        miniPile.appendChild(mc);
+        minis.push(mc);
+      });
+    }
+    stage.appendChild(miniPile);
+    const actors = [];
+    for (const id of species) {
+      const actor = mkEl('div', { class: 'ag-v2-mascot-actor', 'data-mascot-id': id });
+      const canvas = mkEl('canvas', { class: 'ag-v2-mascot-canvas' });
+      actor.appendChild(canvas);
+      stage.appendChild(actor);
+      actors.push({ id, actor, canvas });
+    }
+    const prop = mkEl('canvas', { class: 'ag-v2-habitat-prop' });
+    stage.appendChild(prop);
+    return { stage, miniPile, minis, actors, prop };
+  }
+
+  test('1) Single main session preserves native experience: clicking anywhere in main conversation keeps/selects mascot', () => {
+    const env = createMockEnv();
+    const main = buildConversationPane(env.mkEl, env.body, { isMainBody: true });
+    const cards = [main.card];
+
+    for (const target of [main.msgPara, main.viewport, main.thinkingBtn, main.codeCopyBtn, main.header, main.editor]) {
+      const dec = hopMod.shouldTransferMascotFocus({ target, targetCard: main.card, currentCard: main.card, cards, doc: env.doc });
+      assert.equal(dec.allow, true, `Single main pane must allow clicking ${target.tagName}`);
+      assert.equal(dec.reason, 'single-main-pane');
+    }
+    // Initial selection when currentCard is null
+    const initDec = hopMod.shouldTransferMascotFocus({ target: main.msgPara, targetCard: main.card, currentCard: null, cards, doc: env.doc });
+    assert.equal(initDec.allow, true);
+  });
+
+  test('2) Sidebar (agentSidePanel) & Multi-Pane Split strictly restrict non-primary mascot focus to composer input', () => {
+    const env = createMockEnv();
+    const auxSplit = env.mkEl('div', { 'data-testid': 'aux-pane-split' });
+    env.body.appendChild(auxSplit);
+
+    const mainPane = buildConversationPane(env.mkEl, auxSplit, {
+      cid: '11111111-1111-1111-1111-111111111111',
+      isMainBody: true,
+      tilingPane: 1,
+      rect: { left: 40, top: 520, width: 580, height: 96, right: 620, bottom: 616 },
+    });
+    const splitPane2 = buildConversationPane(env.mkEl, auxSplit, {
+      cid: '22222222-2222-2222-2222-222222222222',
+      tilingPane: 2,
+      rect: { left: 660, top: 520, width: 420, height: 96, right: 1080, bottom: 616 },
+    });
+    const sidePanel = buildConversationPane(env.mkEl, env.body, {
+      cid: '33333333-3333-3333-3333-333333333333',
+      isSidePanel: true,
+      rect: { left: 1100, top: 520, width: 320, height: 96, right: 1420, bottom: 616 },
+    });
+
+    const cards = [mainPane.card, splitPane2.card, sidePanel.card];
+
+    // Clicking sidebar message / scrollbar / thinking card / code copy button / header MUST NOT steal mascot
+    for (const nonInput of [sidePanel.msgPara, sidePanel.viewport, sidePanel.thinkingBtn, sidePanel.codeCopyBtn, sidePanel.header]) {
+      const dec = hopMod.shouldTransferMascotFocus({ target: nonInput, targetCard: sidePanel.card, currentCard: mainPane.card, cards, doc: env.doc });
+      assert.equal(dec.allow, false, `Sidebar non-input ${nonInput.tagName} must NOT steal mascot`);
+      assert.equal(dec.reason, 'sidebar-non-input');
+    }
+
+    // Clicking or focusing sidebar composer input / textarea / composer card DOES transfer mascot
+    for (const inputTarget of [sidePanel.editor, sidePanel.textarea, sidePanel.card, sidePanel.box, sidePanel.sendBtn]) {
+      const dec = hopMod.shouldTransferMascotFocus({ target: inputTarget, targetCard: sidePanel.card, currentCard: mainPane.card, cards, doc: env.doc });
+      assert.equal(dec.allow, true, `Sidebar composer target ${inputTarget.tagName} must transfer mascot`);
+      assert.equal(dec.transfer, true);
+      assert.equal(dec.reason, 'sidebar-composer-input');
+    }
+
+    // Secondary split pane (Pane 2, even inside non-sidebar tiling split) also blocks non-input clicks
+    const splitCards = [mainPane.card, splitPane2.card];
+    for (const nonInput of [splitPane2.msgPara, splitPane2.viewport, splitPane2.thinkingBtn, splitPane2.codeCopyBtn, splitPane2.header]) {
+      const dec = hopMod.shouldTransferMascotFocus({ target: nonInput, targetCard: splitPane2.card, currentCard: mainPane.card, cards: splitCards, doc: env.doc });
+      assert.equal(dec.allow, false, `Secondary split non-input ${nonInput.tagName} must NOT steal mascot`);
+    }
+    const splitInputDec = hopMod.shouldTransferMascotFocus({ target: splitPane2.editor, targetCard: splitPane2.card, currentCard: mainPane.card, cards: splitCards, doc: env.doc });
+    assert.equal(splitInputDec.allow, true);
+    assert.equal(splitInputDec.transfer, true);
+
+    // While sidebar/split is open, clicking MAIN session body still keeps/returns mascot to primary main session
+    const mainBodyFromSide = hopMod.shouldTransferMascotFocus({ target: mainPane.msgPara, targetCard: mainPane.card, currentCard: sidePanel.card, cards, doc: env.doc });
+    assert.equal(mainBodyFromSide.allow, true, 'Clicking main session body returns mascot to main session');
+    assert.equal(mainBodyFromSide.transfer, true);
+    assert.equal(mainBodyFromSide.reason, 'primary-main-body');
+
+    // Settings / modal overlay clicks are always ignored
+    const dlg = env.mkEl('div', { role: 'dialog' });
+    const dlgBtn = env.mkEl('button', { text: 'Close' });
+    dlg.appendChild(dlgBtn);
+    env.body.appendChild(dlg);
+    assert.equal(hopMod.shouldTransferMascotFocus({ target: dlgBtn, targetCard: sidePanel.card, currentCard: mainPane.card, cards, doc: env.doc }).allow, false);
+  });
+
+  test('3) Cross-pane two-phase physics transition (dive-flip-out -> hop-pop-in) covers all species, staggered minis & coordinates', () => {
+    const env = createMockEnv();
+    const paneA = buildConversationPane(env.mkEl, env.body, {
+      isMainBody: true,
+      rect: { left: 40, top: 520, width: 560, height: 96, right: 600, bottom: 616 },
+    });
+    const paneB = buildConversationPane(env.mkEl, env.body, {
+      isSidePanel: true,
+      rect: { left: 820, top: 500, width: 340, height: 96, right: 1160, bottom: 596 },
+    });
+    const { stage, minis, actors } = buildMockStage(env.mkEl, { species: ['cat', 'clawd', 'dragon', 'whale'], withMinis: true });
+    paneA.card.appendChild(stage);
+
+    let committedCount = 0;
+    let completedCount = 0;
+    const startRes = hopMod.runMascotHopTransition({
+      stageEl: stage,
+      fromAnchor: paneA.card,
+      toAnchor: paneB.card,
+      motionLevel: 'ultra',
+      doc: env.doc,
+      win: env.win,
+      onCommitAnchor: () => {
+        committedCount += 1;
+        paneB.card.appendChild(stage);
+        return true;
+      },
+      onComplete: () => { completedCount += 1; },
+    });
+
+    // Phase 1: dive-flip-out at source pane A
+    assert.equal(startRes.animated, true);
+    assert.equal(startRes.phase, 'dive-flip-out');
+    assert.equal(startRes.mode, 'full');
+    assert.equal(startRes.dir, 1, 'Jumping left->right uses positive flip direction (+1)');
+    assert.equal(startRes.fromRect.left, 40);
+    assert.equal(startRes.toRect.left, 820);
+    assert.equal(stage.parentElement, paneA.card, 'Stage remains anchored on Pane A during dive-flip-out');
+    assert.equal(stage.getAttribute('data-ag-mascot-hop'), 'dive-out');
+    assert.equal(stage.getAttribute('data-ag-mascot-hop-mode'), 'full');
+    assert.equal(stage.style.getPropertyValue('--ag-prism-hop-dir'), '1');
+    assert.ok(env.doc.getElementById(hopMod.STYLE_ID), 'Managed CSS style element must be injected');
+    assert.ok(env.doc.getElementById(hopMod.STYLE_ID).textContent.includes('@keyframes ag-prism-mascot-dive-out'));
+    assert.ok(env.doc.getElementById(hopMod.STYLE_ID).textContent.includes('@keyframes ag-prism-mascot-pop-in'));
+
+    // All 4 main species & 3 mini crabs get GPU-only stagger variables (35-55ms wave for minis, base translate preserved)
+    assert.equal(actors.length, 4);
+    assert.equal(actors[0].canvas.style.getPropertyValue('--ag-prism-hop-delay'), '0ms');
+    assert.equal(actors[1].canvas.style.getPropertyValue('--ag-prism-hop-delay'), '28ms');
+    const miniDelays = minis.map((m) => parseInt(m.style.getPropertyValue('--ag-prism-hop-delay'), 10));
+    assert.equal(miniDelays[1] - miniDelays[0], 42, 'Mini crabs stagger by 42ms (within 35-55ms wave range)');
+    assert.equal(miniDelays[2] - miniDelays[1], 42);
+    assert.equal(minis[0].style.getPropertyValue('--ag-prism-hop-bx'), '14px', 'Mini crab base X offset preserved');
+    assert.equal(minis[1].style.getPropertyValue('--ag-prism-hop-bx'), '50px');
+
+    // Re-invoking sync for the same active target B during dive-out reuses active animation without reset
+    const reused = hopMod.runMascotHopTransition({
+      stageEl: stage, fromAnchor: paneA.card, toAnchor: paneB.card, motionLevel: 'ultra', doc: env.doc, win: env.win,
+    });
+    assert.equal(reused.reused, true);
+    assert.equal(reused.gen, startRes.gen);
+
+    // Advance through Phase 1 (220ms + maxStagger 108ms = 328ms) -> commits anchor to Pane B & enters hop-pop-in
+    env.advanceTimers(330);
+    assert.equal(committedCount, 1);
+    assert.equal(stage.parentElement, paneB.card, 'Stage re-attaches to Pane B right before hop-pop-in');
+    assert.equal(hopMod.getTransitionState().phase, 'hop-pop-in');
+    assert.equal(stage.getAttribute('data-ag-mascot-hop'), 'pop-in');
+
+    // Advance through Phase 2 (280ms + 108ms = 388ms) -> settles cleanly at 0fps with 0 timers & 0 leftover attrs
+    env.advanceTimers(400);
+    assert.equal(completedCount, 1);
+    const finalState = hopMod.getTransitionState();
+    assert.equal(finalState.phase, 'idle');
+    assert.equal(finalState.active, false);
+    assert.equal(finalState.timersCount, 0, 'Zero timers left after animation completes (0fps sleep)');
+    assert.equal(env.timers.size, 0);
+    assert.equal(stage.hasAttribute('data-ag-mascot-hop'), false);
+    assert.equal(minis[0].style.getPropertyValue('--ag-prism-hop-bx'), '');
+
+    // Reverse direction B -> A uses dir = -1
+    const revRes = hopMod.runMascotHopTransition({
+      stageEl: stage, fromAnchor: paneB.card, toAnchor: paneA.card, motionLevel: 'standard', doc: env.doc, win: env.win,
+      onCommitAnchor: () => { paneA.card.appendChild(stage); return true; },
+    });
+    assert.equal(revRes.animated, true);
+    assert.equal(revRes.dir, -1, 'Jumping right->left flips in negative direction (-1)');
+    hopMod.dispose(env.doc);
+  });
+
+  test('4) Rapid multi-pane clicking increments transitionGen, cancels stale animations, handles reversal & leaves zero ghost artifacts', () => {
+    const env = createMockEnv();
+    const paneA = buildConversationPane(env.mkEl, env.body, { rect: { left: 20, top: 500, width: 400, height: 90, right: 420, bottom: 590 } });
+    const paneB = buildConversationPane(env.mkEl, env.body, { rect: { left: 460, top: 500, width: 400, height: 90, right: 860, bottom: 590 } });
+    const paneC = buildConversationPane(env.mkEl, env.body, { rect: { left: 900, top: 500, width: 400, height: 90, right: 1300, bottom: 590 } });
+    const { stage } = buildMockStage(env.mkEl, { species: ['cat', 'clawd'], withMinis: false });
+    paneA.card.appendChild(stage);
+
+    const commits = [];
+    const r1 = hopMod.runMascotHopTransition({
+      stageEl: stage, fromAnchor: paneA.card, toAnchor: paneB.card, motionLevel: 'ultra', doc: env.doc, win: env.win,
+      onCommitAnchor: () => { commits.push('B'); paneB.card.appendChild(stage); return true; },
+    });
+    env.advanceTimers(60);
+
+    // Rapid click C mid-dive -> supersedes gen1 cleanly
+    const r2 = hopMod.runMascotHopTransition({
+      stageEl: stage, fromAnchor: paneA.card, toAnchor: paneC.card, motionLevel: 'ultra', doc: env.doc, win: env.win,
+      onCommitAnchor: () => { commits.push('C'); paneC.card.appendChild(stage); return true; },
+    });
+    assert.ok(r2.gen > r1.gen, 'transitionGen must strictly increment on rapid retarget');
+    assert.equal(env.timers.size, 1, 'Stale Phase 1 timer from B must be cancelled immediately');
+
+    // Complete transition -> ONLY C commits, never B!
+    env.advanceTimers(800);
+    assert.deepEqual(commits, ['C'], 'Superseded Pane B commit must never fire');
+    assert.equal(stage.parentElement, paneC.card);
+    assert.equal(env.timers.size, 0);
+
+    // Mid-dive reversal back to current anchor C pops mascot right back up on C without stuck opacity
+    const r3 = hopMod.runMascotHopTransition({
+      stageEl: stage, fromAnchor: paneC.card, toAnchor: paneA.card, motionLevel: 'standard', doc: env.doc, win: env.win,
+      onCommitAnchor: () => { paneA.card.appendChild(stage); return true; },
+    });
+    env.advanceTimers(80);
+    const rBack = hopMod.runMascotHopTransition({
+      stageEl: stage, fromAnchor: paneC.card, toAnchor: paneC.card, motionLevel: 'standard', doc: env.doc, win: env.win,
+    });
+    assert.equal(rBack.animated, true);
+    assert.equal(rBack.reversed, true);
+    assert.equal(rBack.phase, 'hop-pop-in');
+    assert.ok(rBack.gen > r3.gen);
+    env.advanceTimers(500);
+    assert.equal(stage.parentElement, paneC.card);
+    assert.equal(stage.hasAttribute('data-ag-mascot-hop'), false);
+    assert.equal(env.timers.size, 0);
+    hopMod.dispose(env.doc);
+  });
+
+  test('5) Motion level & accessibility matrix: subtle / off / prefers-reduced-motion / data-ag-cs-ignore-rm="1" (incl. dual-mascot-rig contract)', () => {
+    const env = createMockEnv({ reducedMatches: true });
+    const paneA = buildConversationPane(env.mkEl, env.body, { rect: { left: 20, top: 500, width: 400, height: 90, right: 420, bottom: 590 } });
+    const paneB = buildConversationPane(env.mkEl, env.body, { rect: { left: 520, top: 500, width: 400, height: 90, right: 920, bottom: 590 } });
+    const { stage } = buildMockStage(env.mkEl);
+    paneA.card.appendChild(stage);
+
+    // System prefers-reduced-motion: reduce (without ignore-rm) -> 0 animation instant switch
+    assert.equal(hopMod.isReducedMotionActive({ win: env.win, doc: env.doc, motionLevel: 'standard' }), true);
+    const rmOff = hopMod.runMascotHopTransition({ stageEl: stage, fromAnchor: paneA.card, toAnchor: paneB.card, motionLevel: 'standard', doc: env.doc, win: env.win });
+    assert.equal(rmOff.animated, false);
+    assert.equal(rmOff.reason, 'motion-disabled');
+
+    // Set Issue #101 contract data-ag-cs-ignore-rm="1" -> ignores system reduced-motion & runs subtle/full animations!
+    env.html.setAttribute('data-ag-cs-ignore-rm', '1');
+    assert.equal(hopMod.isReducedMotionActive({ win: env.win, doc: env.doc, motionLevel: 'standard' }), false);
+
+    // Subtle mode: shortened restrained profile (140ms dive + 170ms pop)
+    const subProf = hopMod.resolveHopMotionProfile({ win: env.win, doc: env.doc, motionLevel: 'subtle' });
+    assert.equal(subProf.mode, 'subtle');
+    assert.equal(subProf.diveMs, 140);
+    assert.equal(subProf.popMs, 170);
+    const subRes = hopMod.runMascotHopTransition({
+      stageEl: stage, fromAnchor: paneA.card, toAnchor: paneB.card, motionLevel: 'subtle', doc: env.doc, win: env.win,
+      onCommitAnchor: () => { paneB.card.appendChild(stage); return true; },
+    });
+    assert.equal(subRes.animated, true);
+    assert.equal(subRes.mode, 'subtle');
+    assert.equal(stage.getAttribute('data-ag-mascot-hop-mode'), 'subtle');
+    env.advanceTimers(500);
+    assert.equal(stage.parentElement, paneB.card);
+
+    // motionLevel === 'off' ALWAYS disables animations even when data-ag-cs-ignore-rm="1" is set!
+    assert.equal(hopMod.isReducedMotionActive({ win: env.win, doc: env.doc, motionLevel: 'off' }), true);
+    const offRes = hopMod.runMascotHopTransition({ stageEl: stage, fromAnchor: paneB.card, toAnchor: paneA.card, motionLevel: 'off', doc: env.doc, win: env.win });
+    assert.equal(offRes.animated, false);
+
+    // Verify dual-mascot-rig.js unified prefers-reduced-motion + data-ag-cs-ignore-rm="1" contract (mount + mq change + MO attr toggle)
+    const rigMod = require(path.join(ROOT, 'src/frontend/dual-mascot-rig.js'));
+    const rigHost = env.mkEl('div', { class: 'ag-cs-crab ag-cs-dual-stage' });
+    paneA.card.appendChild(rigHost);
+
+    // With data-ag-cs-ignore-rm="1" and system reducedMatches=true -> rig reducedMotion must be false
+    const rigInst = rigMod.mountDualMascotStage(rigHost, { mascot: 'crab' });
+    assert.equal(rigInst.getLayoutSnapshot().reducedMotion, false, 'dual-mascot-rig honors data-ag-cs-ignore-rm="1" on initial mount');
+
+    // System matchMedia change event while ignore-rm="1" -> remains false
+    env.mql.emitChange(true);
+    assert.equal(rigInst.getLayoutSnapshot().reducedMotion, false, 'dual-mascot-rig honors data-ag-cs-ignore-rm="1" on matchMedia change');
+
+    // Remove ignore-rm -> MO refreshes reducedMotion to true
+    env.html.removeAttribute('data-ag-cs-ignore-rm');
+    for (const mo of env.moInstances) mo.trigger([{ attributeName: 'data-ag-cs-ignore-rm' }]);
+    assert.equal(rigInst.getLayoutSnapshot().reducedMotion, true, 'Removing data-ag-cs-ignore-rm restores system prefers-reduced-motion');
+
+    // Re-enable ignore-rm + set data-ag-cs-motion="off" -> motionLevel off still wins (true)
+    env.html.setAttribute('data-ag-cs-ignore-rm', '1');
+    env.html.setAttribute('data-ag-cs-motion', 'off');
+    for (const mo of env.moInstances) mo.trigger([{ attributeName: 'data-ag-cs-motion' }]);
+    assert.equal(rigInst.getLayoutSnapshot().reducedMotion, true, 'data-ag-cs-motion="off" always takes precedence over ignore-rm');
+
+    rigInst.dispose();
+    hopMod.dispose(env.doc);
+  });
+
+  test('6) End-to-end ui-runtime + Ch10 mascot wiring, complete dispose/teardown & packaging coverage', () => {
+    // Verify Ch10 registry + bundle compilation prepends mascot-hop-transition.js & stays within 128 KB budget
+    const chMascot = cdp.findChannel('mascot');
+    assert.ok(chMascot);
+    assert.deepEqual([...chMascot.files], ['src/runtime/mascot-hop-transition.js', 'src/frontend/dual-mascot-rig.js']);
+    assert.equal(cdp.buildMascotChannelExpression({ ...cdp.DEFAULT_CONFIG, mascot: 'off' }, { noDiskCache: true }), '');
+    const ch10Expr = cdp.buildMascotChannelExpression({ ...cdp.DEFAULT_CONFIG, mascot: 'crab' }, { noDiskCache: true });
+    assert.ok(ch10Expr.includes('__agPrismMascotHop'), 'Ch10 compiled expression must prepend mascot-hop-transition.js');
+    assert.ok(Buffer.byteLength(ch10Expr, 'utf8') < 131072, 'Ch10 mascot channel must stay < 131,072 B');
+
+    // Verify packaging scripts auto-include src/runtime/mascot-hop-transition.js
+    const nativeEntries = new Set(collectNativePluginEntries().map((e) => e.name));
+    assert.ok(nativeEntries.has('native-plugin/src/runtime/mascot-hop-transition.js'), 'build-common native-plugin must include mascot-hop-transition.js');
+    const linuxEntries = new Set(collectLinuxPortableEntries().map((e) => e.name));
+    assert.ok(linuxEntries.has('obsidian-prism-linux/native-plugin/src/runtime/mascot-hop-transition.js'), 'build-linux portable archive must include mascot-hop-transition.js');
+
+    // Full ui-runtime + mascot-hop-transition integration test
+    const env = createMockEnv({ reducedMatches: false });
+    const mainPane = buildConversationPane(env.mkEl, env.body, {
+      cid: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      isMainBody: true,
+      rect: { left: 40, top: 520, width: 580, height: 96, right: 620, bottom: 616 },
+    });
+    const sidePanel = buildConversationPane(env.mkEl, env.body, {
+      cid: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+      isSidePanel: true,
+      rect: { left: 960, top: 520, width: 340, height: 96, right: 1300, bottom: 616 },
+    });
+
+    const uiMainFactory = require(path.join(ROOT, 'src/frontend/ui-runtime.js'));
+    const i18nCore = require(path.join(ROOT, 'src/frontend/i18n-core.js'));
+    const i18nLocales = require(path.join(ROOT, 'src/frontend/i18n-locales.js'));
+    const hopSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'mascot-hop-transition.js'), 'utf8');
+
+    const sb = env.win;
+    sb.__agPrismI18nCore = i18nCore;
+    sb.__agPrismI18nLocales = i18nLocales;
+    sb.__agDualMascotRig = {
+      mountDualMascotStage(rootEl) {
+        const a = env.mkEl('div', { class: 'ag-v2-mascot-actor' });
+        a.appendChild(env.mkEl('canvas', { class: 'ag-v2-mascot-canvas' }));
+        rootEl.appendChild(a);
+        return { setState() {}, syncPowerState() {}, notify() {}, dispose() {} };
+      },
+    };
+    vm.runInNewContext(hopSrc, sb);
+    vm.runInNewContext(
+      `(${uiMainFactory.toString()})(${JSON.stringify({ ...cdp.DEFAULT_CONFIG, mascot: 'crab', motionLevel: 'ultra', smoothCaret: false })}, { version: '1.0.8-beta.3', codeHash: 'hop-e2e' });`,
+      sb
+    );
+    const api = sb.__agPrism;
+
+    // Starts on main pane
+    assert.ok(mainPane.card.querySelector('.ag-cs-crab'), 'Mascot mounts on primary main pane initially');
+    assert.equal(sidePanel.card.querySelector('.ag-cs-crab'), null);
+
+    // Clicking sidebar message body / thinking trigger / copy button / header MUST NOT move mascot
+    for (const el of [sidePanel.msgPara, sidePanel.thinkingBtn, sidePanel.codeCopyBtn, sidePanel.header]) {
+      env.doc.dispatch('pointerdown', { target: el });
+      api.sync();
+      assert.ok(mainPane.card.querySelector('.ag-cs-crab'), `Sidebar non-input click on ${el.tagName} must keep mascot on main pane`);
+      assert.equal(sidePanel.card.querySelector('.ag-cs-crab'), null);
+    }
+
+    // Clicking sidebar composer editor triggers dive-flip-out -> hop-pop-in transition to sidebar!
+    env.doc.dispatch('pointerdown', { target: sidePanel.editor });
+    api.sync();
+    const stageEl = env.doc.querySelector('.ag-cs-crab');
+    assert.equal(stageEl.parentElement, mainPane.card, 'During dive-flip-out, stage stays on main pane');
+    assert.equal(stageEl.getAttribute('data-ag-mascot-hop'), 'dive-out');
+
+    env.advanceTimers(260);
+    assert.equal(stageEl.parentElement, sidePanel.card, 'After dive-flip-out, stage commits to sidebar composer card');
+    assert.equal(stageEl.getAttribute('data-ag-mascot-hop'), 'pop-in');
+
+    env.advanceTimers(320);
+    assert.equal(stageEl.hasAttribute('data-ag-mascot-hop'), false, 'Pop-in completes and cleans transition attributes');
+    assert.equal(sb.__agPrismMascotHop.getTransitionState().active, false);
+
+    // Teardown via MASCOT_REMOVE_EXPRESSION & REMOVE_EXPRESSION leaves zero styles, layers, timers, or globals
+    assert.ok(env.doc.getElementById('ag-prism-mascot-hop-style'));
+    vm.runInNewContext(cdp.MASCOT_REMOVE_EXPRESSION, sb);
+    assert.equal(env.doc.getElementById('ag-prism-mascot-hop-style'), null, 'MASCOT_REMOVE_EXPRESSION must remove #ag-prism-mascot-hop-style');
+    assert.equal(sb.__agPrismMascotHop, undefined, 'MASCOT_REMOVE_EXPRESSION must delete __agPrismMascotHop');
+
+    // Re-inject hop style & test full REMOVE_EXPRESSION
+    vm.runInNewContext(hopSrc, sb);
+    sb.__agPrismMascotHop.ensureStyle(env.doc);
+    const ghostLayer = env.mkEl('div', { class: 'ag-prism-mascot-hop-layer' });
+    env.body.appendChild(ghostLayer);
+    vm.runInNewContext(cdp.REMOVE_EXPRESSION, sb);
+    assert.equal(env.doc.getElementById('ag-prism-mascot-hop-style'), null, 'REMOVE_EXPRESSION must remove #ag-prism-mascot-hop-style');
+    assert.equal(env.doc.querySelector('.ag-prism-mascot-hop-layer'), null, 'REMOVE_EXPRESSION must remove any hop layers');
+    assert.equal(sb.__agPrismMascotHop, undefined, 'REMOVE_EXPRESSION must delete __agPrismMascotHop');
+    assert.equal(env.timers.size, 0);
+  });
+
+  test('7) Real Antigravity Split View DOM ([data-main-content-body] > [data-split-panes] > [data-tiling-pane] x2): pane 2 non-input never steals mascot, composer triggers hop', () => {
+    const env = createMockEnv({ reducedMatches: false });
+    const mainBody = env.mkEl('div', { 'data-main-content-body': 'true' });
+    const splitPanes = env.mkEl('div', { 'data-split-panes': 'true' });
+    mainBody.appendChild(splitPanes);
+    env.body.appendChild(mainBody);
+
+    const pane1 = buildConversationPane(env.mkEl, splitPanes, {
+      cid: '11111111-aaaa-1111-1111-111111111111',
+      tilingPane: 1,
+      rect: { left: 40, top: 520, width: 540, height: 96, right: 580, bottom: 616 },
+    });
+    const pane2 = buildConversationPane(env.mkEl, splitPanes, {
+      cid: '22222222-bbbb-2222-2222-222222222222',
+      tilingPane: 2,
+      rect: { left: 620, top: 520, width: 540, height: 96, right: 1160, bottom: 616 },
+    });
+    const cards = [pane1.card, pane2.card];
+
+    // Both panes sit under [data-main-content-body], yet ONLY pane 1 is primary
+    assert.equal(hopMod.isMainPrimaryCard(pane1.card, cards), true, 'First tiling pane under [data-main-content-body] is primary');
+    assert.equal(hopMod.isMainPrimaryCard(pane2.card, cards), false, 'Second tiling pane under [data-main-content-body] must NOT be treated as primary');
+
+    // Clicking pane 1 body keeps/focuses mascot
+    for (const el of [pane1.msgPara, pane1.viewport, pane1.thinkingBtn, pane1.header]) {
+      const dec = hopMod.shouldTransferMascotFocus({ target: el, targetCard: pane1.card, currentCard: pane1.card, cards, doc: env.doc });
+      assert.equal(dec.allow, true, `Primary split pane 1 body (${el.tagName}) must keep mascot`);
+    }
+
+    // Clicking pane 2 body / code copy button / scrollbar viewport / thinking trigger / header MUST NOT steal mascot
+    for (const el of [pane2.msgPara, pane2.codeCopyBtn, pane2.viewport, pane2.thinkingBtn, pane2.header]) {
+      const dec = hopMod.shouldTransferMascotFocus({ target: el, targetCard: pane2.card, currentCard: pane1.card, cards, doc: env.doc });
+      assert.equal(dec.allow, false, `Split pane 2 non-input (${el.tagName}) must NOT steal mascot`);
+      assert.equal(dec.transfer, false);
+      assert.equal(dec.reason, 'split-non-input');
+    }
+
+    // Clicking pane 2 composer input triggers hop transfer
+    for (const el of [pane2.editor, pane2.textarea, pane2.card, pane2.sendBtn]) {
+      const dec = hopMod.shouldTransferMascotFocus({ target: el, targetCard: pane2.card, currentCard: pane1.card, cards, doc: env.doc });
+      assert.equal(dec.allow, true, `Split pane 2 composer (${el.tagName}) must trigger hop`);
+      assert.equal(dec.transfer, true);
+      assert.equal(dec.reason, 'split-composer-input');
+    }
+
+    // Clicking pane 1 body while mascot is on pane 2 recalls mascot to primary pane 1
+    const recallDec = hopMod.shouldTransferMascotFocus({ target: pane1.msgPara, targetCard: pane1.card, currentCard: pane2.card, cards, doc: env.doc });
+    assert.equal(recallDec.allow, true);
+    assert.equal(recallDec.transfer, true);
+    assert.equal(recallDec.reason, 'primary-main-body');
+
+    // End-to-end ui-runtime check on the real nested Split View DOM
+    const uiMainFactory = require(path.join(ROOT, 'src/frontend/ui-runtime.js'));
+    const i18nCore = require(path.join(ROOT, 'src/frontend/i18n-core.js'));
+    const i18nLocales = require(path.join(ROOT, 'src/frontend/i18n-locales.js'));
+    const hopSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'mascot-hop-transition.js'), 'utf8');
+
+    const sb = env.win;
+    sb.__agPrismI18nCore = i18nCore;
+    sb.__agPrismI18nLocales = i18nLocales;
+    sb.__agDualMascotRig = {
+      mountDualMascotStage(rootEl) {
+        const a = env.mkEl('div', { class: 'ag-v2-mascot-actor' });
+        a.appendChild(env.mkEl('canvas', { class: 'ag-v2-mascot-canvas' }));
+        rootEl.appendChild(a);
+        return { setState() {}, syncPowerState() {}, notify() {}, dispose() {} };
+      },
+    };
+    vm.runInNewContext(hopSrc, sb);
+    vm.runInNewContext(
+      `(${uiMainFactory.toString()})(${JSON.stringify({ ...cdp.DEFAULT_CONFIG, mascot: 'crab', motionLevel: 'ultra', smoothCaret: false })}, { version: '1.0.8-beta.4', codeHash: 'split-view-e2e' });`,
+      sb
+    );
+    const api = sb.__agPrism;
+
+    assert.ok(pane1.card.querySelector('.ag-cs-crab'), 'Mascot mounts on Split View pane 1 initially');
+    assert.equal(pane2.card.querySelector('.ag-cs-crab'), null);
+
+    // Clicking pane 2 body, code copy button & scrollbar viewport must NOT steal mascot
+    for (const el of [pane2.msgPara, pane2.codeCopyBtn, pane2.viewport]) {
+      env.doc.dispatch('pointerdown', { target: el });
+      api.sync();
+      assert.ok(pane1.card.querySelector('.ag-cs-crab'), `Pane 2 ${el.tagName} click must keep mascot on pane 1`);
+      assert.equal(pane2.card.querySelector('.ag-cs-crab'), null);
+    }
+
+    // Clicking pane 2 composer input triggers flip-dive hop transition to pane 2
+    env.doc.dispatch('pointerdown', { target: pane2.editor });
+    api.sync();
+    const stageEl = env.doc.querySelector('.ag-cs-crab');
+    assert.equal(stageEl.parentElement, pane1.card, 'During dive-out, stage stays anchored on pane 1');
+    assert.equal(stageEl.getAttribute('data-ag-mascot-hop'), 'dive-out');
+
+    env.advanceTimers(260);
+    assert.equal(stageEl.parentElement, pane2.card, 'After dive-out, stage commits to pane 2 composer');
+    assert.equal(stageEl.getAttribute('data-ag-mascot-hop'), 'pop-in');
+
+    env.advanceTimers(320);
+    assert.equal(stageEl.hasAttribute('data-ag-mascot-hop'), false);
+    vm.runInNewContext(cdp.REMOVE_EXPRESSION, sb);
+    assert.equal(env.timers.size, 0);
+  });
+
+  test('8) ask_question 问答卡与 side-question-panel 点击焦点转移 + 多 conversation-view 下 peek 与底边棱镜反射', () => {
+    const env = createMockEnv({ reducedMatches: false });
+    const mainBody = env.mkEl('div', { 'data-main-content-body': 'true' });
+    const splitPanes = env.mkEl('div', { 'data-split-panes': 'true' });
+    mainBody.appendChild(splitPanes);
+    env.body.appendChild(mainBody);
+
+    const pane1 = buildConversationPane(env.mkEl, splitPanes, {
+      cid: '33333333-aaaa-1111-1111-111111111111',
+      tilingPane: 1,
+      rect: { left: 40, top: 520, width: 540, height: 96, right: 580, bottom: 616 },
+    });
+    const pane2 = buildConversationPane(env.mkEl, splitPanes, {
+      cid: '44444444-bbbb-2222-2222-222222222222',
+      tilingPane: 2,
+      rect: { left: 620, top: 520, width: 540, height: 96, right: 1160, bottom: 616 },
+    });
+
+    // 在 pane2 中挂载 interaction-takeover-card 与 side-question-panel
+    const tkCard = env.mkEl('div', { class: 'agy-takeover-frame', 'data-testid': 'interaction-takeover-card' }, { left: 620, top: 360, width: 540, height: 140, right: 1160, bottom: 500 });
+    const tkOpt = env.mkEl('button', { 'data-testid': 'ask-question-option' }, { left: 632, top: 380, width: 500, height: 32, right: 1132, bottom: 412 });
+    tkCard.appendChild(tkOpt);
+    pane2.cv.insertBefore(tkCard, pane2.box);
+
+    const sideQ = env.mkEl('div', { 'data-testid': 'side-question-panel' }, { left: 620, top: 240, width: 540, height: 100, right: 1160, bottom: 340 });
+    const sideQBtn = env.mkEl('button', { type: 'button' }, { left: 632, top: 260, width: 120, height: 28, right: 752, bottom: 288 });
+    sideQ.appendChild(sideQBtn);
+    pane2.cv.insertBefore(sideQ, tkCard);
+
+    const cards = [pane1.card, pane2.card];
+
+    // 1) 同窗格问答卡与 side-question-panel 应纳入可转移焦点的 composer 关联区
+    assert.equal(hopMod.isComposerInputTarget(tkOpt, pane2.card), true, '同窗格 interaction-takeover-card 选项应视为 composer 关联区');
+    assert.equal(hopMod.isComposerInputTarget(sideQBtn, pane2.card), true, '同窗格 side-question-panel 按钮应视为 composer 关联区');
+    assert.equal(hopMod.isComposerInputTarget(tkOpt, pane1.card), false, '跨窗格问答卡不得误匹配其他窗格卡片');
+    assert.equal(hopMod.isComposerInputTarget(sideQBtn, pane1.card), false, '跨窗格 side-question-panel 不得误匹配其他窗格卡片');
+
+    const decTk = hopMod.shouldTransferMascotFocus({ target: tkOpt, targetCard: pane2.card, currentCard: pane1.card, cards, doc: env.doc });
+    assert.equal(decTk.allow, true, '点击次分屏问答选项卡必须允许转移桌宠焦点');
+    assert.equal(decTk.transfer, true);
+    assert.equal(decTk.reason, 'split-composer-input');
+
+    const decSq = hopMod.shouldTransferMascotFocus({ target: sideQBtn, targetCard: pane2.card, currentCard: pane1.card, cards, doc: env.doc });
+    assert.equal(decSq.allow, true, '点击次分屏 side-question-panel 必须允许转移桌宠焦点');
+    assert.equal(decSq.transfer, true);
+    assert.equal(decSq.reason, 'split-composer-input');
+
+    // 2) 端到端 ui-runtime 验证：多 conversation-view 场景点击 pane2 问答卡可切焦点并立刻 peek，且全局无归属 takeover 卡也不被多 CV 误跳过
+    const uiMainFactory = require(path.join(ROOT, 'src/frontend/ui-runtime.js'));
+    const i18nCore = require(path.join(ROOT, 'src/frontend/i18n-core.js'));
+    const i18nLocales = require(path.join(ROOT, 'src/frontend/i18n-locales.js'));
+    const hopSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'mascot-hop-transition.js'), 'utf8');
+
+    const sb = env.win;
+    sb.__agPrismI18nCore = i18nCore;
+    sb.__agPrismI18nLocales = i18nLocales;
+    let lastYieldMode = 'none';
+    sb.__agDualMascotRig = {
+      mountDualMascotStage(rootEl, initOpts) {
+        lastYieldMode = initOpts?.yieldMode || 'none';
+        const a = env.mkEl('div', { class: 'ag-v2-mascot-actor' });
+        a.appendChild(env.mkEl('canvas', { class: 'ag-v2-mascot-canvas' }));
+        rootEl.appendChild(a);
+        return {
+          setState(st) { if (st && st.yieldMode !== undefined) lastYieldMode = st.yieldMode; },
+          syncPowerState() {},
+          notify() {},
+          dispose() {},
+        };
+      },
+    };
+    vm.runInNewContext(hopSrc, sb);
+    vm.runInNewContext(
+      `(${uiMainFactory.toString()})(${JSON.stringify({ ...cdp.DEFAULT_CONFIG, mascot: 'crab', motionLevel: 'off', smoothCaret: false })}, { version: '1.0.8-beta.4', codeHash: 'ask-peek-e2e' });`,
+      sb
+    );
+    const api = sb.__agPrism;
+
+    // 初始焦点在 pane1，不因 pane2 的 takeover 误 peek
+    assert.ok(pane1.card.querySelector('.ag-cs-crab'), '初始主宠挂载在 pane1');
+    assert.equal(lastYieldMode, 'none', '非活跃 pane2 的 takeover 不应干扰 pane1');
+
+    // 点击 pane2 问答选项 -> 切换焦点到 pane2 并立即进入 peek，且问答卡挂 prism-box 与底边 reflect
+    env.doc.dispatch('pointerdown', { target: tkOpt });
+    api.sync();
+    assert.ok(pane2.card.querySelector('.ag-cs-crab'), '点击 pane2 问答卡后主宠应转移到 pane2');
+    assert.equal(lastYieldMode, 'peek', 'pane2 问答卡可见时主宠必须进入 peek');
+    assert.equal(tkCard.getAttribute('data-ag-cs-prism-box'), '1', '问答卡必须启用 prism-box');
+    assert.equal(tkCard.getAttribute('data-ag-cs-prism-reflect'), 'bottom', '问答卡必须启用底边环境棱镜反射');
+
+    // 切回 pane1 且移除 pane2 局部 takeover，挂载全局无 CV 归属的可见 takeover 卡 -> 多 conversation-view 下仍应触发 peek
+    tkCard.remove();
+    sideQ.remove();
+    env.doc.dispatch('pointerdown', { target: pane1.editor });
+    api.sync();
+    assert.equal(lastYieldMode, 'none');
+
+    const globalTk = env.mkEl('div', { class: 'agy-takeover-frame', 'data-testid': 'interaction-takeover-card' }, { left: 100, top: 320, width: 520, height: 120, right: 620, bottom: 440 });
+    env.body.appendChild(globalTk);
+    api.sync();
+    assert.equal(lastYieldMode, 'peek', '多 conversation-view 场景下全局可见非 subagent takeover 卡仍必须触发 peek');
+
+    vm.runInNewContext(cdp.REMOVE_EXPRESSION, sb);
+    assert.equal(env.timers.size, 0);
+  });
 });

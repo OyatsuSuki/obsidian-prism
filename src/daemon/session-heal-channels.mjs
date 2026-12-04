@@ -32,7 +32,7 @@ function hasProbeChannelResidue(spec, probe) {
   if (!probe || !spec?.probeKey) return false;
   if (probe[spec.probeKey]) return true;
   for (const extraKey of spec.probeExtraKeys || []) {
-    if (extraKey === 'hasOmniBridge' || extraKey === 'hasOmniServerMeta' || extraKey === 'hasSidebarBridge') continue;
+    if (extraKey === 'hasOmniBridge' || extraKey === 'hasOmniServerMeta') continue;
     if (extraKey === 'needsSettingsChannel' || extraKey === 'needsHomeStudioChannel') continue;
     if (probe[extraKey]) return true;
   }
@@ -44,7 +44,6 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
   let hostI18nMeta = null;
 
   for (const spec of CHANNEL_STATIC_SPECS) {
-    if (spec.injectMode === 'oopif-swarm') continue;
     const f = spec.fields;
     const id = spec.id;
 
@@ -77,20 +76,6 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
       continue;
     }
 
-    // Ch3 Sidebar Studio（结合 v2 安全校验）
-    if (id === 'sidebar') {
-      const enabled = orch.isChannelEnabled(spec, cfg);
-      const hasSafeOnDisk = enabled && orch.hasChannelFile(spec);
-      const needsHeal =
-        enabled &&
-        !isChannelInCooldown(entry, 'sidebar', now) &&
-        (!probe.hasSidebarBridge || (hasSafeOnDisk && !probe.hasSidebar));
-      const needsCleanup =
-        !enabled && Boolean(probe.hasSidebar || entry.sidebarScriptId || entry.sidebarMounted || entry.sidebarBindingAdded);
-      items.push({ spec, enabled, hasOnDisk: hasSafeOnDisk, needsHeal, needsCleanup, hashMismatch: false });
-      continue;
-    }
-
     // Ch4 Host I18n（含隔离世界扩展静音协同）
     if (id === 'hostI18n') {
       const enabled = orch.isChannelEnabled(spec, cfg);
@@ -99,7 +84,7 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
       const skippedSameSig = Boolean(entry.hostI18nSkippedByLiveCfg && entry.lastHostI18nSig === sig);
       const uncheckedIsoCtxs =
         expectedMode === 'off' && !entry.isolatedHostI18nPaused
-          ? orch.swarmManager.getMainFrameIsolatedContextIds(entry).filter((cid) => !entry.isolatedHostI18nNoExtCtxs?.has(cid))
+          ? orch.isolatedHostI18n.getMainFrameIsolatedContextIds(entry).filter((cid) => !entry.isolatedHostI18nNoExtCtxs?.has(cid))
           : [];
       const needsIsoSync = uncheckedIsoCtxs.length > 0 || (expectedMode !== 'off' && Boolean(entry.isolatedHostI18nPaused));
       const curExpr = orch.getChannelExpr('hostI18n');
@@ -119,8 +104,8 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
       continue;
     }
 
-    // 通用表驱动通道：Ch5 thought / Ch6 inlineDiff / Ch7 wallpaper / Ch8 periodicPicker /
-    // Ch10 mascot / Ch11 suggester / Ch12 homeStudio / Ch13~Ch17 runtime & addons
+    // 通用表驱动通道：Ch5 thought / Ch6 inlineDiff / Ch7 wallpaper /
+    // Ch10 mascot / Ch11 suggester / Ch12 homeStudio / Ch13~Ch15 runtime
     const cfgEnabled = orch.isChannelEnabled(spec, cfg);
     const hasFile = orch.hasChannelFile(spec);
     const exprNow = orch.getChannelExpr(id);
@@ -200,7 +185,7 @@ export async function healSecondaryChannels(orch, entry, cfg, probe, plan, { aft
           healed = true;
           let isoHealRes = null;
           if (hm.expectedMode === 'off') {
-            isoHealRes = await orch.swarmManager.syncIsolatedHostI18n(entry, true, { skipNoExt: true });
+            isoHealRes = await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, true, { skipNoExt: true });
           }
           let evaluatedFresh = false;
           if (
@@ -235,24 +220,24 @@ export async function healSecondaryChannels(orch, entry, cfg, probe, plan, { aft
             }
           }
           if (hm.expectedMode === 'off' && isoHealRes && isoHealRes.newlyPaused && !evaluatedFresh) {
-            await orch.swarmManager.forceMainWorldHostI18nOffRescan(entry);
+            await orch.isolatedHostI18n.forceMainWorldHostI18nOffRescan(entry);
           } else if (hm.expectedMode !== 'off' && entry.isolatedHostI18nPaused) {
-            await orch.swarmManager.syncIsolatedHostI18n(entry, false);
+            await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, false);
           }
         }
       } else if (item.needsCleanup) {
         healed = true;
         await orch.cleanupChannelOnEntry(entry, spec, { timeoutMs: 3500 });
-        if (entry.isolatedHostI18nPaused) await orch.swarmManager.syncIsolatedHostI18n(entry, false);
+        if (entry.isolatedHostI18nPaused) await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, false);
       } else if (afterCh1Heal && hm.expectedMode !== 'off' && entry.isolatedHostI18nPaused) {
-        await orch.swarmManager.syncIsolatedHostI18n(entry, false);
+        await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, false);
       }
       continue;
     }
 
-    // 3) 全部其余 13 条标准持久通道（Ch2/3/5/6/7/8/10/11/12/13/14/15/16）统一表驱动自愈与卸载！
+    // 3) 全部其余标准持久通道（Ch2/5/6/7/10/11/12/13/14/15）统一表驱动自愈与卸载！
     const shouldMount = afterCh1Heal
-      ? item.enabled && item.hasOnDisk && (spec.tier === 'runtime' || id === 'omni' || id === 'sidebar' || id === 'thought' || spec.tracksSkippedNonHost || item.needsHeal)
+      ? item.enabled && item.hasOnDisk && (spec.tier === 'runtime' || id === 'omni' || id === 'thought' || spec.tracksSkippedNonHost || item.needsHeal)
       : item.enabled && item.needsHeal;
 
     if (shouldMount) {
@@ -266,7 +251,7 @@ export async function healSecondaryChannels(orch, entry, cfg, probe, plan, { aft
       });
     } else if (!item.enabled && item.needsCleanup) {
       healed = true;
-      await orch.cleanupChannelOnEntry(entry, spec, { forceSidebarCleanup: id === 'sidebar', timeoutMs: 3500 });
+      await orch.cleanupChannelOnEntry(entry, spec, { timeoutMs: 3500 });
     }
   }
 

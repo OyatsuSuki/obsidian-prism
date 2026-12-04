@@ -48,16 +48,13 @@ function createManifest() {
     version: cdp.PLUGIN_VERSION,
     styleId: cdp.STYLE_ID,
     settingBinding: cdp.SETTING_BINDING,
-    sidebarBinding: cdp.SIDEBAR_BINDING,
     inlineDiffBinding: cdp.INLINE_DIFF_BINDING,
     wallpaperBinding: cdp.WALLPAPER_BINDING,
     suggesterBinding: cdp.SUGGESTER_BINDING,
-    partitionsBinding: cdp.PARTITIONS_BINDING,
     parts: [...cdp.RUNTIME_PARTS],
     defaultConfig: cdp.DEFAULT_CONFIG,
     validators: VALIDATORS,
     removeExpression: cdp.REMOVE_EXPRESSION,
-    swarmI18nRemoveExpression: cdp.SWARM_I18N_REMOVE_EXPRESSION,
   };
 }
 
@@ -166,13 +163,12 @@ function renderPrismIconPng(size) {
   return encodePngRgba(size, size, rgba);
 }
 
-function collectOptionalSidebarTopEntries() { return collectRegistryChannelFiles('sidebar'); }
 function collectOptionalThoughtTopEntries() { return collectRegistryChannelFiles('thought'); }
 function collectOptionalInlineDiffTopEntries() { return collectRegistryChannelFiles('inlineDiff'); }
 function collectOptionalWallpaperTopEntries() { return collectRegistryChannelFiles('wallpaper'); }
 function collectOptionalSuggesterTopEntries() { return collectRegistryChannelFiles('suggester'); }
 
-// 打包期复用 cdp.CHANNEL_REGISTRY 静态预编译 Ch13-Ch16 兜底表达式至顶层 runtime-channels/<id>.js，
+// 打包期复用 cdp.CHANNEL_REGISTRY 静态预编译 Ch13-Ch15 兜底表达式至顶层 runtime-channels/<id>.js，
 // 供无 Node 原生 Watcher 按 config.json 开关条件直接读取注入（零 C#/Swift 手拼 JS 模板）。
 function collectStaticRuntimeChannelEntries() {
   const allEnabledCfg = {
@@ -184,7 +180,6 @@ function collectStaticRuntimeChannelEntries() {
     sidebarNavFold: true,
     scrollBottomMotion: 'on',
     motionLevel: 'ultra',
-    contextMenu: true,
   };
   const entries = [];
   for (const ch of getStaticRuntimeChannels()) {
@@ -213,17 +208,6 @@ function collectOptionalOffloadedRuntimeTopEntries() {
   return entries;
 }
 
-function collectOptionalPeriodicPickerStubTopEntries() {
-  const rel = 'vendor/periodic-picker/periodic-picker-stub.js';
-  const abs = path.join(ROOT_DIR, ...rel.split('/'));
-  if (!fs.existsSync(abs)) return [];
-  try {
-    return [{ name: rel, data: Buffer.from(cdp.minifyJs(fs.readFileSync(abs, 'utf8')), 'utf8') }];
-  } catch {
-    return [];
-  }
-}
-
 function collectOptionalOmniTopEntries() {
   const entries = [];
   for (const ch of cdp.CHANNEL_REGISTRY || []) {
@@ -231,7 +215,6 @@ function collectOptionalOmniTopEntries() {
       entries.push(...collectRegistryChannelFiles(ch.id));
     }
   }
-  entries.push(...collectOptionalPeriodicPickerStubTopEntries());
   entries.push(...collectOptionalOffloadedRuntimeTopEntries());
   return entries;
 }
@@ -462,7 +445,6 @@ export {
   createManifest,
   resolveActiveConfigFile,
   collectOptionalOmniTopEntries,
-  collectOptionalSidebarTopEntries,
   collectOptionalThoughtTopEntries,
   collectOptionalInlineDiffTopEntries,
   collectOptionalWallpaperTopEntries,

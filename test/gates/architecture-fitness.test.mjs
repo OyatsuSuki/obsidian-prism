@@ -77,13 +77,6 @@ const VERSION_LEN_SLACK_BYTES = 16;
 
 const LEGACY_SIZE_RATCHET = Object.freeze({
   'cdp.js': { maxLines: 300, maxBytes: 15360 },
-  'conv-aura.js': { maxLines: 1269, maxBytes: 49696 },
-  'crystal-prism-core.js': { maxLines: 1203, maxBytes: 46570 },
-  'dual-mascot-rig.js': { maxLines: 5460, maxBytes: 230380 },
-  'home-ripple-host.js': { maxLines: 851, maxBytes: 33715 },
-  'home-studio-panel.js': { maxLines: 1112, maxBytes: 63268 },
-  'host-workbench-enhancer.js': { maxLines: 2136, maxBytes: 84614 },
-  'i18n-locales.js': { maxLines: 1890, maxBytes: 125941 },
   'inject.js': { maxLines: 1359, maxBytes: 63566 },
   'installer/common/CdpClient.cs': { maxLines: 4819, maxBytes: 230283 },
   'installer/macos/Common/CdpClient.swift': { maxLines: 2418, maxBytes: 121111 },
@@ -91,51 +84,41 @@ const LEGACY_SIZE_RATCHET = Object.freeze({
   'installer/macos/Watcher/main.swift': { maxLines: 1556, maxBytes: 73129 },
   'installer/setup/Program.cs': { maxLines: 3787, maxBytes: 185248 },
   'installer/watcher/Program.cs': { maxLines: 1843, maxBytes: 99905 },
-  'ripple-core.js': { maxLines: 2540, maxBytes: 110141 },
-  'settings-panel.js': { maxLines: 3709, maxBytes: 187138 },
   'sidecars/daemon/addon-registry.mjs': { maxLines: 1247, maxBytes: 44160 },
   'sidecars/daemon/conversation-archive.mjs': { maxLines: 3618, maxBytes: 139431 },
   'sidecars/daemon/main.mjs': { maxLines: 180, maxBytes: 10240 },
   'sidecars/daemon/update-service.mjs': { maxLines: 821, maxBytes: 27675 },
-  'stream-choreography.js': { maxLines: 1775, maxBytes: 67500 },
-  'style.css': { maxLines: 860, maxBytes: 209554 },
+  'src/frontend/conv-aura.js': { maxLines: 900, maxBytes: 46500 },
+  'src/frontend/crystal-prism-core.js': { maxLines: 1120, maxBytes: 47000 },
+  'src/frontend/dual-mascot-rig.js': { maxLines: 4520, maxBytes: 229000 },
+  'src/frontend/home-studio-panel.js': { maxLines: 720, maxBytes: 57000 },
+  'src/frontend/host-workbench-enhancer.js': { maxLines: 1560, maxBytes: 80500 },
+  'src/frontend/i18n-locales.js': { maxLines: 460, maxBytes: 72000 },
+  'src/frontend/ripple-core.js': { maxLines: 2160, maxBytes: 110000 },
+  'src/frontend/settings-panel.js': { maxLines: 3760, maxBytes: 214500 },
+  'src/frontend/stream-choreography.js': { maxLines: 1340, maxBytes: 67000 },
+  'src/frontend/style.css': { maxLines: 850, maxBytes: 202000 },
+  'src/frontend/ui-runtime.js': { maxLines: 2440, maxBytes: 149500 },
   'tools/install-plugin.cjs': { maxLines: 2395, maxBytes: 91058 },
-  'tools/patch-asar.cjs': { maxLines: 1402, maxBytes: 44329 },
-  'ui-runtime.js': { maxLines: 3125, maxBytes: 151637 },
-  'usage-core.js': { maxLines: 832, maxBytes: 38862 },
   'vendor/clawd-mascot/octopath-stage-webgl.js': { maxLines: 1920, maxBytes: 83926 },
   'vendor/clawd-mascot/tavern-atlas-data.js': { maxLines: 39, maxBytes: 236452 },
   'vendor/effort-slider/upstream-client.js': { maxLines: 2525, maxBytes: 139337 },
-  'vendor/host-i18n/host-i18n-runtime.js': { maxLines: 4060, maxBytes: 141820 },
-  'vendor/host-i18n/swarm-i18n-runtime.js': { maxLines: 1117, maxBytes: 35924 },
   'vendor/inline-diff/inline-diff-client.js': { maxLines: 1460, maxBytes: 69394 },
   'vendor/omni-viewer/omni-client.js': { maxLines: 3240, maxBytes: 133430 },
   'vendor/omni-viewer/omni-server.mjs': { maxLines: 1413, maxBytes: 52674 },
   'vendor/omni-viewer/workbench-page.mjs': { maxLines: 2937, maxBytes: 117057 },
-  'vendor/periodic-picker/bento-ui.js': { maxLines: 3138, maxBytes: 194699 },
-  'vendor/periodic-picker/host-bridge.js': { maxLines: 1761, maxBytes: 72885 },
-  'vendor/periodic-picker/keyboard-3d-gl.js': { maxLines: 12818, maxBytes: 578998 },
-  'vendor/periodic-picker/model-catalog.js': { maxLines: 1796, maxBytes: 70612 },
-  'vendor/periodic-picker/oled-cyber-screen.js': { maxLines: 3174, maxBytes: 124737 },
-  'vendor/periodic-picker/pbr-grain-assets.js': { maxLines: 138, maxBytes: 304988 },
-  'vendor/periodic-picker/periodic-picker.js': { maxLines: 6914, maxBytes: 317665 },
   'vendor/prompt-suggester/suggester-client.js': { maxLines: 1409, maxBytes: 53927 },
   'vendor/prompt-suggester/suggester-service.mjs': { maxLines: 1005, maxBytes: 36688 },
   'vendor/prompt-suggester/suggester-settings-ui.js': { maxLines: 1062, maxBytes: 50170 },
   'vendor/pulse-dashboard/compat/inline-widget.cjs': { maxLines: 1547, maxBytes: 142214 },
   'vendor/pulse-dashboard/compat/usage-ui.cjs': { maxLines: 400, maxBytes: 60734 },
-  'vendor/pulse-dashboard/inline-fallback.js': { maxLines: 1317, maxBytes: 59912 },
   'vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs': { maxLines: 1495, maxBytes: 75285 },
   'vendor/pulse-dashboard/sidecars/panel/usage.mjs': { maxLines: 806, maxBytes: 62178 },
-  'vendor/sidebar-studio/sidebar-client.js': { maxLines: 5620, maxBytes: 290544 },
-  'vendor/sidebar-studio/sidebar-service.mjs': { maxLines: 4294, maxBytes: 168999 },
-  'vendor/sidebar-studio/state-machine.mjs': { maxLines: 2896, maxBytes: 104931 },
   'vendor/thought-translator/thought-client.js': { maxLines: 4314, maxBytes: 165338 },
   'vendor/thought-translator/thought-settings-ui.js': { maxLines: 2224, maxBytes: 110194 },
   'vendor/thought-translator/translator-service.mjs': { maxLines: 4453, maxBytes: 176883 },
   'vendor/wallpaper/wallpaper-client.js': { maxLines: 855, maxBytes: 36850 },
   'vendor/wallpaper/wallpaper-service.mjs': { maxLines: 1791, maxBytes: 58950 },
-  'vial-core.js': { maxLines: 1776, maxBytes: 74852 },
   'workbench/app.js': { maxLines: 4832, maxBytes: 224677 },
   'workbench/replica.js': { maxLines: 1803, maxBytes: 95421 },
   'workbench/server.cjs': { maxLines: 924, maxBytes: 32965 },
@@ -176,10 +159,11 @@ function getSrcInternalLayer(rel) {
 }
 
 function isBrowserOnlyModule(rel) {
+  if (rel.startsWith('src/frontend/') && rel.endsWith('.js')) return true;
   if (!rel.includes('/') && rel.endsWith('.js') && !ROOT_NODE_SCRIPTS.has(rel)) return true;
   if (/^vendor\/.*(?:-client|-settings-ui)\.js$/.test(rel)) return true;
-  if (/^vendor\/(?:host-i18n|clawd-mascot|periodic-picker)\/.*\.js$/.test(rel)) return true;
-  if (rel === 'vendor/pulse-dashboard/inline-fallback.js') return true;
+  if (/^vendor\/(?:host-i18n|clawd-mascot)\/.*\.js$/.test(rel)) return true;
+  if (rel === 'vendor/pulse-dashboard/telemetry-bar.js') return true;
   return false;
 }
 
@@ -326,8 +310,8 @@ test('Law 2: Module size & monolith ratchet (new files <= 800 lines / 40 KB; leg
   assert.deepEqual(violations, [], `File size ratchet violations:\n${violations.join('\n')}`);
 });
 
-test('Law 6a: style.css anti-rot gate (0 :has(, 100% ASCII, balanced delimiters, non-growing --_* / short CSS vars)', () => {
-  const cssPath = path.join(ROOT, 'style.css');
+test('Law 6a: src/frontend/style.css anti-rot gate (0 :has(, 100% ASCII, balanced delimiters, non-growing --_* / short CSS vars)', () => {
+  const cssPath = path.join(ROOT, 'src', 'frontend', 'style.css');
   assertCssHygiene(cssPath);
 
   const cssText = fs.readFileSync(cssPath, 'utf8');

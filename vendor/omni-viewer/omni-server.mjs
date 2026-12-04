@@ -38,15 +38,17 @@ const VIEWER_CSP = [
 ].join('; ');
 
 export const SANDBOX_HTML_CSP = "sandbox allow-scripts; connect-src 'none'; form-action 'none'; navigate-to 'none'";
-const SUPPORTED_VIEWER_LANGS = Object.freeze(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr']);
+const SUPPORTED_VIEWER_LANGS = Object.freeze(['zh-CN', 'en', 'ja', 'de']);
 function normalizeViewerLang(raw) {
   const s = String(raw || '').trim();
   if (!s) return 'zh-CN';
-  const lo = s.toLowerCase();
+  const lo = s.toLowerCase().replace(/_/g, '-');
   if (lo === 'yue' || lo.startsWith('yue-') || lo === 'zh-yue' || lo.includes('cantonese')) return 'zh-CN';
-  if (lo === 'zh-hk' || lo === 'zh-mo' || lo === 'zh-tw' || lo.startsWith('zh-hant')) return 'zh-TW';
-  if (lo === 'tr' || lo.startsWith('tr-') || lo === 'turkish' || lo === 'türkçe') return 'tr';
-  return SUPPORTED_VIEWER_LANGS.includes(s) ? s : 'zh-CN';
+  if (lo === 'zh' || lo.startsWith('zh-')) return 'zh-CN';
+  if (lo === 'ja' || lo.startsWith('ja-')) return 'ja';
+  if (lo === 'de' || lo.startsWith('de-')) return 'de';
+  if (lo === 'en' || lo.startsWith('en-')) return 'en';
+  return 'en';
 }
 
 const MIME_BY_EXT = Object.freeze({

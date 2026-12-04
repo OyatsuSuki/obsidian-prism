@@ -49,7 +49,6 @@ const CORE_ESM_SCAN_SUBDIRS = Object.freeze([
   ['src', 'security'],
   ['vendor', 'pulse-dashboard', 'sidecars'],
   ['vendor', 'omni-viewer'],
-  ['vendor', 'sidebar-studio'],
   ['vendor', 'thought-translator'],
   ['vendor', 'wallpaper'],
   ['vendor', 'prompt-suggester'],

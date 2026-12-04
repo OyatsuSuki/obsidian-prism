@@ -1,5 +1,5 @@
-// 下沉运行期独立通道构建器：通道 13（Telemetry 遥测状态栏与实体试管）、通道 14（Effort Slider 推理档位滑条）、
-// 通道 15（Workbench Enhancer 工作台深度增强）、通道 16（Context Menu /btw 右键菜单）
+// 下沉运行期独立通道构建器：通道 13（Telemetry 遥测栏与原生弹窗融合）、通道 14（Effort Slider 推理档位滑条）、
+// 通道 15（Workbench Enhancer 工作台深度增强）
 'use strict';
 
 const fs = require('fs');
@@ -12,94 +12,10 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
-const { packLzssJsExpr } = require('../compiler/css-pack.cjs');
-const { minifyEmbeddedCssTemplate, decodeSimpleJsString } = require('../compiler/js-serializer.cjs');
+const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { minifyEmbeddedGlslTemplates, stripUnusedUpstreamMenuObserver } = require('../compiler/part-preprocess.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
-
-function packSharedTelemetryCss(absPaths, parts) {
-  const pclIdx = absPaths.findIndex((p) => p.endsWith('pulse-card-layout.js'));
-  const fbIdx = absPaths.findIndex((p) => p.endsWith('inline-fallback.js'));
-  const pvbIdx = absPaths.findIndex((p) => p.endsWith('pulse-vial-bridge.js'));
-  if (pclIdx < 0 || fbIdx < 0) return { prefix: '', parts };
-  const pclSrc = parts[pclIdx];
-  const fbSrc = parts[fbIdx];
-  const pclBlock = pclSrc.match(/const CSS = \(\(\) => \{[\s\S]*?\}\)\(\);/);
-  const fbBlock = fbSrc.match(/const expCss=[\s\S]*?const SHADOW_CSS=expCss\('[^']+'\)\+TIER_CSS;/);
-  if (!pclBlock || !fbBlock) return { prefix: '', parts };
-  const tArrM = pclBlock[0].match(/const T = \[([\s\S]*?)\];/);
-  const sLitM = pclBlock[0].match(/let s = ('(?:[^'\\]|\\.)+');/);
-  const fbKM = fbBlock[0].match(/const k=('[^']+'),t=\[([\s\S]*?)\];/);
-  const tierLitM = fbBlock[0].match(/const TIER_CSS=expCss\(('(?:[^'\\]|\\.)+')\);/);
-  const shadowLitM = fbBlock[0].match(/const SHADOW_CSS=expCss\(('(?:[^'\\]|\\.)+')\)\+TIER_CSS;/);
-  if (!tArrM || !sLitM || !fbKM || !tierLitM || !shadowLitM) return { prefix: '', parts };
-  const decodeList = (raw) => [...raw.matchAll(/'(?:[^'\\]|\\.)*'/g)].map((m) => decodeSimpleJsString(m[0]));
-  const pclT = decodeList(tArrM[1]);
-  let pclCss = decodeSimpleJsString(sLitM[1]);
-  const fbK = decodeSimpleJsString(fbKM[1]);
-  const fbT = decodeList(fbKM[2]);
-  const tierRaw = decodeSimpleJsString(tierLitM[1]);
-  const shadowRaw = decodeSimpleJsString(shadowLitM[1]);
-  if (!pclCss || !fbK || !tierRaw || !shadowRaw || pclT.some((v) => v == null) || fbT.some((v) => v == null)) return { prefix: '', parts };
-  const pclK = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  for (let i = pclT.length; i--; ) pclCss = pclCss.split('$' + pclK[i]).join(pclT[i]);
-  const expFb = (str) => {
-    let out = str;
-    for (let i = 0; i < fbT.length; i++) out = out.split('$' + fbK[i]).join(fbT[i]);
-    return out.replace(/!(?!important)/g, '!important');
-  };
-  const tierCss = expFb(tierRaw);
-  const shadowBase = expFb(shadowRaw);
-  const bundleList = [pclCss, tierCss, shadowBase];
-
-  let pvbPatched = null;
-  if (pvbIdx >= 0) {
-    const pvbSrc = parts[pvbIdx];
-    const pvStart = pvbSrc.indexOf(',PV=');
-    const udEnd = pvStart > 0 ? pvbSrc.indexOf(',L0=', pvStart) : -1;
-    if (pvStart > 0 && udEnd > pvStart) {
-      const pvbBlock = pvbSrc.slice(pvStart, udEnd);
-      const pvM = pvbBlock.match(/PV='([^']+)'\.replace/);
-      const k8M = pvbBlock.match(/K\w+="([^"]+)"/);
-      const d0Start = pvbBlock.indexOf('D0=Z("');
-      const d0End = d0Start >= 0 ? pvbBlock.indexOf('"),X=', d0Start) : -1;
-      const cssM = pvbBlock.match(/CSS=X\(`([^`]+)`\)/);
-      const udM = pvbBlock.match(/,(\w+)=X\(`([^`]+)`\)$/);
-      if (pvM && k8M && d0Start >= 0 && d0End > d0Start && cssM && udM) {
-        const d0Str = decodeSimpleJsString('"' + pvbBlock.slice(d0Start + 6, d0End) + '"');
-        if (d0Str != null) {
-          const pvExp = pvM[1].replace(/([^,]+):([^,]+),?/g, '--pulse-$1:var(--$2)!;');
-          const d0 = d0Str.split('|');
-          const k8 = k8M[1];
-          const expPvb = (s) => {
-            let out = s;
-            for (let i = d0.length; i--; ) {
-              const tok = i < 13 ? 'DGHKLNOQTWYZ_'[i] : "$?^&<'"[((i - 13) / 68) | 0] + k8[(i - 13) % 68];
-              out = out.split(tok).join(d0[i]);
-            }
-            return out.replace('@PV@', pvExp).replace(/!/g, '!important');
-          };
-          const pvbCss = expPvb(cssM[1]);
-          const pvbUd = expPvb(udM[2]);
-          if (!pvbCss.includes('\x01') && !pvbUd.includes('\x01')) {
-            bundleList.push(pvbCss, pvbUd);
-            pvbPatched = pvbSrc.slice(0, pvStart) + `,CSS=__agTelCss[3],${udM[1]}=__agTelCss[4]` + pvbSrc.slice(udEnd);
-          }
-        }
-      }
-    }
-  }
-
-  if (pclCss.includes('\x01') || tierCss.includes('\x01') || shadowBase.includes('\x01')) return { prefix: '', parts };
-  const packed = packLzssJsExpr(bundleList.join('\x01'));
-  if (!packed) return { prefix: '', parts };
-  const next = parts.slice();
-  next[pclIdx] = pclSrc.replace(pclBlock[0], 'const CSS=__agTelCss[0];');
-  next[fbIdx] = fbSrc.replace(fbBlock[0], 'const TIER_CSS=__agTelCss[1],SHADOW_CSS=__agTelCss[2]+TIER_CSS;');
-  if (pvbPatched) next[pvbIdx] = pvbPatched;
-  return { prefix: `const __agTelCss=(${packed}).split('\\x01');\n`, parts: next };
-}
 
 function unwrapConfigAndOpts(config, opts, cfgKeys) {
   let resolvedCfg = config;
@@ -118,20 +34,14 @@ function unwrapConfigAndOpts(config, opts, cfgKeys) {
 }
 
 function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
-  // ── Channel 13: Telemetry (vial-core + pulse-vial-bridge + inline-fallback) ──
+  // ── Channel 13: Telemetry Bar & Native Popover Fusion ──
   function shouldEnableTelemetry(config = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
     return cfg.telemetryModule !== 'off' && cfg.telemetryModule !== false;
   }
 
   function readCompiledTelemetryAssets(opts = null) {
-    const rels = [
-      'vial-core.js',
-      'vendor/pulse-dashboard/capsule-skin.js',
-      'src/runtime/pulse-card-layout.js',
-      'pulse-vial-bridge.js',
-      'vendor/pulse-dashboard/inline-fallback.js',
-    ];
+    const rels = ['vendor/pulse-dashboard/telemetry-bar.js'];
     const absPaths = rels.map((rel) => path.join(rootDir, ...rel.split('/')));
     if (absPaths.some((p) => !fs.existsSync(p))) {
       return { sig: '', minRuntime: '', codeHash: '' };
@@ -149,9 +59,8 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       fileEntries,
       opts,
       compileFn: () => {
-        const rawParts = absPaths.map((p) => minifyEmbeddedCssTemplate(fs.readFileSync(p, 'utf8')));
-        const { prefix, parts } = packSharedTelemetryCss(absPaths, rawParts);
-        const minRuntime = prefix + minifySingleSource(parts.join(';\n'), { allowMemberProps: false });
+        const rawSrc = minifyEmbeddedCssTemplate(fs.readFileSync(absPaths[0], 'utf8'));
+        const minRuntime = minifySingleSource(rawSrc, { allowMemberProps: false });
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -176,22 +85,10 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const cleanupTelemetry = () => {
       try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
-      try { (window.__agCsPulseBridgeInst || globalThis.__agCsPulseBridgeInst)?.destroy?.(); } catch {}
       try { (window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.destroy?.(); } catch {}
-      try { document.querySelectorAll?.('[data-ag-prism-fallback="1"]')?.forEach?.((n) => n.remove()); } catch {}
-      try {
-        document.querySelectorAll?.('[data-ag-prism-hidden="1"]')?.forEach?.((el) => {
-          el.removeAttribute('data-ag-prism-hidden');
-          const st = el.style;
-          if (st && typeof st.removeProperty === 'function') {
-            ['display','position','left','top','width','height','opacity','pointer-events','visibility','overflow'].forEach((p) => st.removeProperty(p));
-          }
-        });
-      } catch {}
-      for (const k of ['__agPrismTelemetry','__agVialCore','__agPrismCapsuleSkin','__agCsPulseCardLayout','__agCsPulseVialBridge','__agCsPulseBridgeInst']) {
-        try { delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }
+      try { document.querySelectorAll?.('#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"]')?.forEach?.((n) => n.remove()); } catch {}
+      try { delete window.__agPrismTelemetry; } catch {}
+      try { delete globalThis.__agPrismTelemetry; } catch {}
     };
     const getLiveCfg = () => {
       try {
@@ -212,9 +109,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       }
       const effectiveCfg = liveCfg || bootCfg;
       const existing = window.__agPrismTelemetry || globalThis.__agPrismTelemetry;
-      const hasVial = Boolean(window.__agVialCore || globalThis.__agVialCore);
-      const hasBridge = Boolean(window.__agCsPulseVialBridge || globalThis.__agCsPulseVialBridge);
-      if (existing && existing.__prismCodeHash === targetHash && hasVial && hasBridge) {
+      if (existing && existing.__prismCodeHash === targetHash) {
         try { existing.sync?.(effectiveCfg); } catch {}
         try { (window.__agPrism || window.__agClaudeStyle)?.syncTelemetry?.(); } catch {}
         return { ok: true, reused: true, codeHash: targetHash };
@@ -226,10 +121,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         mounted.__prismCodeHash = targetHash;
         try { window.__agPrismTelemetry = mounted; } catch {}
         try { globalThis.__agPrismTelemetry = mounted; } catch {}
-      }
-      for (const k of ['__agVialCore','__agPrismCapsuleSkin','__agCsPulseCardLayout','__agCsPulseVialBridge']) {
-        const v = globalThis[k] || window[k];
-        if (v) { try { window[k] = v; globalThis[k] = v; } catch {} }
       }
       try { mounted?.sync?.(effectiveCfg); } catch {}
       try { (window.__agPrism || window.__agClaudeStyle)?.syncTelemetry?.(); } catch {}
@@ -247,17 +138,15 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function buildTelemetryChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'telemetryMetrics', 'language', 'lang']);
+    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryMetrics', 'language', 'lang']);
     const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
     if (!shouldEnableTelemetry(cfg)) return '';
     const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
     if (!minRuntime || !codeHash) return '';
     const slimCfg = {
       telemetryModule: cfg.telemetryModule,
-      telemetryQuotaMode: cfg.telemetryQuotaMode,
       telemetryMetrics: cfg.telemetryMetrics || '',
       language: cfg.language || cfg.lang || 'auto',
-      ...(cfg.__fallbackDelayMs !== undefined ? { __fallbackDelayMs: cfg.__fallbackDelayMs } : {}),
     };
     const tokenMap = {
       __AG_TEL_BOOT__: serializeJsonForEval(slimCfg),
@@ -275,11 +164,11 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function readCompiledEffortSliderAssets(opts = null) {
-    const cpRel = 'crystal-prism-core.js';
+    const cpRel = 'src/frontend/crystal-prism-core.js';
     const eiRel = 'vendor/effort-slider/effort-i18n.js';
     const upRel = 'vendor/effort-slider/upstream-client.js';
     const coRel = 'vendor/effort-slider/slider-coexist.js';
-    const cpPath = path.join(rootDir, cpRel);
+    const cpPath = path.join(rootDir, 'src', 'frontend', 'crystal-prism-core.js');
     const eiPath = path.join(rootDir, 'vendor', 'effort-slider', 'effort-i18n.js');
     const upPath = path.join(rootDir, 'vendor', 'effort-slider', 'upstream-client.js');
     const coPath = path.join(rootDir, 'vendor', 'effort-slider', 'slider-coexist.js');
@@ -421,7 +310,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (cfg.workbenchEnhancer === 'off' || cfg.workbenchEnhancer === false) return false;
     if (
       cfg.sidebarRestyle === false &&
-      (cfg.sidebarNavFold === 'off' || cfg.sidebarNavFold === false) &&
       (cfg.scrollBottomMotion === 'instant' || cfg.scrollBottomMotion === 'off') &&
       (cfg.motionLevel === 'off' || cfg.motionLevel === 'minimal')
     ) {
@@ -432,12 +320,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   function readCompiledWorkbenchEnhancerAssets(opts = null) {
     const clipPath = path.join(rootDir, 'src', 'runtime', 'overlay-scrollbar-clip.js');
-    const filePath = path.join(rootDir, 'host-workbench-enhancer.js');
+    const permPath = path.join(rootDir, 'src', 'runtime', 'permission-icons.js');
+    const filePath = path.join(rootDir, 'src', 'frontend', 'host-workbench-enhancer.js');
     if (!fs.existsSync(filePath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
     const hasClip = fs.existsSync(clipPath);
-    const sig = `${hasClip ? getFileSig(clipPath) : '0'}|${getFileSig(filePath)}`;
+    const hasPerm = fs.existsSync(permPath);
+    const sig = `${hasClip ? getFileSig(clipPath) : '0'}|${hasPerm ? getFileSig(permPath) : '0'}|${getFileSig(filePath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('workbenchEnhancer');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
@@ -445,7 +335,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     }
     const fileEntries = [];
     if (hasClip) fileEntries.push({ rel: 'src/runtime/overlay-scrollbar-clip.js', fullPath: clipPath });
-    fileEntries.push({ rel: 'host-workbench-enhancer.js', fullPath: filePath });
+    if (hasPerm) fileEntries.push({ rel: 'src/runtime/permission-icons.js', fullPath: permPath });
+    fileEntries.push({ rel: 'src/frontend/host-workbench-enhancer.js', fullPath: filePath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'workbenchEnhancer',
       sig,
@@ -454,6 +345,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       compileFn: () => {
         const parts = [];
         if (hasClip) parts.push(minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: false }));
+        if (hasPerm) parts.push(minifySingleSource(fs.readFileSync(permPath, 'utf8'), { allowMemberProps: false }));
         parts.push(minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false }));
         const minRuntime = parts.join(';\n');
         const codeHash = computeHash(minRuntime);
@@ -475,7 +367,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   function buildWorkbenchEnhancerChannelExpression(config = null, opts = null) {
     const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, [
-      'workbenchEnhancer', 'sidebarRestyle', 'sidebar', 'sidebarNavFold', 'scrollBottomMotion', 'motionLevel',
+      'workbenchEnhancer', 'sidebarRestyle', 'sidebar', 'scrollBottomMotion', 'motionLevel',
     ]);
     const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
     if (!shouldEnableWorkbenchEnhancer(cfg)) return '';
@@ -485,188 +377,39 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const hashJson = serializeJsonForEval(codeHash);
 
     return `(() => {
-  try {
+try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupEnhancer = () => {
-      try { (window.__agPrism || window.__agClaudeStyle)?.detachHostEnhancer?.(); } catch {}
-      try {
-        document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.((n) => n.remove());
-        document.querySelectorAll?.('[data-ag-sb-clip]')?.forEach?.((e) => { if (e.style) e.style.clipPath = ''; e.removeAttribute('data-ag-sb-clip'); });
-      } catch {}
-      for (const k of ['__agPrismScrollbarClip', '__agPrismHostEnhancer']) { try { delete window[k]; } catch {} try { delete globalThis[k]; } catch {} }
-    };
-    const isLiveDisabled = () => {
-      try {
-        const c = (window.__agPrism || window.__agClaudeStyle)?.getState?.()?.cfg;
-        if (!c || typeof c !== 'object') return false;
-        if (c.workbenchEnhancer === 'off' || c.workbenchEnhancer === false) return true;
-        return c.sidebarRestyle === false && c.sidebarNavFold === 'off' && c.scrollBottomMotion === 'instant' && c.motionLevel === 'off';
-      } catch { return false; }
-    };
-
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      if (isLiveDisabled()) {
-        cleanupEnhancer();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const existing = window.__agPrismHostEnhancer || globalThis.__agPrismHostEnhancer;
-      if (existing && existing.__prismCodeHash === targetHash) {
-        try {
-          const api = window.__agPrism || window.__agClaudeStyle;
-          if (typeof api?.syncHostEnhancer === 'function') api.syncHostEnhancer();
-          else api?.sync?.();
-        } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupEnhancer();
-      ;${minRuntime};
-
-      const mod = globalThis.__agPrismHostEnhancer || window.__agPrismHostEnhancer;
-      if (mod && typeof mod === 'object') {
-        mod.__prismCodeHash = targetHash;
-        try { window.__agPrismHostEnhancer = mod; } catch {}
-        try { globalThis.__agPrismHostEnhancer = mod; } catch {}
-      }
-      try {
-        const api = window.__agPrism || window.__agClaudeStyle;
-        if (typeof api?.syncHostEnhancer === 'function') api.syncHostEnhancer();
-        else api?.sync?.();
-      } catch {}
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'workbenchEnhancer', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
-  }
-
-  // ── Channel 16: Context Menu & /btw (context-menu-btw.js) ──────────────────
-  function shouldEnableContextMenu(config = null) {
-    const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    return cfg.contextMenu !== false && cfg.contextMenu !== 'off';
-  }
-
-  function readCompiledContextMenuAssets(opts = null) {
-    const filePath = path.join(rootDir, 'context-menu-btw.js');
-    if (!fs.existsSync(filePath)) {
-      return { sig: '', minRuntime: '', codeHash: '' };
-    }
-    const sig = getFileSig(filePath);
-    const cachePath = resolveBundleCachePathOption(opts);
-    const curMem = bundleCache.getChannelMemCache('contextMenu');
-    if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
-      return curMem;
-    }
-    return bundleCache.resolveChannelAssetsWithDiskCache({
-      channelName: 'contextMenu',
-      sig,
-      fileEntries: [{ rel: 'context-menu-btw.js', fullPath: filePath }],
-      opts,
-      compileFn: () => {
-        const minRuntime = minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false });
-        const codeHash = computeHash(minRuntime);
-        return { minRuntime, codeHash };
-      },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minRuntime: assets.minRuntime,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({
-        minRuntime: entry.minRuntime,
-        codeHash: entry.codeHash,
-      }),
-    });
-  }
-
-  function buildContextMenuChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['contextMenu', 'language', 'lang', 'motionLevel']);
-    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
-    if (!shouldEnableContextMenu(cfg)) return '';
-    const { minRuntime, codeHash } = readCompiledContextMenuAssets(resolvedOpts);
-    if (!minRuntime || !codeHash) return '';
-
-    const bootCfgJson = serializeJsonForEval(cfg);
-    const hashJson = serializeJsonForEval(codeHash);
-
-    return `(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupCtx = () => {
-      try { (window.__agPrismContextMenu || globalThis.__agPrismContextMenu)?.destroy?.(); } catch {}
-      try { document.querySelectorAll?.('.ag-cs-ctx-menu,.ag-cs-ctx-toast')?.forEach?.((n) => n.remove()); } catch {}
-      try { delete window.__agPrismContextMenu; } catch {}
-      try { delete globalThis.__agPrismContextMenu; } catch {}
-    };
-    const getLiveCfg = () => {
-      try {
-        const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.();
-        return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null;
-      } catch { return null; }
-    };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      const liveCfg = getLiveCfg();
-      if (liveCfg && (liveCfg.contextMenu === false || liveCfg.contextMenu === 'off')) {
-        cleanupCtx();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const effectiveCfg = liveCfg || bootCfg;
-      const syncOpts = {
-        enabled: effectiveCfg.contextMenu !== false && effectiveCfg.contextMenu !== 'off',
-        lang: effectiveCfg.language || effectiveCfg.lang || 'auto',
-        motionLevel: effectiveCfg.motionLevel || 'ultra',
-      };
-      const existing = window.__agPrismContextMenu || globalThis.__agPrismContextMenu;
-      if (existing && !existing.getState?.()?.destroyed && existing.__prismCodeHash === targetHash) {
-        try { existing.sync?.(syncOpts); } catch {}
-        try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupCtx();
-      ;${minRuntime};
-
-      const mounted = window.__agPrismContextMenu || globalThis.__agPrismContextMenu;
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismContextMenu = mounted; } catch {}
-        try { globalThis.__agPrismContextMenu = mounted; } catch {}
-      }
-      try { mounted?.sync?.(syncOpts); } catch {}
-      try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'contextMenu', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
+const W=window,G=globalThis,D=document,apiOf=()=>W.__agPrism||W.__agClaudeStyle;
+const syncApi=()=>{try{const a=apiOf();if(typeof a?.syncHostEnhancer==='function')a.syncHostEnhancer();else a?.sync?.();}catch{}};
+const cleanupEnhancer=()=>{
+try{apiOf()?.detachHostEnhancer?.();}catch{}
+try{(W.__agPrismPermIcons||G.__agPrismPermIcons)?.destroy?.(D);}catch{}
+try{D.getElementById?.('ag-prism-perm-icons-css')?.remove?.();D.querySelectorAll?.('[data-ag-perm-preset]')?.forEach?.((n)=>n.removeAttribute('data-ag-perm-preset'));}catch{}
+try{D.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger')?.forEach?.((n)=>n.remove());D.querySelectorAll?.('[data-ag-sb-clip]')?.forEach?.((e)=>{if(e.style)e.style.clipPath='';e.removeAttribute('data-ag-sb-clip');});}catch{}
+for(const k of ['__agPrismScrollbarClip','__agPrismPermIcons','__agPrismHostEnhancer']){try{delete W[k];}catch{}try{delete G[k];}catch{}}
+};
+const isLiveDisabled=()=>{
+try{const c=apiOf()?.getState?.()?.cfg;if(!c||typeof c!=='object')return false;if(c.workbenchEnhancer==='off'||c.workbenchEnhancer===false)return true;return c.sidebarRestyle===false&&c.scrollBottomMotion==='instant'&&c.motionLevel==='off';}catch{return false;}
+};
+const targetHash=${hashJson};
+const mountOrReuse=()=>{
+if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(D.title||''))))return{ok:false,status:'skipped-non-host'};
+if(isLiveDisabled()){cleanupEnhancer();return{ok:true,status:'off',skippedByLiveCfg:true};}
+const ex=W.__agPrismHostEnhancer||G.__agPrismHostEnhancer;
+if(ex&&ex.__prismCodeHash===targetHash){syncApi();return{ok:true,reused:true,codeHash:targetHash};}
+cleanupEnhancer();
+;${minRuntime};
+const mod=G.__agPrismHostEnhancer||W.__agPrismHostEnhancer;
+if(mod&&typeof mod==='object'){mod.__prismCodeHash=targetHash;try{W.__agPrismHostEnhancer=mod;}catch{}try{G.__agPrismHostEnhancer=mod;}catch{}}
+syncApi();
+return{ok:true,status:'mounted',codeHash:targetHash};
+};
+if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='function'){D.addEventListener('DOMContentLoaded',()=>{try{mountOrReuse();}catch{}},{once:true});return{ok:true,status:'deferred',codeHash:targetHash};}
+return mountOrReuse();
+} catch (err) {
+return { ok: false, status: 'error', channel: 'workbenchEnhancer', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
+}
+})()`;
   }
 
   return {
@@ -676,8 +419,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     buildEffortSliderChannelExpression,
     shouldEnableWorkbenchEnhancer,
     buildWorkbenchEnhancerChannelExpression,
-    shouldEnableContextMenu,
-    buildContextMenuChannelExpression,
   };
 }
 

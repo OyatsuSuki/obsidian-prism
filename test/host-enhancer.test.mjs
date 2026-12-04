@@ -7,9 +7,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const __dirname = import.meta.dirname;
 
-const enhancerMod = require(path.join(__dirname, '..', 'host-workbench-enhancer.js'));
+const enhancerMod = require(path.join(__dirname, '..', 'src/frontend/host-workbench-enhancer.js'));
 const inlineDiffMod = require(path.join(__dirname, '..', 'vendor', 'inline-diff', 'inline-diff-client.js'));
-const streamMod = require(path.join(__dirname, '..', 'stream-choreography.js'));
+const streamMod = require(path.join(__dirname, '..', 'src/frontend/stream-choreography.js'));
 
 // ── Lightweight Deterministic DOM Harness (Zero External Dependencies) ─────
 function createClassList(el) {
@@ -778,7 +778,7 @@ test('stream-choreography prevents outer <pre> flicker on TextNode appends, keep
 
 // ── Test 5: style.css Wave 2 Optical, Surface, Schema & Thought Contracts ─
 test('style.css covers all 6 Wave-2 config hooks, eliminates double borders & entity-pill underline, purges warm-theme cold-blue leaks, and styles thought-translator V2 tokens', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/style.css'), 'utf8');
 
   let depth = 0;
   for (const ch of css) {
@@ -955,7 +955,7 @@ test('style.css covers all 6 Wave-2 config hooks, eliminates double borders & en
   ]) {
     assert.ok(css.includes(d11Sel), `Expected style.css to cover D11 native surface selector/token: ${d11Sel}`);
   }
-  assert.equal(/[^\x00-\x7F]/.test(css), false, 'style.css must contain zero non-ASCII chars');
+  assert.equal(Array.from(css).some((ch) => ch.charCodeAt(0) > 0x7f), false, 'style.css must contain zero non-ASCII chars');
   assert.equal(/:has\(/.test(css), false, 'style.css must contain zero :has()');
   assert.equal(/blur\((?:20|24)px\)/.test(css), false, 'style.css must not use blur(20px|24px)');
   assert.equal(css.includes('scrollbar-width:thin'), false, 'style.css must not use scrollbar-width:thin');
@@ -964,7 +964,7 @@ test('style.css covers all 6 Wave-2 config hooks, eliminates double borders & en
   const overviewShellRule = css.split('\n').find((l) => l.includes('& [data-ag-cs-overview-shell="1"]{')) || '';
   assert.equal(overviewShellRule.includes('position:relative'), false, '[data-ag-cs-overview-shell="1"] must never override native absolute floating positioning');
 
-  const enhancerSrc = fs.readFileSync(path.join(__dirname, '..', 'host-workbench-enhancer.js'), 'utf8');
+  const enhancerSrc = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/host-workbench-enhancer.js'), 'utf8');
   assert.equal(enhancerSrc.includes('doc.click'), false, 'host-workbench-enhancer.js must have 0 doc.click');
   assert.equal(enhancerSrc.includes('innerHTML'), false, 'host-workbench-enhancer.js must have 0 innerHTML');
   assert.equal(enhancerSrc.includes('setPrefValue'), false, 'host-workbench-enhancer.js must have 0 setPrefValue');
@@ -1068,15 +1068,15 @@ test('Host enhancer supports 8 languages + yue->zh-CN migration + live switch, a
   const turnNums = pop.querySelectorAll('.ag-cs-nav-outline-item').map((n) => n.getAttribute('data-turn-num'));
   assert.deepEqual(turnNums, ['27', '28', '29'], 'Mid-history virtualized slice must anchor to active turn dot #28');
 
-  // Switch across all 8 languages dynamically -> sync()/onThemeChange(false) refreshes fold button & open outline immediately
+  // Switch across all 4 supported locales + legacy fallbacks dynamically -> sync()/onThemeChange(false) refreshes fold button & open outline immediately
   for (const [nextLang, expFold, expFoldSteps] of [
-    ['zh-TW', '摺疊 (52行)', '收起步驟'],
+    ['zh-TW', '折叠 (52行)', '收起步骤'],
     ['ja', '折りたたむ (52行)', '手順を畳む'],
-    ['ko', '접기 (52줄)', '단계 접기'],
-    ['es', 'Contraer (52L)', 'Contraer pasos'],
-    ['fr', 'Replier (52L)', 'Replier étapes'],
+    ['ko', 'Fold (52L)', 'Fold Steps'],
+    ['es', 'Fold (52L)', 'Fold Steps'],
+    ['fr', 'Fold (52L)', 'Fold Steps'],
     ['de', 'Einklappen (52Z)', 'Schritte einklappen'],
-    ['tr', 'Katla (52 satır)', 'Adımları katla'],
+    ['tr', 'Fold (52L)', 'Fold Steps'],
     ['en', 'Fold (52L)', 'Fold Steps'],
   ]) {
     curLang = nextLang;
@@ -1340,41 +1340,19 @@ test('D11: vertical flex-row->flex-col inline diff (no header bar + floating SVG
   });
 
   try {
-    // sidebarNavFold: 'off' (default) -> zero folding, zero .ag-cs-sb-more-wrap
+    // Retired sidebarNavFold must never fold or hide sidebar navigation items
     ctl.sync();
-    assert.equal(navBox.querySelector('.ag-cs-sb-more-wrap'), null, 'sidebarNavFold=off must not mount More wrap');
+    assert.equal(navBox.querySelector('.ag-cs-sb-more-wrap'), null, 'Retired sidebarNavFold must not mount More wrap');
     for (const b of navBtns) {
-      assert.equal(b.hasAttribute('data-ag-sb-more-hidden'), false, 'sidebarNavFold=off must keep all nav items visible');
+      assert.equal(b.hasAttribute('data-ag-sb-more-hidden'), false, 'All sidebar nav items must stay visible');
     }
 
-    // Switch sidebarNavFold: 'on' -> preserve index 0 (New Chat), fold index >= 1 into More (2)
     navFoldMode = 'on';
     ctl.sync();
-    assert.equal(navBtns[0].hasAttribute('data-ag-sb-more-hidden'), false, 'Index 0 must stay permanently visible');
-    assert.equal(navBtns[1].getAttribute('data-ag-sb-more-hidden'), '1', 'Index 1 must be folded when sidebarNavFold=on');
-    assert.equal(navBtns[2].getAttribute('data-ag-sb-more-hidden'), '1', 'Index 2 must be folded when sidebarNavFold=on');
-    const moreBtn = navBox.querySelector('.ag-cs-sb-more-btn');
-    assert.ok(moreBtn, 'Must mount More button when sidebarNavFold=on');
-    assert.equal(moreBtn.querySelector('.ag-cs-sb-more-lbl')?.textContent, '更多 (2)');
-
-    // Expand More -> reveals index >= 1 with rail marker
-    moreBtn.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
-    assert.equal(navBtns[1].hasAttribute('data-ag-sb-more-hidden'), false, 'Expanding More reveals index 1');
-    assert.equal(navBtns[2].getAttribute('data-ag-sb-more-item'), '1', 'Revealed overflow item receives rail marker');
-
-    // Switch sidebarNavFold back to 'off' -> immediately removes More wrap and restores all items cleanly
-    navFoldMode = 'off';
-    ctl.sync();
-    assert.equal(navBox.querySelector('.ag-cs-sb-more-wrap'), null, 'Disabling sidebarNavFold must immediately remove More wrap');
+    assert.equal(navBox.querySelector('.ag-cs-sb-more-wrap'), null, 'Retired sidebarNavFold=on must remain a no-op');
     for (const b of navBtns) {
-      assert.equal(b.hasAttribute('data-ag-sb-more-hidden'), false);
-      assert.equal(b.hasAttribute('data-ag-sb-more-item'), false);
+      assert.equal(b.hasAttribute('data-ag-sb-more-hidden'), false, 'Retired sidebarNavFold=on must keep all nav items visible');
     }
-
-    // Re-enable before final destroy check
-    navFoldMode = 'on';
-    ctl.sync();
-    assert.ok(navBox.querySelector('.ag-cs-sb-more-wrap'));
 
     // Unified diff chip merges file + badge, suppresses native hover tooltip, and marks selected permissions option
     assert.equal(spanWrap.getAttribute('data-ag-diff-chip'), '1', 'File chip and diff badge must merge into unified chip');
@@ -1690,7 +1668,7 @@ test('D13: inline diff escapes narrow 255px inner block to full-width 754px step
     assert.equal(addLines[2].querySelector('.ag-cs-inline-diff-sign')?.textContent, '┆', 'End row shows ┆ merged connector');
     assert.ok(addLines[2].querySelector('.ag-cs-inline-diff-wrap-tag'), 'Truncated single long line renders wrap indicator tag');
 
-    const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+    const css = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/style.css'), 'utf8');
     assert.equal(css.includes('grid-template-rows:1fr'), false, 'Diff box must NOT use layout-thrashing grid-template-rows transition');
     assert.ok(css.includes('ag-cs-diff-unfold') && css.includes('ag-cs-diff-fold'), 'Diff box must use GPU compositor unfold/fold keyframes');
     const bqBaseRule = css.split('\n').find((l) => l.includes(':is(blockquote,.markdown-alert){')) || '';
@@ -1753,7 +1731,7 @@ test('D13: inline diff escapes narrow 255px inner block to full-width 754px step
 test('Wave D18.5 / D19: [data-sash-handle] stays transparent at rest, nested scrollbars stagger without overlap, and REMOVE_EXPRESSION strips D18 attributes', () => {
   const vm = require('node:vm');
   const cdp = require(path.join(__dirname, '..', 'cdp.js'));
-  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/style.css'), 'utf8');
 
   // 1) [data-sash-handle] 8px sidebar resize hitbox must stay transparent with zero shadow at rest, revealing .bg-border only on hover/active
   const sashIdx = css.indexOf('[data-sash-handle]{');
@@ -1858,8 +1836,8 @@ test('Wave D18.5 / D19: [data-sash-handle] stays transparent at rest, nested scr
 test('Wave D20: ui-runtime mounts bottom prism-reflect on interaction-takeover-card dynamically, and style.css enforces smoked-obsidian artifacts, keycap proceed button, transparent takeover liner, and pulse z-index 36 > 12', async () => {
   const vm = require('node:vm');
   const cdp = require(path.join(__dirname, '..', 'cdp.js'));
-  const uiRuntimeSrc = fs.readFileSync(path.join(__dirname, '..', 'ui-runtime.js'), 'utf8');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+  const uiRuntimeSrc = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/ui-runtime.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/style.css'), 'utf8');
 
   // 1) Static contract & live VM verification of ui-runtime.js bottom prism-reflect on [data-testid="interaction-takeover-card"]
   assert.ok(
@@ -2330,7 +2308,7 @@ test('Dual-pane .agy-scroll-bottom strict local viewport isolation (subagent/sid
 });
 
 test('侧栏出现时 .agy-scroll-bottom 层级/过渡/分屏宽度防裁切与 side-question-tab-conversation 独立滚动隔离', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src/frontend/style.css'), 'utf8');
 
   // 1) style.css 静态契约：移除压低英文按钮的 z-index:9、设定 .agy-scroll-bottom z-index:24（高于底部渐隐层 10 与桌宠 22，低于输入层 25 不穿透悬浮详卡）、保留宿主过渡与分屏内层宽约束
   assert.equal(
@@ -2493,7 +2471,7 @@ test('悬浮导航大纲悬停采用 rAF 延迟合并（移出前取消 0 回流
 test('inline-diff narrow-pane chip overflow guard & CJK action-verb exclusion', () => {
   const css = inlineDiffMod.INLINE_DIFF_CSS;
   assert.equal(/:has\(/.test(css), false, 'INLINE_DIFF_CSS must stay 0 :has()');
-  assert.equal(/[^\x00-\x7f]/.test(css), false, 'INLINE_DIFF_CSS must stay 100% pure ASCII');
+  assert.equal(Array.from(css).some((ch) => ch.charCodeAt(0) > 0x7f), false, 'INLINE_DIFF_CSS must stay 100% pure ASCII');
   assert.ok(css.includes('[data-ag-diff-chip-row="1"]{min-width:0 !important;max-width:100% !important;'), 'chip row must shrink cleanly');
   const chipLine = css.split('\n').find((l) => l.includes('[data-ag-diff-chip="1"]{')) || '';
   assert.ok(

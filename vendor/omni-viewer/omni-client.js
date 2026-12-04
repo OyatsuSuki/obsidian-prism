@@ -30,40 +30,35 @@
   const HL_PATH_NAME = 'ag-omni-path';
   const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
-  // Compact 9-locale fallback table [zh-CN, zh-TW, en, ja, ko, es, fr, de, tr]; primary source is `window.__agCsLocales`
-  const LANG_INDEX = { 'zh-CN': 0, 'zh-TW': 1, en: 2, ja: 3, ko: 4, es: 5, fr: 6, de: 7, tr: 8 };
+  // Compact 4-locale fallback table [zh-CN, en, ja, de]; primary source is `window.__agCsLocales`
+  const LANG_INDEX = { 'zh-CN': 0, en: 1, ja: 2, de: 3 };
   const FALLBACK_ROWS = {
-    omniOpenBuiltin: ['在右侧面板打开', '在右側面板開啟', 'Open in Side Pane', '右パネルで開く', '오른쪽 패널에서 열기', 'Abrir en panel lateral', 'Ouvrir dans le panneau latéral', 'Im Seitenbereich öffnen', 'Yan panelde aç'],
-    omniOpenPreview: ['在右侧检视台预览', '在右側檢視台預覽', 'Preview in Workbench', 'ワークベンチでプレビュー', '워크벤치에서 미리보기', 'Previsualizar en Workbench', 'Aperçu dans Workbench', 'In Workbench vorschauen', 'Çalışma alanında önizle'],
-    omniOpenExternal: ['使用系统默认程序打开', '使用系統預設程式開啟', 'Open in Default App', '既定のアプリで開く', '기본 앱으로 열기', 'Abrir en app predeterminada', 'Ouvrir avec l’app par défaut', 'In Standard-App öffnen', 'Varsayılan uygulamada aç'],
-    omniOpenBrowser: ['在系统浏览器中打开', '在系統瀏覽器中開啟', 'Open in System Browser', '標準ブラウザで開く', '시스템 브라우저에서 열기', 'Abrir en el navegador', 'Ouvrir dans le navigateur', 'Im Systembrowser öffnen', 'Sistem tarayıcısında aç'],
-    omniRevealFolder: ['在文件夹中显示', '在資料夾中顯示', 'Reveal in Folder', 'フォルダに表示', '폴더에서 보기', 'Mostrar en carpeta', 'Afficher dans le dossier', 'Im Ordner anzeigen', 'Klasörde göster'],
-    omniInsertMention: ['作为 @引用 填入输入框', '作為 @引用 填入輸入框', 'Insert as @Mention', '@参照として入力欄へ挿入', '@멘션으로 입력창에 삽입', 'Insertar como @mención', 'Insérer comme @mention', 'Als @Erwähnung einfügen', '@Bahsetme olarak ekle'],
-    omniCopyLink: ['复制链接地址', '複製連結位址', 'Copy Link URL', 'リンクURLをコピー', '링크 URL 복사', 'Copiar enlace', 'Copier le lien', 'Link-URL kopieren', 'Bağlantı adresini kopyala'],
-    omniCopyAbsPath: ['复制绝对路径', '複製絕對路徑', 'Copy Absolute Path', '絶対パスをコピー', '절대 경로 복사', 'Copiar ruta absoluta', 'Copier le chemin absolu', 'Absoluten Pfad kopieren', 'Mutlak yolu kopyala'],
-    omniCopyRelPath: ['复制相对路径', '複製相對路徑', 'Copy Relative Path', '相対パスをコピー', '상대 경로 복사', 'Copiar ruta relativa', 'Copier le chemin relatif', 'Relativen Pfad kopieren', 'Göreli yolu kopyala'],
-    omniCopyText: ['复制文本', '複製文字', 'Copy Text', 'テキストをコピー', '텍스트 복사', 'Copiar texto', 'Copier le texte', 'Text kopieren', 'Metni kopyala'],
-    omniZoomDiagram: ['放大查看图表', '放大檢視圖表', 'Zoom Diagram', '図を拡大表示', '다이어그램 확대', 'Ampliar diagrama', 'Agrandir le diagramme', 'Diagramm vergrößern', 'Diyagramı yakınlaştır'],
-    omniViewWorkbench: ['检视台视图', '檢視台檢視', 'Workbench View', 'プレビュー表示', '워크벤치 보기', 'Vista Workbench', 'Vue Workbench', 'Workbench-Ansicht', 'Çalışma alanı görünümü'],
-    omniViewRaw: ['原始视图', '原始檢視', 'Raw View', 'ソース表示', '원본 보기', 'Vista sin formato', 'Vue brute', 'Rohansicht', 'Ham görünüm'],
-    omniViewPreview: ['预览', '預覽', 'Preview', 'プレビュー', '미리보기', 'Vista previa', 'Aperçu', 'Vorschau', 'Önizleme'],
-    omniViewSource: ['源码', '原始碼', 'Source', 'ソース', '소스', 'Código fuente', 'Code source', 'Quelltext', 'Kaynak'],
-    omniSandboxIsolated: ['沙盒隔离', '沙盒隔離', 'Sandbox Isolated', 'サンドボックス隔離', '샌드박스 격리', 'Aislado en sandbox', 'Isolé en sandbox', 'Sandbox-isoliert', 'Yalıtılmış sandbox'],
-    omniCopied: ['已复制', '已複製', 'Copied', 'コピー済', '복사됨', 'Copiado', 'Copié', 'Kopiert', 'Kopyalandı'],
-    omniMermaidDiagram: ['Mermaid 图表', 'Mermaid 圖表', 'Mermaid Diagram', 'Mermaid 図', 'Mermaid 다이어그램', 'Diagrama Mermaid', 'Diagramme Mermaid', 'Mermaid-Diagramm', 'Mermaid Diyagramı'],
-    omniMermaidSvg: ['Mermaid SVG 图表', 'Mermaid SVG 圖表', 'Mermaid SVG', 'Mermaid SVG', 'Mermaid SVG', 'Mermaid SVG', 'Mermaid SVG', 'Mermaid SVG', 'Mermaid SVG'],
-    omniHintClick: ['单击', '單擊', 'Click', 'クリック', '클릭', 'Clic', 'Clic', 'Klick', 'Tıkla'],
-    omniHintCtrlClick: ['Ctrl+单击', 'Ctrl+單擊', 'Ctrl+Click', 'Ctrl+クリック', 'Ctrl+클릭', 'Ctrl+Clic', 'Ctrl+Clic', 'Strg+Klick', 'Ctrl+Tıkla'],
+    omniOpenBuiltin: ['在右侧面板打开', 'Open in Side Pane', '右パネルで開く', 'Im Seitenbereich öffnen'],
+    omniOpenPreview: ['在右侧检视台预览', 'Preview in Workbench', 'ワークベンチでプレビュー', 'In Workbench vorschauen'],
+    omniOpenExternal: ['使用系统默认程序打开', 'Open in Default App', '既定のアプリで開く', 'In Standard-App öffnen'],
+    omniOpenBrowser: ['在系统浏览器中打开', 'Open in System Browser', '標準ブラウザで開く', 'Im Systembrowser öffnen'],
+    omniRevealFolder: ['在文件夹中显示', 'Reveal in Folder', 'フォルダに表示', 'Im Ordner anzeigen'],
+    omniInsertMention: ['作为 @引用 填入输入框', 'Insert as @Mention', '@参照として入力欄へ挿入', 'Als @Erwähnung einfügen'],
+    omniCopyLink: ['复制链接地址', 'Copy Link URL', 'リンクURLをコピー', 'Link-URL kopieren'],
+    omniCopyAbsPath: ['复制绝对路径', 'Copy Absolute Path', '絶対パスをコピー', 'Absoluten Pfad kopieren'],
+    omniCopyRelPath: ['复制相对路径', 'Copy Relative Path', '相対パスをコピー', 'Relativen Pfad kopieren'],
+    omniCopyText: ['复制文本', 'Copy Text', 'テキストをコピー', 'Text kopieren'],
+    omniZoomDiagram: ['放大查看图表', 'Zoom Diagram', '図を拡大表示', 'Diagramm vergrößern'],
+    omniViewWorkbench: ['检视台视图', 'Workbench View', 'プレビュー表示', 'Workbench-Ansicht'],
+    omniViewRaw: ['原始视图', 'Raw View', 'ソース表示', 'Rohansicht'],
+    omniViewPreview: ['预览', 'Preview', 'プレビュー', 'Vorschau'],
+    omniViewSource: ['源码', 'Source', 'ソース', 'Quelltext'],
+    omniSandboxIsolated: ['沙盒隔离', 'Sandbox Isolated', 'サンドボックス隔離', 'Sandbox-isoliert'],
+    omniCopied: ['已复制', 'Copied', 'コピー済', 'Kopiert'],
+    omniMermaidDiagram: ['Mermaid 图表', 'Mermaid Diagram', 'Mermaid 図', 'Mermaid-Diagramm'],
+    omniMermaidSvg: ['Mermaid SVG 图表', 'Mermaid SVG', 'Mermaid SVG', 'Mermaid SVG'],
+    omniHintClick: ['单击', 'Click', 'クリック', 'Klick'],
+    omniHintCtrlClick: ['Ctrl+单击', 'Ctrl+Click', 'Ctrl+クリック', 'Strg+Klick'],
     omniLargeAutoPreviewSkipped: [
       '文件较大 (>128KB)，已跳过自动预览',
-      '檔案較大 (>128KB)，已略過自動預覽',
       'Large file (>128KB), auto-preview skipped',
       '大きなファイル (>128KB) のため自動プレビューを省略',
-      '대용량 파일 (>128KB), 자동 미리보기 건너뜀',
-      'Archivo grande (>128KB), vista previa omitida',
-      'Fichier volumineux (>128KB), aperçu auto ignoré',
       'Große Datei (>128KB), Auto-Vorschau übersprungen',
-      'Büyük dosya (>128KB), otomatik önizleme atlandı',
     ],
   };
 
@@ -168,14 +163,10 @@
   }
 
   const LANG_RULES = [
-    [/^(?:zh-(?:tw|hk|mo|hant)|tw|hant)$/, 'zh-TW'],
+    [/^(?:zh-(?:tw|hk|mo|hant)|tw|hant)$/, 'zh-CN'],
     [/^zh\b/, 'zh-CN'],
     [/^(?:ja|jp)\b|^japanese$/, 'ja'],
-    [/^(?:ko|kr)\b|^korean$/, 'ko'],
-    [/^es\b|^spanish$/, 'es'],
-    [/^fr\b|^french$/, 'fr'],
     [/^de\b|^german$/, 'de'],
-    [/^tr\b|^turkish$|^türkçe$|^turkce$/, 'tr'],
     [/^en\b|^english$/, 'en'],
   ];
 
@@ -748,10 +739,10 @@
 
     function getStrings() {
       const lang = resolveLang();
-      const idx = LANG_INDEX[lang] ?? 2;
+      const idx = LANG_INDEX[lang] ?? 1;
       const base = {};
       for (const k of Object.keys(FALLBACK_ROWS)) {
-        base[k] = FALLBACK_ROWS[k][idx] ?? FALLBACK_ROWS[k][2];
+        base[k] = FALLBACK_ROWS[k][idx] ?? FALLBACK_ROWS[k][1];
       }
       try {
         const shared = W?.__agCsLocales?.getUiStrings?.(lang);
@@ -1322,19 +1313,22 @@
       return el;
     }
 
-    function getOverlayPortal() {
+    function getPortal(id, zIndex) {
       const b = D?.body || D?.documentElement;
       if (!b) return null;
-      let p = D.getElementById?.('ag-prism-overlay-portal') || b.querySelector?.('#ag-prism-overlay-portal');
+      let p = D.getElementById?.(id) || b.querySelector?.(`#${id}`);
       if (!p && D.body && typeof D.createElement === 'function') {
         p = markNoTranslate(D.createElement('div'));
-        p.id = 'ag-prism-overlay-portal';
+        p.id = id;
         p.setAttribute('data-ag-owned', '1');
-        if (p.style) p.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9990;contain:layout style';
+        if (p.style) p.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:${zIndex};contain:layout style`;
         D.body.appendChild(p);
       }
       return p || b;
     }
+
+    function getOverlayPortal() { return getPortal('ag-prism-overlay-portal', 9990); }
+    function getAuxPortal() { return getPortal('ag-prism-aux-portal', 20); }
 
     function openContextMenuAt(clientX, clientY, headerLabel, entries) {
       if (!D) return;
@@ -2200,6 +2194,7 @@
         return true;
       }
       if (root.querySelector?.(AUX_FILE_VIEW_SELECTOR)) return true;
+      if (root.querySelector?.('.file-viewer-root,.monaco-editor')) return false;
       return matchesShallowHostError(root);
     }
 
@@ -2310,7 +2305,7 @@
         if (!ext || !AUX_SWITCHABLE_EXTS.has(ext)) continue;
         const hostEl = resolveAuxMountHost(viewEl);
         if (auxSwitchByHost.has(hostEl) || hasMountedAuxAncestor(hostEl)) continue;
-        const portal = getOverlayPortal();
+        const portal = getAuxPortal();
         if (!portal) continue;
         const layer = markNoTranslate(D.createElement('div'));
         layer.className = 'ag-omni-aux-layer';
@@ -2445,7 +2440,7 @@ const tid = cur.getAttribute?.('data-testid');
 if (tid === 'agent-input-box' || tid === 'conversation-row-sidebar' || tid === 'conversation-list-sidebar' || tid === 'project-header') return finish(true);
 if (cur.parentElement?.getAttribute?.('data-testid') === 'sidebar-split' && cur === cur.parentElement.firstElementChild) return finish(true);
 const cls = typeof cur.className === 'string' ? cur.className : '';
-if (cls && (cls.indexOf('ag-prism-thought-') !== -1 || cls.indexOf('ag-omni-') !== -1 || cls.indexOf('ces-root') !== -1 || cls.indexOf('ag-cs-stream-chunk') !== -1 || cls.indexOf('ag-cs-code-scan') !== -1 || cls.indexOf('ag-cs-crab') !== -1 || cls.indexOf('ag-cs-conv-aura-host') !== -1 || cls.indexOf('ag-cs-ripple-host') !== -1 || cls.indexOf('ag-anim-icon') !== -1 || cls.indexOf('ag-cs-thinking-spark') !== -1 || cls.indexOf('ag-cs-prism-rim-cv') !== -1 || cls.indexOf('ag-cs-smooth-caret') !== -1 || cls.indexOf('ag-v2-mascot-') !== -1 || cls.indexOf('ag-v2-chroma-fx') !== -1)) return finish(true);
+if (cls && (cls.indexOf('ag-prism-thought-') !== -1 || cls.indexOf('ag-omni-') !== -1 || cls.indexOf('ces-root') !== -1 || cls.indexOf('ag-cs-stream-chunk') !== -1 || cls.indexOf('ag-cs-code-scan') !== -1 || cls.indexOf('ag-cs-crab') !== -1 || cls.indexOf('ag-cs-conv-aura-host') !== -1 || cls.indexOf('ag-cs-ripple-host') !== -1 || cls.indexOf('ag-anim-icon') !== -1 || cls.indexOf('ag-cs-thinking-spark') !== -1 || cls.indexOf('ag-cs-prism-rim-cv') !== -1 || cls.indexOf('ag-cs-smooth-caret') !== -1 || cls.indexOf('ag-v2-mascot-') !== -1 || cls.indexOf('ag-v2-chroma-fx') !== -1 || (!sawExplicitScan && (cls.indexOf('file-viewer-root') !== -1 || cls.indexOf('code-line') !== -1)))) return finish(true);
 }
 return finish(false);
 }
@@ -2606,6 +2601,10 @@ W.addEventListener?.('blur', onWindowBlurOrScroll); W.addEventListener?.('resize
 const domAttrFilter = ['data-ag-cs-spark-streaming', 'data-ag-cs-thought-streaming', 'data-active-file-uri', 'data-file-uri', 'data-uri', 'data-file-path'];
 const onDomMutations = (mutations) => {
 const batchIgnored = typeof WeakMap === 'function' ? new WeakMap() : null;
+for (const rec of mountedAuxSwitches) {
+const raw = extractAuxFileRef(rec.hostEl);
+if (raw && parseFileUriToPath(raw).filePath !== rec.filePath) scheduleIncrementalScan(rec.hostEl);
+}
 const auxCache = mountedAuxSwitches.size > 0 ? new Map() : null;
 const inAuxSplit = (el) => {
 if (!el) return false;
@@ -2665,7 +2664,7 @@ D.removeEventListener('click', onDocClickCapture, true); D.removeEventListener('
 D.removeEventListener('keydown', onDocKeyDown, true); D.removeEventListener('mousemove', onDocPointerMove, { passive: true });
 D.removeEventListener('visibilitychange', onWindowBlurOrScroll); D.removeEventListener('scroll', onWindowBlurOrScroll, { capture: true, passive: true });
 try { D.getElementById?.(STYLE_EL_ID)?.remove?.(); } catch (_) {}
-if (removeRootAttrs) { const pr = D.getElementById?.('ag-prism-overlay-portal'); if (pr && !pr.children?.length) try { pr.remove(); } catch (_) {} }
+if (removeRootAttrs) for (const id of ['ag-prism-overlay-portal', 'ag-prism-aux-portal']) { const pr = D.getElementById?.(id); if (pr && !pr.children?.length) try { pr.remove(); } catch (_) {} }
 if (D.documentElement) {
 D.documentElement.removeAttribute?.('data-ag-omni-hover-token');
 if (removeRootAttrs) { D.documentElement.removeAttribute?.('data-ag-prism-omni'); D.documentElement.removeAttribute?.('data-ag-prism-link-target'); }

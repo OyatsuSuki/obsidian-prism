@@ -23,7 +23,7 @@ function delegatedSummaryStamp(summary) {
 
 export class DelegatedUsage {
   constructor(client,{onSource=async()=>{},onUpdate=async()=>{},owns=()=>true,now=Date.now,
-    budgetBytes=2*1024*1024,maxAgents=32,maxEntries=2,refreshMs=15000,maxPerPass=null}={}) {
+    budgetBytes=2*1024*1024,maxAgents=32,maxEntries=8,refreshMs=15000,maxPerPass=null}={}) {
     Object.assign(this,{client,onSource,onUpdate,owns,now,budgetBytes,maxAgents,maxEntries,refreshMs,maxPerPass});
     // A Promise is truthy but is never proof of ownership. Callers must supply
     // the synchronous cached predicate, not the asynchronous marker verifier.
@@ -80,10 +80,11 @@ export class DelegatedUsage {
     const result=aggregateTaskUsage(task.sources.get(task.id)?.rows||[],childRows,{
       subagents:task.children.size,loadedSubagents:childRows.length,state:task.truncated||task.staleSources.size?'partial':state,
     });
-    // On restart, numeric saved task totals remain visible until the first pass
-    // can account for every known child. They are never treated as fresh/complete.
+    // On restart or before children finish loading, keep previously known
+    // subagent totals visible so the UI never flickers to 0 while refreshing.
     const savedTotal=task.result?.tokens?.totalTokens;
-    if(Number.isSafeInteger(savedTotal)&&(result.tokens?.totalTokens===null||savedTotal>result.tokens?.totalTokens))
+    const savedSub=task.result?.subagentTokens;
+    if(Number.isSafeInteger(savedTotal)&&(result.tokens?.totalTokens===null||savedTotal>result.tokens?.totalTokens||(childRows.length===0&&Number.isSafeInteger(savedSub)&&savedSub>0)))
       return {...task.result,tokens:{...task.result.tokens,complete:false},cache:{...task.result.cache,complete:false},subagents:Math.max(task.children.size,task.result.subagents),state:state==='loading'?'loading':'partial',complete:false};
     return result;
   }

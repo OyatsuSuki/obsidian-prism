@@ -214,31 +214,29 @@ final class WatcherApp {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: baseDir) else { return [:] }
         var stamp: [String: String] = [:]
-        for name in names {
-            if name.hasPrefix(".") { continue }
-            let lower = name.lowercased()
-            if !lower.hasSuffix(".css") && !lower.hasSuffix(".js") && !lower.hasSuffix(".json") {
-                continue
-            }
-            let full = (baseDir as NSString).appendingPathComponent(name)
-            if let attrs = try? fm.attributesOfItem(atPath: full) {
-                let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-                let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-                stamp[name] = "\(mtime):\(size)"
+        let rec: (String, String) -> Void = { key, path in
+            if let a = try? fm.attributesOfItem(atPath: path) {
+                stamp[key] = "\((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0):\((a[.size] as? NSNumber)?.int64Value ?? 0)"
             }
         }
-        for vendorRel in [
-            "vendor/omni-viewer/omni-client.js",
-            "vendor/thought-translator/thought-client.js",
-            "vendor/thought-translator/thought-settings-ui.js",
-            "vendor/inline-diff/inline-diff-client.js",
-        ] + RuntimeChannelFallback.watchedRelPaths {
-            let vendorFull = (baseDir as NSString).appendingPathComponent(vendorRel)
-            if let attrs = try? fm.attributesOfItem(atPath: vendorFull) {
-                let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-                let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-                stamp[vendorRel] = "\(mtime):\(size)"
+        for name in names where !name.hasPrefix(".") {
+            let l = name.lowercased()
+            if l.hasSuffix(".css") || l.hasSuffix(".js") || l.hasSuffix(".json") {
+                rec(name, (baseDir as NSString).appendingPathComponent(name))
             }
+        }
+        let feDir = (baseDir as NSString).appendingPathComponent("src/frontend")
+        if !CdpHelper.isSymbolicLinkOrUnsafePath(feDir), let feNames = try? fm.contentsOfDirectory(atPath: feDir) {
+            for name in feNames where !name.hasPrefix(".") {
+                let l = name.lowercased()
+                if (l.hasSuffix(".css") || l.hasSuffix(".js")),
+                   let p = CdpHelper.resolveSafePluginFile(baseDir: baseDir, relPath: "src/frontend/\(name)") {
+                    rec("src/frontend/\(name)", p)
+                }
+            }
+        }
+        for rel in ["vendor/omni-viewer/omni-client.js", "vendor/thought-translator/thought-client.js", "vendor/thought-translator/thought-settings-ui.js", "vendor/inline-diff/inline-diff-client.js"] + RuntimeChannelFallback.watchedRelPaths {
+            rec(rel, (baseDir as NSString).appendingPathComponent(rel))
         }
         return stamp
     }
@@ -691,6 +689,8 @@ final class WatcherApp {
 
         let runMainWatchLoop: () -> Void = { [self] in
             while !isExiting() {
+            // Drain autoreleased objects each poll
+            autoreleasepool {
             stateLock.lock()
             var isManualInFlight = manualArchiveInFlight
             stateLock.unlock()
@@ -761,7 +761,7 @@ final class WatcherApp {
                     }
                 }
                 _ = exitSem.wait(timeout: .now() + .milliseconds(750))
-                continue
+                return
             }
             if yieldingToDaemon {
                 yieldingToDaemon = false
@@ -883,6 +883,7 @@ final class WatcherApp {
             }
 
             _ = exitSem.wait(timeout: .now() + .seconds(2))
+            }
             }
         }
 

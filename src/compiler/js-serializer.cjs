@@ -212,7 +212,7 @@ function decodeSimpleTemplateBody(body) {
 
 function packTextJsExpr(text, maxDict = 5200) {
   if (text.length >= 8192) {
-    const lzPacked = packLzssJsExpr(text, ['ag-cs-home-panel', 'SIDEBAR_STUDIO_CLIENT_V2']);
+    const lzPacked = packLzssJsExpr(text, ['ag-cs-home-panel']);
     if (lzPacked && Buffer.byteLength(lzPacked, 'utf8') + 12 < Buffer.byteLength(serializeJsValue(text), 'utf8')) {
       return lzPacked;
     }

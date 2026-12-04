@@ -561,7 +561,7 @@ const CSS_BUCKET_ORDER = Object.freeze([
 ]);
 const CSS_BUCKET_MARK_PREFIX = '/*@ag:';
 const VIEW_HOME_RE = /(?:\.agy-home\b|\.ag-cs-home-|\.ag-cs-quota-|\.ag-cs-qbar-|\[data-ag-cs-home="(?:studio|classic)"\])/;
-const VIEW_SIDEBAR_RE = /(?:\[data-ag-cs-sidebar="on"\]|\.ag-cs-sb-more-|\[data-ag-sb-more-)/;
+const VIEW_SIDEBAR_RE = /\[data-ag-cs-sidebar="on"\]/;
 const VIEW_SETTINGS_RE = /(?:#ag-cs-settings-sec\b|\[data-ag-cs-settings-dlg="1"\]|\bdiv\[role="dialog"\]|\.agy-dialog\b)/;
 const THOUGHT_EXT_RE = /(?:\.ag-prism-thought-|\[data-ag-prism-thought-view=|\[data-op-(?:thought-panel|zh-))/;
 const KEYFRAME_BUCKET_MAP = { 'ag-b-gr': 'viewHome', 'ag-cs-sonar-pulse-light': 'themeLight', 'ag-prism-thought-chunk-in': 'thoughtExt' };

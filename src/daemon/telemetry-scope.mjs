@@ -50,6 +50,9 @@ export function extractScopeKeyFromUri(rawUri) {
   } catch {}
   const qm = s.match(/[?&#]remoteAuthority=([^&#\s]+)/i);
   const candidate = qm && qm[1] ? qm[1] : s;
+  // A '+' in a normal local path is not a remote authority. Bare
+  // "ssh-remote+host" values are accepted only from remoteAuthority=.
+  if (!qm && !/^vscode-remote:\/\//i.test(candidate)) return '';
   const sshMatch = candidate.match(/(?:^|vscode-remote:\/\/)ssh-remote\+([^/&#?\s]+)/i);
   if (sshMatch && sshMatch[1]) {
     const host = sanitizeScopeSegment(sshMatch[1]);

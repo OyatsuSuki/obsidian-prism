@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
-import { SIDEBAR_BINDING } from './constants.mjs';
 
 const require = createRequire(import.meta.url);
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
@@ -111,38 +110,6 @@ export function resolveChannelTeardown(cdpMod, specOrId) {
   return CHANNEL_TEARDOWN_MAP[id] || '';
 }
 
-export function buildSidebarCleanupExpression(force = false) {
-  const residueGuard = force
-    ? ''
-    : `const hasResidue = Boolean(
-          window.__agPrismSidebar ||
-          document.getElementById('ag-prism-sidebar-studio-css') ||
-          document.querySelector('[data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal')
-        );
-        if (!hasResidue) return { ok: true, status: 'clean' };`;
-  return `(() => {
-      try {
-        ${residueGuard}
-        if (document.documentElement) {
-          document.documentElement.setAttribute('data-ag-prism-sidebar-studio', 'off');
-        }
-        try { window.__agPrismSidebar?.destroy?.({ preserveRuntimeState: false }); } catch {}
-        try { delete window.__agPrismSidebar; } catch {}
-        for (const k of ['__agPrismSidebarHostOps', '__agPrismSidebarLastSendError', '__agPrismSidebarLastStartStage', '__agPrismSidebarLastStartFallback', '__agPrismSidebarLastSendFallback']) {
-          try { delete window[k]; delete globalThis[k]; } catch {}
-        }
-        try { delete window.${SIDEBAR_BINDING}; } catch {}
-        document.getElementById('ag-prism-sidebar-studio-css')?.remove();
-        document.querySelectorAll('[data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal').forEach((n) => n.remove());
-        if (document.documentElement) {
-          ['data-ag-prism-mode', 'data-ag-prism-chat-kind', 'data-ag-prism-chat-telemetry', 'data-ag-cs-space', 'data-ag-cs-space-palette', 'data-ag-cs-space-accent'].forEach((a) => document.documentElement.removeAttribute(a));
-        }
-        return { ok: true, status: 'cleaned' };
-      } catch {}
-      return { ok: true, status: 'disabled' };
-    })()`;
-}
-
 export function isSpecEnabledForConfig(cdpMod, spec, cfg) {
   if (!spec) return false;
   try {
@@ -159,7 +126,7 @@ export function isSpecEnabledForConfig(cdpMod, spec, cfg) {
     }
     return true;
   } catch {
-    return spec.id === 'omni' || spec.id === 'periodicPicker' || spec.id === 'mascot' || spec.id === 'homeStudio';
+    return spec.id === 'omni' || spec.id === 'mascot' || spec.id === 'homeStudio';
   }
 }
 

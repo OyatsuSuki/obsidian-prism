@@ -6,8 +6,8 @@ import crypto from 'node:crypto';
 export const ALLOWED_MT_HOSTS = Object.freeze(
   new Set(['translate.googleapis.com', 'www.bing.com'])
 );
-export const GTX_TARGET_LANG_MAP = Object.freeze({ 'zh-CN': 'zh-CN', 'zh-TW': 'zh-TW', en: 'en', ja: 'ja', ko: 'ko', es: 'es', fr: 'fr', de: 'de', tr: 'tr' });
-export const BING_TARGET_LANG_MAP = Object.freeze({ 'zh-CN': 'zh-Hans', 'zh-TW': 'zh-Hant', en: 'en', ja: 'ja', ko: 'ko', es: 'es', fr: 'fr', de: 'de', tr: 'tr' });
+export const GTX_TARGET_LANG_MAP = Object.freeze({ 'zh-CN': 'zh-CN', en: 'en', ja: 'ja', de: 'de' });
+export const BING_TARGET_LANG_MAP = Object.freeze({ 'zh-CN': 'zh-Hans', en: 'en', ja: 'ja', de: 'de' });
 
 const GTX_PROBE = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=ok';
 const BING_PAGE = 'https://www.bing.com/translator';
@@ -18,16 +18,16 @@ const REQ_MS = 9000;
 function normLang(lang) {
   const s = String(lang || '').trim().toLowerCase().replace(/_/g, '-');
   if (!s || s === 'auto' || s === 'yue' || s.startsWith('yue-') || s === 'zh-yue' || s.includes('cantonese')) return 'zh-CN';
-  if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-TW';
+  if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-CN';
   if (/^zh(?:\b|-)/.test(s)) return 'zh-CN';
-  for (const [re, code] of [[/^(ja|jp)(?:\b|-)|^japanese$/, 'ja'], [/^(ko|kr)(?:\b|-)|^korean$/, 'ko'], [/^es(?:\b|-)|^spanish$/, 'es'], [/^fr(?:\b|-)|^french$/, 'fr'], [/^de(?:\b|-)|^german$/, 'de'], [/^tr(?:\b|-)|^turkish$|^türkçe$/, 'tr'], [/^en(?:\b|-)|^english$/, 'en']]) {
+  for (const [re, code] of [[/^(ja|jp)(?:\b|-)|^japanese$/, 'ja'], [/^de(?:\b|-)|^german$/, 'de'], [/^en(?:\b|-)|^english$/, 'en']]) {
     if (re.test(s)) return code;
   }
-  return 'zh-CN';
+  return 'en';
 }
 
-export const mapGtxTargetLang = (lang) => GTX_TARGET_LANG_MAP[normLang(lang)] || 'zh-CN';
-export const mapBingTargetLang = (lang) => BING_TARGET_LANG_MAP[normLang(lang)] || 'zh-Hans';
+export const mapGtxTargetLang = (lang) => GTX_TARGET_LANG_MAP[normLang(lang)] || 'en';
+export const mapBingTargetLang = (lang) => BING_TARGET_LANG_MAP[normLang(lang)] || 'en';
 
 export function assertAllowedMtUrl(rawUrl) {
   let u;

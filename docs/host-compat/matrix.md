@@ -14,11 +14,12 @@
 | **v2.34.x** | 引入 Radix Portal 悬浮卡片 (`[data-radix-popper-content-wrapper]`)、右侧辅助/概览宿主面板 (`overview-panel-host` / `aux-pane-split`)、自动滚动视口 (`autoscroll-viewport`) 与计划步骤卡片 (`step-plan`)；收紧主背景透明链层级。 | `hoverCardPortal`, `autoscrollViewport`, `overviewPanelHost`, `stepPlan`, `chatBackdropChain` | `style.css`, `ui-runtime.js`, `host-workbench-enhancer.js`, `vendor/omni-viewer/omni-client.js`, `vendor/thought-translator/thought-client.js` | 在 `primary` 补齐新 `data-testid`，保留 `.agy-*` 语义类在 `fallback`；预计在 **v2.36.x** 回收旧 v2.33 兼容分支。 |
 | **v2.35.x** | 升级推理档位（Effort）触发控件与模型锁定状态选择器；新增侧边追问 `/btw` 原生入口 (`side-question-button`)；独立 Swarm Sidecar 窗口与主题同步属性 (`data-ag-prism-mode`) 联动增强。 | `modelSelectorTrigger`, `composerFooter`, `sideQuestionButton`, `chatBackdropChain` | `vendor/effort-slider/slider-coexist.js`, `context-menu-btw.js`, `vendor/host-i18n/swarm-i18n-runtime.js`, `style.css` | 统一通过 `host-selectors.cjs` 声明，避免在多模块硬编码脆弱 Tailwind 类名；预计在 **v2.37.x** 回收旧 v2.34 临时兜底。 |
 | **v2.35.2** | 统一 `Gemini Models` 配额池并调整 `group.description` 文本（`#176`），若先扫描描述会误标为 `Gemini (Argon)`；暗色模式输入区直角外框与边框对比度调整（`#107`）。 | `modelSelectorTrigger`, `composerEditor` | `usage-core.js`, `inline-fallback.js`, `style.css` | `usage-core.js` / `inline-fallback.js` 改用结构化 `id` / `groupId` / `name` / `label` / `window.id` 优先判定配额池，仅在缺失或泛化时回退扫描 `group.description`；暗色输入区外框已在 `style.css` 对齐。 |
-| **v2.36.0** (`Chrome/152`) | 宿主升级至 `Chrome/152`；设置弹窗改为预渲染 `display:none` 切页（聚焦输入框直开设置时 `runGuardedMut` 守卫易吞掉 `[role="dialog"]` 插入信号）；思考区 DOM 调整导致旧 `[data-testid="thinking-collapsible-trigger"]` 触发器回归跟踪中（`#184`）。 | `hoverCardPortal`, `stepPlan`（`thinkingCollapsibleTrigger` 跟踪中） | `ui-runtime.js`, `settings-panel.js`, `vendor/thought-translator/thought-client.js`, `style.css` | `ui-runtime.js` 已补齐 `dom-bus.replayRecords()` + `runGuardedMut` 守卫以兼容预渲染切页；`#184` 思考区触发器待在 `host-selectors.cjs` 补齐主锚点。**N-2 回收复核**：按第 4 节规约到达 `v2.36.0` 窗口对 `v2.33` 兼容分支执行复核——鉴于 `v2.33.0` 作为 `--remote-debugging-port=0` 机制起点及通用 `.agy-shell` 基础 `primary` 锚点仍承载既有用户入口，经复核决定保留核心 `v2.33` 基线契约并将冗余分支回收推迟至 `v2.37.x` 一并评估。 |
+| **v2.36.0** (`Chrome/152`) | 宿主升级至 `Chrome/152`；设置弹窗改为预渲染 `display:none` 切页。 | `hoverCardPortal`, `stepPlan` | `src/frontend/ui-runtime.js`, `src/frontend/settings-panel.js`, `vendor/thought-translator/thought-client.js`, `src/frontend/style.css` | `ui-runtime.js` 已补齐 `dom-bus.replayRecords()` + `runGuardedMut` 守卫以兼容预渲染切页。 |
+| **v2.38.0** (`Chrome/152`) | 原生合入模型官方彩色图标 (`[data-testid="model-selector-icon"]`)、底栏上下文与 5h/周双窗口用量弹窗 (`[data-testid="context-usage-indicator"]`)、侧栏自定义 (`[data-testid="customize-sidebar-button"]`) 及原生 `/btw` 与斜杠补全；底栏以 `.agy-composer-footer` 为主锚点。 | `composerFooter`, `contextUsageIndicator`, `modelSelectorIcon`, `stepPlan` | `src/frontend/model-glyph-crystal.js`, `vendor/pulse-dashboard/telemetry-bar.js`, `vendor/host-i18n/host-i18n-runtime.js`, `src/frontend/style.css` | 去重非 Orchestrator 模型图标并适配原生图标 `mono`/窄栏态；Ch13 重写为轻量流式指标条 + 原生弹窗融合块；移除 `sideQuestionButton`（避免 fallback 误命中模型按钮）及 `sidebarNavFold`/`Ch3`/`Ch4.5`/`Ch8`/`Ch16`/`Ch17`；`Ch4 host-i18n` 重写为静态外壳白名单。 |
 
 ---
 
-## 2. 集中式弹性选择器契约矩阵（13 条核心契约）
+## 2. 集中式弹性选择器契约矩阵（14 条核心契约）
 
 所有关键宿主 DOM 锚点统一登记在 `src/compat/host-selectors.cjs`，采用 **三层降级防御模型**：
 
@@ -33,14 +34,15 @@
 | `mainContentBody` | `critical` | `shell` | `2.33.0` | `style.css`, `ui-runtime.js`, `home-studio-panel.js`, `host-workbench-enhancer.js` |
 | `conversationView` | `critical` | `conversation` | `2.33.0` | `style.css`, `ui-runtime.js`, `stream-choreography.js`, `conv-aura.js`, `context-menu-btw.js` |
 | `composerEditor` | `critical` | `conversation` | `2.33.0` | `style.css`, `ui-runtime.js`, `smooth-caret.js`, `vendor/prompt-suggester/suggester-client.js` |
-| `modelSelectorTrigger` | `critical` | `conversation` | `2.33.0` | `ui-runtime.js`, `vendor/periodic-picker/periodic-picker.js`, `vendor/effort-slider/slider-coexist.js` |
-| `overviewPanelHost` | `major` | `shell` | `2.34.0` | `style.css`, `ui-runtime.js`, `vendor/omni-viewer/omni-client.js` |
-| `composerFooter` | `major` | `conversation` | `2.33.0` | `style.css`, `ui-runtime.js`, `vendor/effort-slider/slider-coexist.js` |
-| `autoscrollViewport` | `major` | `conversation` | `2.34.0` | `style.css`, `ui-runtime.js`, `host-workbench-enhancer.js` |
-| `modelSelectorPanel` | `optional` | `overlay` | `2.33.0` | `style.css`, `ui-runtime.js`, `vendor/periodic-picker/periodic-picker.js` |
-| `hoverCardPortal` | `optional` | `overlay` | `2.34.0` | `style.css`, `ui-runtime.js` |
-| `stepPlan` | `optional` | `overlay` | `2.34.0` | `style.css`, `ui-runtime.js`, `vendor/thought-translator/thought-client.js` |
-| `sideQuestionButton` | `optional` | `overlay` | `2.35.0` | `context-menu-btw.js`, `ui-runtime.js` |
+| `modelSelectorTrigger` | `critical` | `conversation` | `2.33.0` | `src/frontend/ui-runtime.js`, `src/frontend/model-glyph-crystal.js`, `vendor/effort-slider/slider-coexist.js` |
+| `modelSelectorIcon` | `optional` | `conversation` | `2.38.0` | `src/frontend/model-glyph-crystal.js`, `src/frontend/style.css` |
+| `overviewPanelHost` | `major` | `shell` | `2.34.0` | `src/frontend/style.css`, `src/frontend/ui-runtime.js`, `vendor/omni-viewer/omni-client.js` |
+| `composerFooter` | `major` | `conversation` | `2.38.0` | `src/frontend/style.css`, `src/frontend/ui-runtime.js`, `vendor/pulse-dashboard/telemetry-bar.js`, `vendor/effort-slider/slider-coexist.js` |
+| `contextUsageIndicator` | `major` | `conversation` | `2.38.0` | `vendor/pulse-dashboard/telemetry-bar.js`, `src/frontend/style.css` |
+| `autoscrollViewport` | `major` | `conversation` | `2.34.0` | `src/frontend/style.css`, `src/frontend/ui-runtime.js`, `src/frontend/host-workbench-enhancer.js` |
+| `modelSelectorPanel` | `optional` | `overlay` | `2.33.0` | `src/frontend/style.css`, `src/frontend/ui-runtime.js`, `src/frontend/model-glyph-crystal.js` |
+| `hoverCardPortal` | `optional` | `overlay` | `2.34.0` | `src/frontend/style.css`, `src/frontend/ui-runtime.js` |
+| `stepPlan` | `optional` | `overlay` | `2.34.0` | `src/frontend/style.css`, `src/frontend/ui-runtime.js`, `vendor/thought-translator/thought-client.js` |
 
 ---
 

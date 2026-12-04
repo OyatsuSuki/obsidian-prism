@@ -1454,7 +1454,6 @@ async function verifyLiveWindowAttach(targetCdp, portOverride = null) {
         `(() => ({
         hasPrism: Boolean(window.__agPrism),
         hasRepoBridge: Boolean(window.__agPrismRepoBridge),
-        hasSidebarBridge: Boolean(window.__agPrismSidebarBridge),
         version: document.documentElement?.getAttribute('data-ag-prism') || null,
         hasStyle: Boolean(document.getElementById('ag-prism-css')),
       }))()`,
@@ -1472,7 +1471,6 @@ async function verifyLiveWindowAttach(targetCdp, portOverride = null) {
           title: safeTitle,
           version: state.version,
           hasRepoBridge: state.hasRepoBridge,
-          hasSidebarBridge: state.hasSidebarBridge,
         });
       }
     } catch {
@@ -1777,11 +1775,6 @@ async function installPlugin(opts = {}) {
     } catch {}
   }
 
-  const sidebarStudio = {
-    hasService: fs.existsSync(path.join(targetDir, "vendor", "sidebar-studio", "sidebar-service.mjs")),
-    hasClient: fs.existsSync(path.join(targetDir, "vendor", "sidebar-studio", "sidebar-client.js")),
-  };
-
   const statusSnap = getPluginInstallStatus({
     targetDir,
     hostProbe: opts.hostProbe,
@@ -1818,7 +1811,6 @@ async function installPlugin(opts = {}) {
     shortcuts,
     launcher,
     deferredRelaunchHost,
-    sidebarStudio,
     selfCheck,
     daemon: daemonInfo,
     live: liveCheck,
@@ -1861,19 +1853,6 @@ async function uninstallPlugin(opts = {}) {
           } catch {
           } finally {
             if (s) s.close();
-          }
-        }
-        if (typeof cdp.listSwarmTargets === "function" && cdp.SWARM_I18N_REMOVE_EXPRESSION) {
-          const swarmTargets = await cdp.listSwarmTargets(port).catch(() => []);
-          for (const st of swarmTargets) {
-            let s = null;
-            try {
-              s = await cdp.CdpSession.connect(st.webSocketDebuggerUrl, 2000);
-              await s.evaluate(cdp.SWARM_I18N_REMOVE_EXPRESSION);
-            } catch {
-            } finally {
-              if (s) s.close();
-            }
           }
         }
       }
@@ -2107,8 +2086,6 @@ function getPluginInstallStatus(opts = {}) {
   const pluginJsonPath = path.join(targetDir, "plugin.json");
   const sidecarJsonPath = path.join(targetDir, "sidecars", "daemon", "sidecar.json");
   const logoPath = path.join(targetDir, "assets", "logo.svg");
-  const sidebarServicePath = path.join(targetDir, "vendor", "sidebar-studio", "sidebar-service.mjs");
-  const sidebarClientPath = path.join(targetDir, "vendor", "sidebar-studio", "sidebar-client.js");
   const thoughtServicePath = path.join(targetDir, "vendor", "thought-translator", "translator-service.mjs");
   const wallpaperServicePath = path.join(targetDir, "vendor", "wallpaper", "wallpaper-service.mjs");
   const pidFile = path.join(targetDir, ".daemon.pid");
@@ -2134,8 +2111,6 @@ function getPluginInstallStatus(opts = {}) {
     targetDir,
     hasLogo: fs.existsSync(logoPath),
     hasSidecar: fs.existsSync(sidecarJsonPath),
-    hasSidebarService: fs.existsSync(sidebarServicePath),
-    hasSidebarClient: fs.existsSync(sidebarClientPath),
     hasThoughtTranslator,
     hasWallpaperChannel,
     bareAntigravityRunning,

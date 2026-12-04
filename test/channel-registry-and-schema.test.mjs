@@ -1,6 +1,7 @@
 // Phase 2A 契约测试：CONFIG_SCHEMA 单一真相源、CHANNEL_REGISTRY 微内核、cdp.js Facade 兼容与三端打包完整性
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,18 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { PURGE_DATA_FILES as MANIFEST_PURGE_DATA_FILES } from '../src/platform/install-manifest.cjs';
 import { collectNativePluginEntries, createInstallManifestPayload } from '../scripts/build-common.mjs';
+import {
+  AddonRegistry,
+  MAX_MANIFEST_BYTES,
+  isLabEnabled,
+  isTrustedAddonUrl,
+  isValidSemver,
+  validateSafeRelativePath,
+  validateAddonManifest,
+  validateAddonsDir,
+  resolveSafeAddonsDir,
+} from '../sidecars/daemon/addon-registry.mjs';
+import { PrismDaemon } from '../sidecars/daemon/main.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -15,11 +28,11 @@ const cdp = require(path.join(ROOT, 'cdp.js'));
 
 const LEGACY_CDP_EXPORTS = [
   'STYLE_ID', 'LEGACY_STYLE_ID', 'PLUGIN_VERSION',
-  'SETTING_BINDING', 'LEGACY_SETTING_BINDING', 'OMNI_BINDING', 'SIDEBAR_BINDING',
+  'SETTING_BINDING', 'LEGACY_SETTING_BINDING', 'OMNI_BINDING',
   'INLINE_DIFF_BINDING', 'WALLPAPER_BINDING', 'SUGGESTER_BINDING',
   'PORT_FILE', 'PID_FILE', 'CONFIG_FILE', 'DEFAULT_CONFIG', 'VALIDATORS',
   'validateConfigEntry', 'reconcileConfigAliases',
-  'isEligibleTarget', 'isSwarmSidecarUrl', 'redactSensitiveUrl',
+  'isEligibleTarget', 'redactSensitiveUrl',
   'readPidFromLockFile', 'parseWindowsTasklistCsv', 'inspectProcessSync',
   'matchesExpectedDaemonSignature', 'isExpectedDaemonProcess',
   'CDP_OPT_IN_SWITCH', 'LNK_MAX_FILE_BYTES', 'APP_STORAGE_MAX_BYTES',
@@ -49,29 +62,25 @@ const LEGACY_CDP_EXPORTS = [
   'spawnDetachedHostRelaunchHelper',
   'RUNTIME_PARTS', 'SYNC_ROOT_FILES', 'REMOVE_EXPRESSION',
   'readConfig', 'writeConfig', 'invalidateConfigCache', 'readCss', 'readPort',
-  'listPages', 'listSwarmTargets', 'getBrowserWsUrl', 'CdpSession',
+  'listPages', 'getBrowserWsUrl', 'CdpSession',
   'minifyCss', 'minifyGlsl', 'minifyJs', 'stripJsFunctionsByName', 'prepareRuntimePart',
   'computeHash', 'buildConfigRefreshExpression', 'buildInjectExpression',
   'BUNDLE_CACHE_SCHEMA_VERSION', 'BUNDLE_CACHE_FILENAME', 'BUNDLE_CACHE_MAX_ENTRIES',
   'computeBundleSourceHash', 'computeBundleConfigHash',
   'getBundleCacheStats', 'resetBundleCacheStats', 'flushPendingBundleCache',
-  'buildOmniClientExpression', 'buildSidebarStudioExpression',
+  'buildOmniClientExpression',
   'shouldEnableHostI18n', 'readWindowsPreferredUiLanguage', 'detectSystemUiLocale',
   'resolveSystemLangNode', '_setWindowsUiLocaleReaderForTest',
   'buildHostI18nExpression', 'buildRelaunchDialogCopy', 'HOST_I18N_REMOVE_EXPRESSION',
-  'shouldEnableSwarmI18n', 'buildSwarmI18nExpression', 'SWARM_I18N_REMOVE_EXPRESSION',
   'ISOLATED_HOST_I18N_PAUSE_EXPRESSION', 'ISOLATED_HOST_I18N_RESUME_EXPRESSION',
   'shouldEnableThought', 'buildThoughtExpression', 'THOUGHT_REMOVE_EXPRESSION',
   'buildInlineDiffInjectExpression', 'INLINE_DIFF_REMOVE_EXPRESSION',
   'buildWallpaperExpression', 'WALLPAPER_REMOVE_EXPRESSION',
-  'PERIODIC_PICKER_MODULE_FILES', 'shouldEnablePeriodicPicker',
-  'buildPeriodicPickerExpression', 'PERIODIC_PICKER_REMOVE_EXPRESSION',
   'DEFERRED_ROOT_MODULES',
   'buildSettingsChannelExpression', 'SETTINGS_REMOVE_EXPRESSION',
   'shouldEnableMascot', 'buildMascotChannelExpression', 'MASCOT_REMOVE_EXPRESSION',
   'buildSuggesterExpression', 'SUGGESTER_REMOVE_EXPRESSION',
   'shouldEnableHomeStudio', 'buildHomeStudioChannelExpression', 'HOME_STUDIO_REMOVE_EXPRESSION',
-  'isSafeV2SidebarClientSource',
 ];
 
 function listAllSrcCjsFiles(rootDir) {
@@ -174,16 +183,13 @@ test('CONFIG_SCHEMA is the single source of truth for DEFAULT_CONFIG, VALIDATORS
   assert.equal(wbSpec.cfgSig({ sidebarRestyle: false, sidebarNavFold: false, scrollBottomMotion: 'off', motionLevel: 'minimal' }), 'off');
 });
 
-test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with valid metadata and gating', () => {
+test('CHANNEL_REGISTRY contract covers all 12 delayed/on-demand channels with valid metadata and gating', () => {
   const expectedIds = [
     'omni',
-    'sidebar',
     'hostI18n',
-    'swarmI18n',
     'thought',
     'inlineDiff',
     'wallpaper',
-    'periodicPicker',
     'settings',
     'mascot',
     'suggester',
@@ -191,8 +197,6 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'telemetry',
     'effortSlider',
     'workbenchEnhancer',
-    'contextMenu',
-    'projectPartitions',
   ];
 
   const descriptors = cdp.getChannelDescriptors();
@@ -251,30 +255,19 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
   const gatedOffCfg = {
     ...cdp.DEFAULT_CONFIG,
     omniModule: 'off',
-    sidebarStudio: 'off',
     hostLocalization: 'off',
     thoughtTranslate: 'off',
-    periodicModelPicker: 'off',
     mascot: 'off',
     homeLayout: 'native',
     telemetryModule: 'off',
     effortSliderModule: 'off',
-    sidebarNavFold: 'off',
     scrollBottomMotion: 'instant',
     sidebarRestyle: false,
     motionLevel: 'off',
-    contextMenu: false,
   };
   assert.equal(cdp.findChannel('omni').shouldEnable(gatedOffCfg), false);
-  assert.equal(cdp.findChannel('sidebar').shouldEnable(gatedOffCfg), false);
-  assert.equal(cdp.findChannel('swarmI18n').shouldEnable(gatedOffCfg), false);
-  assert.equal(cdp.findChannel('swarmI18n').build(gatedOffCfg), '');
-  assert.equal(cdp.findChannel('projectPartitions').shouldEnable(gatedOffCfg), false);
-  assert.equal(cdp.findChannel('projectPartitions').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('thought').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('thought').build(gatedOffCfg), '');
-  assert.equal(cdp.findChannel('periodicPicker').shouldEnable(gatedOffCfg), false);
-  assert.equal(cdp.findChannel('periodicPicker').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('mascot').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('mascot').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('homeStudio').shouldEnable(gatedOffCfg), false);
@@ -285,26 +278,24 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
   assert.equal(cdp.findChannel('effortSlider').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('workbenchEnhancer').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('workbenchEnhancer').build(gatedOffCfg), '');
-  assert.equal(cdp.findChannel('contextMenu').shouldEnable(gatedOffCfg), false);
-  assert.equal(cdp.findChannel('contextMenu').build(gatedOffCfg), '');
 
   const offReport = cdp.getChannelBudgetReport(gatedOffCfg, { noDiskCache: true });
   assert.equal(offReport.ok, true);
-  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'periodicPicker', 'mascot', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions']) {
+  for (const id of ['omni', 'thought', 'mascot', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer']) {
     const row = offReport.channels.find((c) => c.id === id);
     assert.equal(row.enabled, false);
     assert.equal(row.bytes, 0);
   }
 });
 
-test('PURGE_DATA_FILES aligns 100% with src/platform/install-manifest.cjs and cdp.js Facade preserves all 151 legacy exports', () => {
+test('PURGE_DATA_FILES aligns 100% with src/platform/install-manifest.cjs and cdp.js Facade preserves all 139 active exports', () => {
   assert.deepEqual([...cdp.PURGE_DATA_FILES], [...MANIFEST_PURGE_DATA_FILES]);
 
   const missing = LEGACY_CDP_EXPORTS.filter((k) => !Object.prototype.hasOwnProperty.call(cdp, k));
   const undefs = LEGACY_CDP_EXPORTS.filter((k) => cdp[k] === undefined);
   assert.deepEqual(missing, [], `Missing legacy cdp.js exports: ${missing.join(', ')}`);
   assert.deepEqual(undefs, [], `Undefined legacy cdp.js exports: ${undefs.join(', ')}`);
-  assert.equal(LEGACY_CDP_EXPORTS.length, 151);
+  assert.equal(LEGACY_CDP_EXPORTS.length, 139);
 
   // Re-requiring cdp.js yields an isolated stateful instance
   const cdpPath = require.resolve(path.join(ROOT, 'cdp.js'));
@@ -346,7 +337,7 @@ test('Bundle source hash and channel cache automatically invalidate on 1-byte ed
     fs.copyFileSync(path.join(ROOT, 'cdp.js'), isoCdpPath);
     fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(tmpDir, 'package.json'));
     fs.copyFileSync(path.join(ROOT, 'config.example.json'), path.join(tmpDir, 'config.example.json'));
-    fs.copyFileSync(path.join(ROOT, 'style.css'), path.join(tmpDir, 'style.css'));
+    fs.copyFileSync(path.join(ROOT, 'src/frontend/style.css'), path.join(tmpDir, 'style.css'));
     fs.cpSync(path.join(ROOT, 'src'), path.join(tmpDir, 'src'), { recursive: true });
     for (const part of cdp.RUNTIME_PARTS) {
       const dst = path.join(tmpDir, part);
@@ -396,7 +387,7 @@ test('Bundle source hash and channel cache automatically invalidate on 1-byte ed
 });
 
 test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zombie exports, install-plugin decouples patch-asar, and teardown cleans all 16 audited globals safely', () => {
-  const settingsPanel = require(path.join(ROOT, 'settings-panel.js'));
+  const settingsPanel = require(path.join(ROOT, 'src/frontend/settings-panel.js'));
   const processProbe = require(path.join(ROOT, 'src', 'platform', 'process-probe.cjs'));
 
   // 1) settings-panel.js language & mascot enums/defaults aligned with src/config/schema.cjs
@@ -451,7 +442,7 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   ]) {
     assert.equal(Object.prototype.hasOwnProperty.call(cdp, zombie), false, `cdp.js must no longer export zombie symbol ${zombie}`);
   }
-  for (const chId of ['telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu']) {
+  for (const chId of ['telemetry', 'effortSlider', 'workbenchEnhancer']) {
     assert.ok(cdp.findChannel(chId)?.teardown?.length > 0, `CHANNEL_REGISTRY.${chId}.teardown must remain intact`);
   }
 
@@ -516,10 +507,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 56 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 53 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 56, 'CONFIG_SCHEMA expected 56 keys');
+  assert.equal(allSchemaKeys.length, 53, 'CONFIG_SCHEMA expected 53 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -542,7 +533,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     const enumBlock = src.match(patterns.enumBlock);
     assert.ok(enumBlock, `${label} missing declarative enum schema table`);
     const enumRows = [...enumBlock[1].matchAll(patterns.enumRow)];
-    assert.ok(enumRows.length >= 40, `${label} expected >= 40 enum schema entries, got ${enumRows.length}`);
+    assert.ok(enumRows.length >= 36, `${label} expected >= 36 enum schema entries, got ${enumRows.length}`);
 
     const defaults = {};
     const validators = {};
@@ -659,7 +650,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
 });
 
 test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-facing keys in CONFIG_SCHEMA', () => {
-  const settingsPanel = require(path.join(ROOT, 'settings-panel.js'));
+  const settingsPanel = require(path.join(ROOT, 'src/frontend/settings-panel.js'));
   const cfgSchema = cdp.CONFIG_SCHEMA;
   const panelSchema = settingsPanel.PRISM_SETTINGS_SCHEMA;
 
@@ -728,5 +719,360 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-f
     } else {
       assert.fail(`Unexpected CONFIG_SCHEMA.${key}.type: ${cfgSpec.type}`);
     }
+  }
+});
+
+// ── AddonRegistry Security & Lifecycle ──────────────────────────────────────
+
+function mkAddonTempDir(prefix) {
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+function sha256Hex(content) {
+  return crypto.createHash('sha256').update(Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8')).digest('hex');
+}
+
+function makeMockAddonResponse({ status = 200, headers = {}, body = '' } = {}) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
+  const hdrMap = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (name) => hdrMap.get(String(name).toLowerCase()) ?? null },
+    body: {
+      getReader() {
+        let sent = false;
+        return {
+          async read() {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: new Uint8Array(buf) };
+          },
+          async cancel() {},
+          releaseLock() {},
+        };
+      },
+      async cancel() {},
+    },
+    async arrayBuffer() { return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength); },
+    async text() { return buf.toString('utf8'); },
+  };
+}
+
+test('AddonRegistry URL allowlist, relative path & manifest schema validation block SSRF, traversal, and malformed manifests', () => {
+  const allowedUrls = [
+    'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/manifest.json',
+    'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/demo/manifest.json',
+    'https://api.github.com/repos/RMvdesi/obsidian-prism/releases/latest',
+    'https://objects.githubusercontent.com/github-production-release-asset-123/asset.js?sig=abc',
+    'https://release-assets.githubusercontent.com/asset/foo.js',
+    'https://github-releases.githubusercontent.com/1234/demo.js',
+  ];
+  for (const url of allowedUrls) {
+    assert.equal(isTrustedAddonUrl(url), true, `Expected trusted URL to pass: ${url}`);
+  }
+
+  const blockedUrls = [
+    '',
+    'http://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/manifest.json',
+    'file:///etc/passwd',
+    'data:application/json,{}',
+    'https://github.com:443/RMvdesi/obsidian-prism/releases/download/v1.0.8/manifest.json',
+    'https://github.com:8443/RMvdesi/obsidian-prism/releases/download/v1.0.8/manifest.json',
+    'https://objects.githubusercontent.com:443/asset.js',
+    'https://user@github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/manifest.json',
+    'https://user:pass@raw.githubusercontent.com/RMvdesi/obsidian-prism/main/a.json',
+    'https://evil.example.com/RMvdesi/obsidian-prism/manifest.json',
+    'https://github.com.evil.com/RMvdesi/obsidian-prism/manifest.json',
+    'https://127.0.0.1/RMvdesi/obsidian-prism/manifest.json',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://github.com/other-org/obsidian-prism/releases/download/v1/manifest.json',
+    'https://github.com/RMvdesi/obsidian-prism-evil/releases/download/v1/manifest.json',
+    'https://raw.githubusercontent.com/attacker/obsidian-prism/main/manifest.json',
+    'https://api.github.com/repos/attacker/obsidian-prism/releases/latest',
+    'https://github.com/RMvdesi/obsidian-prism/',
+    'https://github.com/RMvdesi/obsidian-prism/../attacker/repo/manifest.json',
+    'https://github.com/RMvdesi/obsidian-prism/%2e%2e/attacker/manifest.json',
+    'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/a%5cb.js',
+    'https://objects.githubusercontent.com/a%00b.js',
+  ];
+  for (const url of blockedUrls) {
+    assert.equal(isTrustedAddonUrl(url), false, `Expected untrusted URL to be rejected: ${url}`);
+  }
+
+  assert.equal(validateSafeRelativePath('index.js').ok, true);
+  assert.equal(validateSafeRelativePath('lib/sub/worker.mjs').ok, true);
+  for (const p of [
+    '', '../escape.js', 'a/../b.js', './index.js', '/etc/passwd', '\\windows\\system32\\cmd.exe',
+    'a\\b.js', 'C:/temp/a.js', 'C:rel.js', 'file.js:ads', 'bad\0name.js', 'trailing-slash/',
+    'trailing-dot.', 'trailing-space ', 'CON.js', 'sub/NUL', 'conversations_archive/hack.js',
+    'prism-knowledge-space/hack.js', 'antigravity-spark/hack.js', '.git/config', 'manifest.json',
+  ]) {
+    assert.equal(validateSafeRelativePath(p).ok, false, `Expected bad relative path rejected: ${JSON.stringify(p)}`);
+  }
+
+  assert.equal(isValidSemver('1.0.8'), true);
+  assert.equal(isValidSemver('1.0.8-beta.2'), true);
+  assert.equal(isValidSemver('1.0.8-'), false);
+  assert.equal(isValidSemver('not-a-version'), false);
+
+  const goodSha = sha256Hex('console.log(1);');
+  const manifestUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/sample/manifest.json';
+  const okManifest = validateAddonManifest(
+    { id: 'sample-addon', version: '1.2.3', entry: 'index.js', files: [{ path: 'index.js', sha256: goodSha }] },
+    { manifestUrl }
+  );
+  assert.equal(okManifest.ok, true);
+  assert.equal(okManifest.manifest.files[0].url, 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/sample/index.js');
+
+  for (const badManifest of [
+    { id: 'Bad_ID', version: '1.0.0', files: [{ path: 'a.js', sha256: goodSha }] },
+    { id: 'a', version: '1.0.0', files: [{ path: 'a.js', sha256: goodSha }] },
+    { id: 'valid-id', version: '1.0.0', files: [{ path: 'a.js', sha256: 'short' }] },
+    { id: 'valid-id', version: '1.0.0', entry: 'missing.js', files: [{ path: 'a.js', sha256: goodSha }] },
+    { id: 'valid-id', version: '1.0.0', files: [{ path: 'a.js', sha256: goodSha, url: 'https://evil.example.com/a.js' }] },
+  ]) {
+    assert.equal(validateAddonManifest(badManifest, { manifestUrl }).ok, false);
+  }
+});
+
+test('AddonRegistry bundled status (0 network), install/upgrade SHA-256/redirect/size/rollback, and remove lifecycle', async () => {
+  const tmpDir = mkAddonTempDir('prism-addon-lifecycle-');
+  let bundledFetchCalls = 0;
+  try {
+    const bundledDir = path.join(tmpDir, 'bundled-addons');
+    const defaultRegistry = new AddonRegistry({
+      rootDir: ROOT,
+      addonsDir: bundledDir,
+      fetchFn: async () => { bundledFetchCalls += 1; throw new Error('unexpected_network_call'); },
+    });
+    assert.deepEqual(defaultRegistry.listAddons().addons, []);
+    assert.equal(bundledFetchCalls, 0);
+
+    const bundledCfg = [{ id: 'bundled-telemetry', name: 'Bundled Telemetry', entry: 'vendor/pulse-dashboard/telemetry-bar.js' }];
+    const bundledReg = new AddonRegistry({
+      rootDir: ROOT,
+      addonsDir: bundledDir,
+      bundledAddons: bundledCfg,
+      fetchFn: async () => { bundledFetchCalls += 1; throw new Error('unexpected_network_call'); },
+    });
+    const bundled = bundledReg.listAddons().addons.find((a) => a.id === 'bundled-telemetry');
+    assert.ok(bundled && bundled.kind === 'bundled' && bundled.installed && bundled.available && !bundled.removable);
+    assert.equal(bundledReg.getAddonStatus('bundled-telemetry').addon.installed, true);
+    assert.equal(bundledReg.getAddonStatus('uninstalled-demo').addon.installed, false);
+    assert.equal(bundledFetchCalls, 0);
+    assert.equal(bundledReg.remove('bundled-telemetry').error, 'cannot_remove_bundled_addon');
+    assert.equal(fs.existsSync(bundledDir), false, 'Must not create addonsDir before install');
+
+    const addonsDir = path.join(tmpDir, 'addons');
+    const file1Body = 'export const hello = () => "v1";\n';
+    const file2Body = 'export const helper = 42;\n';
+    const manifestUrl = 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/manifest.json';
+    const cdnFile1Url = 'https://objects.githubusercontent.com/github-production-release-asset-1/index.js';
+    const file2Url = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/demo-pack/lib/helper.js';
+
+    const seenRedirectModes = [];
+    const routes = new Map([
+      [manifestUrl, () => makeMockAddonResponse({
+        status: 200,
+        body: JSON.stringify({
+          id: 'demo-pack',
+          version: '1.0.0',
+          name: 'Demo Pack',
+          entry: 'index.js',
+          files: [
+            { path: 'index.js', url: 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/index.js', sha256: sha256Hex(file1Body), size: Buffer.byteLength(file1Body) },
+            { path: 'lib/helper.js', url: file2Url, sha256: sha256Hex(file2Body), size: Buffer.byteLength(file2Body) },
+          ],
+        }),
+      })],
+      ['https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/index.js', () => makeMockAddonResponse({ status: 302, headers: { location: cdnFile1Url } })],
+      [cdnFile1Url, () => makeMockAddonResponse({ status: 200, body: file1Body })],
+      [file2Url, () => makeMockAddonResponse({ status: 200, body: file2Body })],
+    ]);
+
+    const fetchFn = async (url, opts) => {
+      seenRedirectModes.push(opts?.redirect);
+      const handler = routes.get(url);
+      return handler ? handler() : makeMockAddonResponse({ status: 404 });
+    };
+    const registry = new AddonRegistry({ rootDir: ROOT, addonsDir, bundledAddons: bundledCfg, fetchFn });
+
+    const res = await registry.install({ manifestUrl });
+    assert.equal(res.ok, true);
+    assert.equal(res.id, 'demo-pack');
+    assert.equal(res.version, '1.0.0');
+    assert.equal(res.filesCount, 2);
+    assert.ok(seenRedirectModes.every((m) => m === 'manual'));
+
+    const installedDir = path.join(addonsDir, 'demo-pack');
+    assert.equal(fs.readFileSync(path.join(installedDir, 'index.js'), 'utf8'), file1Body);
+    assert.equal(fs.readFileSync(path.join(installedDir, 'lib', 'helper.js'), 'utf8'), file2Body);
+    assert.equal(fs.existsSync(path.join(installedDir, 'manifest.json')), true);
+    assert.deepEqual(fs.readdirSync(addonsDir), ['demo-pack']);
+    assert.equal(registry.getAddonStatus('demo-pack').addon.version, '1.0.0');
+
+    // Failed v2 SHA-256 preserves v1; valid v2 atomically replaces v1
+    const v2BadUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/demo-pack/v2-bad.json';
+    const v2TamperedUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/demo-pack/v2-tampered.js';
+    routes.set(v2BadUrl, () => makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'demo-pack', version: '2.0.0', entry: 'index.js', files: [{ path: 'index.js', url: v2TamperedUrl, sha256: sha256Hex('good-v2') }] }) }));
+    routes.set(v2TamperedUrl, () => makeMockAddonResponse({ status: 200, body: 'corrupted-v2' }));
+    const v2BadRes = await registry.install({ manifestUrl: v2BadUrl });
+    assert.equal(v2BadRes.ok, false);
+    assert.equal(v2BadRes.error, 'sha256_mismatch');
+    assert.equal(fs.readFileSync(path.join(installedDir, 'index.js'), 'utf8'), file1Body);
+
+    const v2Body = 'export const hello = () => "v2";\n';
+    const v2GoodUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/demo-pack/v2-good.json';
+    const v2FileUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/demo-pack/v2.js';
+    routes.set(v2GoodUrl, () => makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'demo-pack', version: '2.0.0', entry: 'index.js', files: [{ path: 'index.js', url: v2FileUrl, sha256: sha256Hex(v2Body) }] }) }));
+    routes.set(v2FileUrl, () => makeMockAddonResponse({ status: 200, body: v2Body }));
+    const v2GoodRes = await registry.install({ manifestUrl: v2GoodUrl });
+    assert.equal(v2GoodRes.ok, true);
+    assert.equal(v2GoodRes.version, '2.0.0');
+    assert.equal(fs.readFileSync(path.join(installedDir, 'index.js'), 'utf8'), v2Body);
+    assert.equal(fs.existsSync(path.join(installedDir, 'lib', 'helper.js')), false);
+    assert.deepEqual(fs.readdirSync(addonsDir), ['demo-pack']);
+
+    // Size cap, fresh SHA-256 mismatch, redirect hijack/loop, oversized manifest, bundled spoof
+    const cappedReg = new AddonRegistry({ rootDir: ROOT, addonsDir, maxFileBytes: 2048, fetchFn });
+    const bigBuf = Buffer.alloc(4096, 0x61);
+    const bigUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/too-big/manifest.json';
+    const bigFileUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/too-big/big.bin';
+    routes.set(bigUrl, () => makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'too-big', version: '1.0.0', files: [{ path: 'big.bin', url: bigFileUrl, sha256: sha256Hex(bigBuf) }] }) }));
+    routes.set(bigFileUrl, () => makeMockAddonResponse({ status: 200, body: bigBuf }));
+    assert.equal((await cappedReg.install({ manifestUrl: bigUrl })).error, 'payload_too_large');
+    assert.equal(fs.existsSync(path.join(addonsDir, 'too-big')), false);
+
+    const badShaUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/bad-sha/manifest.json';
+    const badFileUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/bad-sha/main.js';
+    routes.set(badShaUrl, () => makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'bad-sha', version: '1.0.0', files: [{ path: 'main.js', url: badFileUrl, sha256: sha256Hex('expected-content') }] }) }));
+    routes.set(badFileUrl, () => makeMockAddonResponse({ status: 200, body: 'tampered-content!' }));
+    assert.equal((await registry.install({ manifestUrl: badShaUrl })).error, 'sha256_mismatch');
+    assert.equal(fs.existsSync(path.join(addonsDir, 'bad-sha')), false);
+    assert.deepEqual(fs.readdirSync(addonsDir), ['demo-pack']);
+
+    for (const [slug, loc, expectedErr] of [
+      ['hijack.json', 'https://evil.example.com/steal.json', 'untrusted_redirect_url'],
+      ['cross-repo.json', 'https://github.com/attacker/evil/manifest.json', 'untrusted_redirect_url'],
+      ['port.json', 'https://objects.githubusercontent.com:443/a.json', 'untrusted_redirect_url'],
+    ]) {
+      const u = `https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/${slug}`;
+      routes.set(u, () => makeMockAddonResponse({ status: 302, headers: { location: loc } }));
+      assert.equal((await registry.install({ manifestUrl: u })).error, expectedErr);
+    }
+    const loopUrl = 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8/loop.json';
+    routes.set(loopUrl, () => makeMockAddonResponse({ status: 302, headers: { location: loopUrl } }));
+    assert.equal((await registry.install({ manifestUrl: loopUrl })).error, 'too_many_redirects');
+
+    const hugeUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/huge/manifest.json';
+    routes.set(hugeUrl, () => makeMockAddonResponse({ status: 200, body: Buffer.alloc(MAX_MANIFEST_BYTES + 64, 0x20) }));
+    assert.equal((await registry.install({ manifestUrl: hugeUrl })).error, 'payload_too_large');
+
+    const spoofUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/spoof/manifest.json';
+    routes.set(spoofUrl, () => makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'bundled-telemetry', version: '9.9.9', files: [{ path: 'index.js', url: file2Url, sha256: sha256Hex(file2Body) }] }) }));
+    assert.equal((await registry.install({ manifestUrl: spoofUrl })).error, 'cannot_override_bundled_addon');
+
+    const rmRes = registry.remove('demo-pack');
+    assert.equal(rmRes.ok, true);
+    assert.equal(rmRes.removed, true);
+    assert.equal(fs.existsSync(installedDir), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('AddonRegistry blocks symlink/junction targets, redline addonsDir, hijacked AG_PRISM_ADDONS_DIR, and gates daemon actions behind OBSIDIAN_PRISM_ADDONS_LAB=1', async () => {
+  const tmpDir = mkAddonTempDir('prism-addon-sec-');
+  const prevLab = process.env.OBSIDIAN_PRISM_ADDONS_LAB;
+  let fetchCalls = 0;
+  try {
+    assert.equal(validateAddonsDir(path.join(tmpDir, 'conversations_archive', 'addons')).ok, false);
+    assert.equal(validateAddonsDir(path.join(tmpDir, 'prism-knowledge-space', 'addons')).ok, false);
+    assert.equal(validateAddonsDir(path.join(tmpDir, 'Antigravity-Spark', 'addons')).ok, false);
+    assert.throws(() => new AddonRegistry({ rootDir: ROOT, addonsDir: path.join(tmpDir, 'conversations_archive', 'addons') }), /redline_addons_dir/);
+
+    const evilEnvDir = path.join(tmpDir, 'unrelated-folder');
+    fs.mkdirSync(evilEnvDir, { recursive: true });
+    assert.equal(resolveSafeAddonsDir({ env: { AG_PRISM_ADDONS_DIR: evilEnvDir } }), null);
+    const validEnvDir = path.join(tmpDir, 'obsidian-prism', 'addons');
+    assert.equal(resolveSafeAddonsDir({ env: { AG_PRISM_ADDONS_DIR: validEnvDir } }), path.resolve(validEnvDir));
+    const regBadEnv = new AddonRegistry({ rootDir: ROOT, homeDir: tmpDir, env: { AG_PRISM_ADDONS_DIR: evilEnvDir } });
+    assert.equal(regBadEnv._rejectedEnvAddonsDir, true);
+    assert.notEqual(regBadEnv.addonsDir, path.resolve(evilEnvDir));
+
+    const addonsDir = path.join(tmpDir, 'safe-addons');
+    const outsideVictim = path.join(tmpDir, 'outside-victim');
+    fs.mkdirSync(addonsDir, { recursive: true });
+    fs.mkdirSync(outsideVictim, { recursive: true });
+    const victimFile = path.join(outsideVictim, 'precious.txt');
+    fs.writeFileSync(victimFile, 'do-not-touch', 'utf8');
+    fs.symlinkSync(outsideVictim, path.join(addonsDir, 'linked-addon'), process.platform === 'win32' ? 'junction' : 'dir');
+
+    const payload = 'export const x = 1;\n';
+    const linkManifestUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/linked-addon/manifest.json';
+    const linkFileUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/linked-addon/index.js';
+    const symReg = new AddonRegistry({
+      rootDir: ROOT,
+      addonsDir,
+      fetchFn: async (url) =>
+        url === linkManifestUrl
+          ? makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'linked-addon', version: '1.0.0', files: [{ path: 'index.js', url: linkFileUrl, sha256: sha256Hex(payload) }] }) })
+          : makeMockAddonResponse({ status: 200, body: payload }),
+    });
+    assert.equal((await symReg.install({ manifestUrl: linkManifestUrl })).error, 'refused_symlink_target');
+    assert.equal(fs.readFileSync(victimFile, 'utf8'), 'do-not-touch');
+    assert.equal(fs.existsSync(path.join(outsideVictim, 'index.js')), false);
+    assert.equal(symReg.remove('linked-addon').error, 'refused_symlink_target');
+    assert.equal(symReg.listAddons().addons.some((a) => a.id === 'linked-addon'), false);
+    assert.equal(symReg.remove('../outside-victim').ok, false);
+    assert.equal(fs.readFileSync(victimFile, 'utf8'), 'do-not-touch');
+
+    // PrismDaemon executeRepoAction fail-closed gating behind OBSIDIAN_PRISM_ADDONS_LAB === '1'
+    const labDir = path.join(tmpDir, 'lab-addons');
+    const codeBody = 'export const ok = true;\n';
+    const labManifestUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/lab-mod/manifest.json';
+    const labCodeUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/lab-mod/mod.js';
+    const labReg = new AddonRegistry({
+      rootDir: ROOT,
+      addonsDir: labDir,
+      bundledAddons: [{ id: 'bundled-telemetry', name: 'Bundled Telemetry', entry: 'vendor/pulse-dashboard/telemetry-bar.js' }],
+      fetchFn: async (url) => {
+        fetchCalls += 1;
+        return url === labManifestUrl
+          ? makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'lab-mod', version: '1.0.0', files: [{ path: 'mod.js', url: labCodeUrl, sha256: sha256Hex(codeBody) }] }) })
+          : makeMockAddonResponse({ status: 200, body: codeBody });
+      },
+    });
+    const daemon = new PrismDaemon({ rootDir: ROOT, _testAddonRegistry: labReg, enableAutoUpdateTimer: false, enableStorageGuardTimer: false, silent: true });
+
+    for (const val of [undefined, '', '0', 'true', '1 ']) {
+      if (val === undefined) delete process.env.OBSIDIAN_PRISM_ADDONS_LAB;
+      else process.env.OBSIDIAN_PRISM_ADDONS_LAB = val;
+      assert.equal(isLabEnabled(), false);
+      for (const action of ['addons-list', 'addons-status', 'addons-install', 'addons-remove']) {
+        const denied = await daemon.executeRepoAction({ action, id: 'bundled-telemetry', manifestUrl: labManifestUrl });
+        assert.equal(denied.ok, false);
+        assert.equal(denied.error, 'addons_lab_disabled');
+      }
+    }
+    assert.equal(fetchCalls, 0);
+
+    process.env.OBSIDIAN_PRISM_ADDONS_LAB = '1';
+    assert.equal(isLabEnabled(), true);
+    const listRes = await daemon.executeRepoAction({ action: 'addons-list' });
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.labEnabled, true);
+    assert.equal(listRes.addons.some((a) => a.id === 'bundled-telemetry' && a.kind === 'bundled'), true);
+    assert.equal((await daemon.executeRepoAction({ action: 'addons-status', id: 'bundled-telemetry' })).addon.installed, true);
+    assert.equal(fetchCalls, 0);
+    assert.equal((await daemon.executeRepoAction({ action: 'addons-install', manifestUrl: labManifestUrl })).id, 'lab-mod');
+    assert.equal(fs.existsSync(path.join(labDir, 'lab-mod', 'mod.js')), true);
+    assert.equal((await daemon.executeRepoAction({ action: 'addons-remove', id: 'lab-mod' })).removed, true);
+    assert.equal(fs.existsSync(path.join(labDir, 'lab-mod')), false);
+  } finally {
+    if (prevLab === undefined) delete process.env.OBSIDIAN_PRISM_ADDONS_LAB;
+    else process.env.OBSIDIAN_PRISM_ADDONS_LAB = prevLab;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

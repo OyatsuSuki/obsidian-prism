@@ -132,7 +132,7 @@
       if (isIgnRec(rec, c)) continue;
       const t = rec?.target, el = t && (t.nodeType === 1 ? t : t.parentElement);
       if (el?.getAttribute && ((ga(el, 'data-testid') || '').includes('model-selector') || el.closest?.(MDL_SEL))) return true;
-      for (const n of rec?.addedNodes || []) {
+      for (const n of [...(rec?.addedNodes || []), ...(rec?.removedNodes || [])]) {
         if (!n || n.nodeType !== 1 || isIgnTarget(n, c)) continue;
         const r = ga(n, 'role') || '', tid = ga(n, 'data-testid') || '';
         if (tid.includes('model-selector') || tid === SUB_TID || r === 'menu' || r === 'listbox' || r === 'dialog' || n.classList?.contains?.('agy-overlay') || ((n.tagName === 'DIV' || n.tagName === 'BUTTON') && qs(n, MDL_SEL))) return true;
@@ -181,8 +181,8 @@
       const onRecords = (recs) => {
         if (disc) return;
         stats.rawMutations += 1;
+        if (!touchesModel(recs, new Map())) { stats.skippedIrrelevant += 1; return; }
         const open = isMenu(doc), closed = wasOpen && !open;
-        if (!closed && !touchesModel(recs, new Map())) { stats.skippedIrrelevant += 1; return; }
         if (Array.isArray(recs)) for (let i = 0; i < recs.length && q.length < 48; i++) q.push(recs[i]);
         const el = Date.now() - lastAt, wMs = open ? MENU_THROTTLE_MS : THROTTLE_MS;
         let subAdded = false;

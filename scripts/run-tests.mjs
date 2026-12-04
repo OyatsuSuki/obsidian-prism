@@ -13,20 +13,15 @@ const skipGates = args.has('--no-gates');
 // Heavy integration / installer-build / long-timer suites skipped in --fast local dev loop
 // (always included in full `npm test` and CI).
 const SLOW_INTEGRATION_TESTS = new Set([
-  'auto-update.test.mjs',
   'bundle.test.mjs',
-  'inline-diff-rpc.test.mjs',
-  'installer.test.mjs',
-  'macos-installer.test.mjs',
-  'omni-server.test.mjs',
+  'daemon-core.test.mjs',
+  'inline-diff.test.mjs',
+  'installers-and-packaging.test.mjs',
+  'omni-viewer.test.mjs',
   'prompt-suggester.test.mjs',
-  'security-daemon.test.mjs',
-  'uninstall-and-storage.test.mjs',
-  'v107-beta2-thought-proxy.test.mjs',
-  'v107-beta3-installer-hardening.test.mjs',
-  'v107-beta3-update-resilience.test.mjs',
-  'v107-wave3-daemon-perf.test.mjs',
-  'v108-ls-memory-guard.test.mjs',
+  'security-hardening.test.mjs',
+  'storage-and-archive.test.mjs',
+  'update-and-relaunch.test.mjs',
   'vendor-coexist.test.mjs',
 ]);
 

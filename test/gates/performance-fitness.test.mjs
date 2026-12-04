@@ -242,8 +242,8 @@ function makeFakeElement(tag, docRef, opts = {}) {
 
 // ── 1 & 2: Issue #97 主页闪烁修复 + 原地 resize 不销毁重建 WebGL2 + 0fps 休眠 ──
 test('Performance Fitness 1 & 2: home-ripple-host 120ms resize debounce, in-place WebGL2 resize (0 program rebuild), sync wake(true) anti-flicker, and strict 0fps sleep', () => {
-  const rippleCoreSrc = fs.readFileSync(path.join(ROOT, 'ripple-core.js'), 'utf8');
-  const hostSrc = fs.readFileSync(path.join(ROOT, 'home-ripple-host.js'), 'utf8');
+  const rippleCoreSrc = fs.readFileSync(path.join(ROOT, 'src', 'frontend', 'ripple-core.js'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'src', 'frontend', 'home-ripple-host.js'), 'utf8');
   const workerSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'ripple-worker.js'), 'utf8');
   const clock = makeClock(1000);
   const docBus = makeBus();
@@ -374,7 +374,7 @@ test('Performance Fitness 1 & 2: home-ripple-host 120ms resize debounce, in-plac
 
 // ── 3: conv-aura PR #102 native VSync + performance 60fps 封顶 + Issue #97 同步重绘 + swapCv 自愈 ──
 test('Performance Fitness 3: conv-aura native VSync pacing (~53-60fps), performance <=60fps cap, sync resize repaint, and webglcontextlost swapCv recovery', () => {
-  const convAuraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
+  const convAuraSrc = fs.readFileSync(path.join(ROOT, 'src', 'frontend', 'conv-aura.js'), 'utf8');
   const workerSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'ripple-worker.js'), 'utf8');
   const clock = makeClock(1000);
   const docBus = makeBus();
@@ -517,7 +517,7 @@ test('Performance Fitness 3: conv-aura native VSync pacing (~53-60fps), performa
 // ── 4: ripple-worker 1x1 探针通过、120ms 超时/CSP 失败、webglcontextlost 回退、0fps/0 IPC 与 0 泄漏 ──
 test('Performance Fitness 4: ripple-worker 1x1 probe cache, 120ms timeout & CSP fallback, webglcontextlost swapCv recovery, 0 postMessage sleep, perf modes & disposeAll 0 leak', async () => {
   const workerSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'ripple-worker.js'), 'utf8');
-  const rippleCore = require(path.join(ROOT, 'ripple-core.js'));
+  const rippleCore = require(path.join(ROOT, 'src', 'frontend', 'ripple-core.js'));
 
   function makeWorkerHarness({ mode = 'ok' } = {}) {
     let createdWorkers = 0;
@@ -779,9 +779,9 @@ test('Performance Fitness 4: ripple-worker 1x1 probe cache, 120ms timeout & CSP 
 });
 
 // ── 5: ripple-core PR #103 + mediump/highp/ign | vial-core 双 Canvas 零 drawImage | crystal-prism-core DPR/MSAA ──
-test('Performance Fitness 5: ripple-core fbm3/mediump/ign, vial-core layered zero-copy Canvas (0 drawImage), and crystal-prism-core MSAA/DPR caps', () => {
+test('Performance Fitness 5: ripple-core fbm3/mediump/ign and crystal-prism-core MSAA/DPR caps', () => {
   // 5a) ripple-core shader 精度与 PR #103 fbm3 / early-out / halftone guard
-  const rippleCore = require(path.join(ROOT, 'ripple-core.js'));
+  const rippleCore = require(path.join(ROOT, 'src', 'frontend', 'ripple-core.js'));
   const hFrag = rippleCore.HORIZON_FRAGMENT_SHADER;
   assert.ok(hFrag.includes('precision mediump float;'), 'HORIZON_FRAGMENT_SHADER must use precision mediump float');
   assert.ok(hFrag.includes('uniform highp vec2 uRes;') && hFrag.includes('float ign(highp vec2 p)'), 'Must preserve highp vec2 coords & ign() anti-banding dither');
@@ -789,54 +789,12 @@ test('Performance Fitness 5: ripple-core fbm3/mediump/ign, vial-core layered zer
   assert.ok(hFrag.includes('glow * topFeather < 0.0008'), 'Must include PR #103 transparent fragment early-out');
   assert.ok(hFrag.includes('dotMsk > 0.001 ? halftone('), 'Must guard halftone() with dotMsk > 0.001');
 
-  const rawRipple = fs.readFileSync(path.join(ROOT, 'ripple-core.js'), 'utf8');
+  const rawRipple = fs.readFileSync(path.join(ROOT, 'src', 'frontend', 'ripple-core.js'), 'utf8');
   assert.ok(rawRipple.includes('const FRAGMENT_SHADER = `#version 300 es\nprecision mediump float;'), 'ASCII FRAGMENT_SHADER must use precision mediump float');
   assert.ok(rawRipple.includes('uniform highp vec2 size;'), 'ASCII FRAGMENT_SHADER must keep highp vec2 coords');
 
-  // 5b) vial-core 双叠层 Canvas：DOM 挂载态严格 0 次 ctx2d.drawImage(glCanvas) 跨上下文拷贝
-  const vialCore = require(path.join(ROOT, 'vial-core.js'));
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  const doc = { hidden: false };
-  const html = makeFakeElement('html', doc);
-  doc.documentElement = html;
-  const created = [];
-  doc.createElement = (tag) => { const n = makeFakeElement(tag, doc); created.push(n); return n; };
-  globalThis.document = doc;
-  globalThis.window = { devicePixelRatio: 2 };
-  try {
-    const slot = makeFakeElement('div', doc);
-    const topCanvas = makeFakeElement('canvas', doc);
-    slot.appendChild(topCanvas);
-    const vial = vialCore.mountPhysicalWaterVial(topCanvas, {
-      fill: 0.48,
-      streaming: true,
-      getState: () => ({ isDark: true, camp: 'gemini', critical: false, fill: 0.48, maxTokens: 512000, hoveredSlice: -1, streaming: true }),
-    });
-    assert.equal(vial.getDebugState().rendererMode, 'webgl2');
-    assert.equal(vial.getDebugState().zeroCopy, true, 'Mounted vial must activate single-canvas zero-copy WebGL2');
-    assert.equal(vial.getDebugState().singleCanvas, true, 'Mounted vial must restore single <canvas> architecture');
-    assert.equal(slot.children.length, 1, 'Parent slot must contain strictly 1 <canvas> (scale marks composited via u_scaleTex)');
-
-    for (let i = 0; i < 20; i++) vial.step(0.016);
-    assert.equal(topCanvas._drawImageCalls || 0, 0, 'Single-canvas vial must execute strictly 0 ctx2d.drawImage(glCanvas) cross-context blits');
-    assert.ok(topCanvas._glStats.drawArrays >= 20, 'WebGL2 canvas renders directly every frame');
-    assert.ok(topCanvas._glStats.texImage2D >= 2, 'WebGL2 canvas must upload waveTex + static u_scaleTex overlay');
-
-    // contextlost 自动退回 2D 不黑屏
-    topCanvas.dispatch('webglcontextlost');
-    vial.step(0.016);
-    assert.equal(vial.getDebugState().rendererMode, '2d');
-
-    vial.dispose();
-    assert.equal(slot.children.length, 1, 'dispose() leaves original single <canvas> intact');
-  } finally {
-    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
-    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
-  }
-
-  // 5c) crystal-prism-core 默认关闭冗余 MSAA（仅 quality 开启）且 DPR 封顶 <=1.5（performance <=1.0）
-  const crystalCore = require(path.join(ROOT, 'crystal-prism-core.js'));
+  // 5b) crystal-prism-core 默认关闭冗余 MSAA（仅 quality 开启）且 DPR 封顶 <=1.5（performance <=1.0）
+  const crystalCore = require(path.join(ROOT, 'src', 'frontend', 'crystal-prism-core.js'));
   const capturedGlOpts = [];
   const prevDoc2 = globalThis.document;
   const prevWin2 = globalThis.window;
@@ -922,9 +880,9 @@ test('Performance Fitness 6: profile-live-perf CLI --help smoke, expression safe
 // ── 7: ui-runtime homeStudio 缓存校对 usageCore 迟到自动销毁重建 ──
 test('Performance Fitness 7: ui-runtime resolveHomeStudioCtl disposes and recreates homeStudio instance when usageCore arrives late', () => {
   const cdp = require(path.join(ROOT, 'cdp.js'));
-  const uiMainFactory = require(path.join(ROOT, 'ui-runtime.js'));
-  const i18nCore = require(path.join(ROOT, 'i18n-core.js'));
-  const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
+  const uiMainFactory = require(path.join(ROOT, 'src', 'frontend', 'ui-runtime.js'));
+  const i18nCore = require(path.join(ROOT, 'src', 'frontend', 'i18n-core.js'));
+  const i18nLocales = require(path.join(ROOT, 'src', 'frontend', 'i18n-locales.js'));
 
   const docBus = makeBus();
   const winBus = makeBus();
@@ -1015,14 +973,14 @@ test('Performance Fitness 7: ui-runtime resolveHomeStudioCtl disposes and recrea
 });
 
 // ── 8: R2 永久性能红线门禁（V8 .prop IC / 0 preserveDrawingBuffer:true / 暗色 CSS <180KB + wallpaper 不写 html.style / Canvas 瘦身 + stub <2KB）──
-test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserveDrawingBuffer:true, dark CSS <180KB + wallpaper no html.style, lazy miniCrabs + single-canvas vial + stub <2KB', () => {
+test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserveDrawingBuffer:true, dark CSS <180KB + wallpaper no html.style, lazy miniCrabs', () => {
   const cdp = require(path.join(ROOT, 'cdp.js'));
   const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
   const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
   const ch1BundleSrc = fs.readFileSync(path.join(ROOT, 'src', 'compiler', 'ch1-bundle.cjs'), 'utf8');
 
   // 8a) Ch1 热路径 3 模块与核心延迟通道永久禁用 .prop 池化
-  for (const hotPart of ['src/runtime/dom-bus.js', 'stream-choreography.js', 'ui-runtime.js']) {
+  for (const hotPart of ['src/runtime/dom-bus.js', 'src/frontend/stream-choreography.js', 'src/frontend/ui-runtime.js']) {
     assert.ok(ch1BundleSrc.includes(`'${hotPart}'`), `CH1_NO_MEMBER_PROP_POOL_PARTS must permanently lock ${hotPart}`);
   }
   const ch1Expr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }, { noDiskCache: true });
@@ -1034,11 +992,9 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
 
   // 8b) 全仓 0 处 preserveDrawingBuffer: true，且所有运行期 WebGL2 上下文显式声明 preserveDrawingBuffer: false
   const webglRuntimeFiles = [
-    'ripple-core.js',
+    'src/frontend/ripple-core.js',
     'src/runtime/ripple-worker.js',
-    'crystal-prism-core.js',
-    'vial-core.js',
-    'vendor/periodic-picker/keyboard-3d-gl.js',
+    'src/frontend/crystal-prism-core.js',
   ];
   for (const rel of webglRuntimeFiles) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -1059,7 +1015,7 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
   walkCode(ROOT);
 
   // 8c) 暗色对话态激活 CSS < 180 KB 且 wallpaper-client.js 变量不写 html.style
-  const rawCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const rawCss = fs.readFileSync(path.join(ROOT, 'src', 'frontend', 'style.css'), 'utf8');
   const flatMin = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(rawCss)));
   const buckets = cssPack.splitCssIntoBuckets(flatMin);
   const darkChatActiveBytes = ['core', 'viewSidebar', 'motionFull'].reduce((sum, k) => sum + Buffer.byteLength(buckets[k] || '', 'utf8'), 0);
@@ -1095,8 +1051,8 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
   assert.ok(wpRoot && wpRoot.style['--ag-prism-wp-opacity'] === '0.4', 'wallpaper-client.js must sink --ag-prism-wp-* onto #ag-prism-wallpaper-root');
   wp.destroy();
 
-  // 8d) dual-mascot-rig miniCrabs 惰性 0 Canvas + vial-core 单 Canvas 纹理叠加 0 drawImage + periodic-picker-stub.js < 2048 B
-  const rig = require(path.join(ROOT, 'dual-mascot-rig.js'));
+  // 8d) dual-mascot-rig miniCrabs 惰性 0 Canvas
+  const rig = require(path.join(ROOT, 'src', 'frontend', 'dual-mascot-rig.js'));
   const mDoc = { hidden: false };
   const mHtml = makeFakeElement('html', mDoc);
   mDoc.documentElement = mHtml;
@@ -1109,12 +1065,4 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
   const miniGroup = mHost.children.find((n) => n.className === 'ag-v2-mini-pile');
   assert.ok(miniGroup && miniGroup.children.length === 0, 'dual-mascot-rig miniCrabs must create strictly 0 <canvas> when disabled');
   stage.dispose();
-
-  const vialSrc = fs.readFileSync(path.join(ROOT, 'vial-core.js'), 'utf8');
-  assert.ok(vialSrc.includes('u_scaleTex'), 'vial-core.js must composite scale marks via single-canvas u_scaleTex texture overlay');
-  assert.equal(/\.drawImage\s*\(\s*glCanvas/.test(vialSrc), false, 'vial-core.js must perform 0 ctx2d.drawImage(glCanvas) copies');
-
-  const stubPath = path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-picker-stub.js');
-  const stubBytes = fs.statSync(stubPath).size;
-  assert.ok(stubBytes < 2048, `periodic-picker-stub.js (${stubBytes} B) must stay strictly < 2048 B`);
 });

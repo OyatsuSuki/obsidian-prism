@@ -65,7 +65,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
         remove: (c) => classes.delete(c),
       },
       get className() { return Array.from(classes).join(' '); },
-      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => { classes.add(c); }); },
       children,
       parentElement: null,
       parentNode: null,
@@ -353,14 +353,13 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
   try {
     const res = vm.runInNewContext(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG), sandbox);
     assert.equal(res.status, 'ok');
-    // Load Channel 10 Mascot, Channel 12 Home Studio, Channel 9 Settings & Phase 3B offloaded Channels 13~16 on demand
+    // Load Channel 10 Mascot, Channel 12 Home Studio, Channel 9 Settings & offloaded Channels 13~15 on demand
     vm.runInNewContext(cdp.buildMascotChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildHomeStudioChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildSettingsChannelExpression(), sandbox);
     vm.runInNewContext(cdp.buildTelemetryChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildEffortSliderChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildWorkbenchEnhancerChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
-    vm.runInNewContext(cdp.buildContextMenuChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     assert.equal(html.getAttribute('data-ag-cs-style'), '1');
     assert.equal(html.getAttribute('data-ag-cs-palette'), 'obsidian');
     assert.equal(html.getAttribute('data-ag-cs-home'), 'studio');
@@ -417,11 +416,8 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     assert.ok(home.querySelector('.ag-cs-ripple-canvas'));
     assert.ok(card.querySelector('.ag-cs-crab'));
     assert.equal(card.getAttribute('data-ag-cs-prism-box'), '1');
-    const glyph = modelBtn.querySelector('.ag-cs-model-glyph');
-    assert.ok(glyph, 'Expected official brand model glyph on model-selector-trigger');
-    assert.equal(modelBtn.firstChild, glyph);
-    assert.equal(glyph.getAttribute('data-brand'), 'gemini');
-    assert.equal(glyph.getAttribute('data-tier'), 'low');
+    // v2.38: Gemini/Claude/OpenAI rely on native <img data-testid="model-selector-icon">; Prism injects 0 duplicate glyph
+    assert.equal(modelBtn.querySelector('.ag-cs-model-glyph'), null, 'v2.38 must not inject duplicate glyph for Gemini');
     assert.equal(queuedWrap.getAttribute('data-ag-cs-queued'), '1');
     assert.equal(queuedWrap.style.getPropertyValue('margin-bottom'), '46px');
 
@@ -532,7 +528,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
         .map((b) => b.getAttribute('data-ag-cs-key'))
         .filter(Boolean)
     );
-    assert.equal(settingKeys.size, 38);
+    assert.equal(settingKeys.size, 34);
     assert.ok(settingKeys.has('darkAura'), 'Expected darkAura setting key in Appearance panel');
     assert.ok(settingKeys.has('darkAuraStyle'), 'Expected darkAuraStyle setting key in Appearance panel');
     for (const expectedKey of [
@@ -548,19 +544,15 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
       'language',
       'hostLocalization',
       'effortMemory',
-      'periodicModelPicker',
       'composerRestyle',
       'placeholderStyle',
       'smoothCaret',
-      'contextMenu',
       'mascot',
       'sidebarRestyle',
       'sidebarCompact',
-      'sidebarNavFold',
       'thoughtTranslate',
       'thoughtTrigger',
       'telemetryModule',
-      'sidebarStudio',
       'autoUpdate',
       'updateChannel',
       'effortSliderModule',
@@ -574,7 +566,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
       assert.ok(settingKeys.has(expectedKey), `Missing settings control for ${expectedKey}`);
     }
 
-    // Verify all 5 language buttons switch dashboard, greeting, placeholder & settings copy + emit CDP binding
+    // Verify all 5 language buttons (auto + 4 locales) switch dashboard, greeting, placeholder & settings copy + emit CDP binding
     const bindingCalls = [];
     sandbox[cdp.SETTING_BINDING] = (payload) => bindingCalls.push(JSON.parse(payload));
     const getLangBtns = () =>
@@ -597,19 +589,10 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
       assert.equal(placeholder.getAttribute('data-ag-cs-placeholder'), expectedPlaceholder);
     };
 
-    // Verify all 9 language buttons switch dashboard, greeting, placeholder & settings copy + emit CDP binding (no yue)
-    assert.equal(getLangBtns().length, 9, 'Expected exactly 9 language buttons');
+    // Verify all 4 language buttons (zh-CN/en/ja/de)
+    assert.equal(getLangBtns().length, 4, 'Expected exactly 4 language buttons (zh-CN/en/ja/de)');
     assert.equal(getLangBtns().some((b) => b.getAttribute('data-ag-cs-val') === '"yue"'), false, 'yue button must be removed');
-    checkLangSwitch('zh-TW', '外觀', '介面語言', '概覽', '接下來做什麼？', '描述任務或提出問題');
-    checkLangSwitch('ko', 'Appearance', 'UI 언어', '개요', '다음은 무엇을 할까요?', '작업 설명이나 질문을 입력하세요');
-    assert.equal(html.getAttribute('data-ag-cs-cjk'), '1');
-    checkLangSwitch('es', 'Appearance', 'Idioma de la interfaz', 'Resumen', '¿Qué hacemos ahora?', 'Describe una tarea o haz una pregunta');
-    assert.equal(html.hasAttribute('data-ag-cs-cjk'), false);
-    checkLangSwitch('fr', 'Appearance', 'Langue de l’interface', 'Aperçu', 'Que faisons-nous ensuite ?', 'Décrivez une tâche ou posez une question');
-    assert.equal(html.hasAttribute('data-ag-cs-cjk'), false);
     checkLangSwitch('de', 'Appearance', 'UI-Sprache', 'Übersicht', 'Was steht als Nächstes an?', 'Aufgabe beschreiben oder Frage stellen');
-    assert.equal(html.hasAttribute('data-ag-cs-cjk'), false);
-    checkLangSwitch('tr', 'Appearance', 'Arayüz dili', 'Genel bakış', 'Sırada ne var?', 'Bir görev açıklayın veya soru sor...');
     assert.equal(html.hasAttribute('data-ag-cs-cjk'), false);
     checkLangSwitch('en', 'Appearance', 'UI Language', 'Overview', "What's up next?", 'How can I help you today?');
     assert.equal(html.hasAttribute('data-ag-cs-cjk'), false);
@@ -620,12 +603,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     assert.deepEqual(
       bindingCalls.map((c) => [c.key, c.value]),
       [
-        ['language', 'zh-TW'],
-        ['language', 'ko'],
-        ['language', 'es'],
-        ['language', 'fr'],
         ['language', 'de'],
-        ['language', 'tr'],
         ['language', 'en'],
         ['language', 'ja'],
         ['language', 'zh-CN'],
@@ -697,50 +675,16 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     assert.equal(html.getAttribute('data-ag-cs-palette'), 'warm', 'Zero-arg refreshConfig() must not revert file-refreshed palette');
     assert.equal(html.getAttribute('data-ag-cs-accent'), 'cobalt');
 
-    // Verify sidebarNavFold defaults to 'off', toggles data-ag-cs-sb-fold & getState().cfg, and REMOVE_EXPRESSION cleans it + __agPrismInlineDiffResolve
-    assert.equal(html.getAttribute('data-ag-cs-sb-fold'), 'off');
-    assert.equal(sandbox.window.__agPrism.getState().cfg.sidebarNavFold, 'off');
-    assert.equal(sandbox.window.__agPrism.getState().cfg.periodicModelPicker, 'standard');
-    sandbox.window.__agPrism.saveSettingsBatch({ sidebarNavFold: 'on' });
-    assert.equal(html.getAttribute('data-ag-cs-sb-fold'), 'on');
-    assert.equal(sandbox.window.__agPrism.getState().cfg.sidebarNavFold, 'on');
+    // Verify retired sidebarNavFold & periodicModelPicker are absent and REMOVE_EXPRESSION cleans __agPrismInlineDiffResolve
+    assert.equal(html.hasAttribute('data-ag-cs-sb-fold'), false);
+    assert.equal(sandbox.window.__agPrism.getState().cfg.sidebarNavFold, undefined);
+    assert.equal(sandbox.window.__agPrism.getState().cfg.periodicModelPicker, undefined);
     sandbox.window.__agPrismInlineDiffResolve = () => {};
-
-    // Verify html[data-ag-pp-open="1"] toggles mascot peek & window.__agPrism.sync() notifies __agPrismPeriodicPicker.onHostTriggerChanged()
-    let ppTriggerHits = 0;
-    let ppDestroyed = false;
-    sandbox.window.__agPrismPeriodicPicker = {
-      onHostTriggerChanged() { ppTriggerHits += 1; },
-      destroy() { ppDestroyed = true; },
-    };
-    const crabStage = card.querySelector('.ag-cs-crab');
-    assert.ok(crabStage, 'Mascot stage must mount on primary composer card');
-    // Remove queuedWrap fixture temporarily so we isolate data-ag-pp-open as the sole peek trigger
-    inputBox.removeChild(queuedWrap);
-    sandbox.window.__agPrism.sync();
-    assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), null, 'Mascot must not peek while periodic picker is closed');
-    html.setAttribute('data-ag-pp-open', '1');
-    sandbox.window.__agPrism.sync();
-    assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), '1', 'html[data-ag-pp-open="1"] must switch mascot into peek mode');
-    assert.ok(ppTriggerHits >= 1, 'window.__agPrism.sync() must notify __agPrismPeriodicPicker.onHostTriggerChanged()');
-    html.removeAttribute('data-ag-pp-open');
-    sandbox.window.__agPrism.sync();
-    assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), null, 'Removing data-ag-pp-open must exit mascot peek mode');
-    html.setAttribute('data-ag-pp-open', '1');
-    html.setAttribute('data-ag-prism-periodic-picker', '1');
-    const ppRootNode = makeNode('div', { id: 'ag-prism-periodic-picker-root' });
-    body.appendChild(ppRootNode);
 
     // Teardown cleanly removes everything and restores host greeting text
     const rem = vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.ok(rem.removed >= 1);
-    assert.equal(ppDestroyed, true, 'REMOVE_EXPRESSION must destroy __agPrismPeriodicPicker');
-    assert.equal(html.hasAttribute('data-ag-pp-open'), false);
-    assert.equal(html.hasAttribute('data-ag-prism-periodic-picker'), false);
-    assert.equal(doc.getElementById('ag-prism-periodic-picker-root'), null);
-    assert.equal(sandbox.window.__agPrismPeriodicPicker, undefined);
     assert.equal(html.hasAttribute('data-ag-prism'), false);
-    assert.equal(html.hasAttribute('data-ag-cs-sb-fold'), false);
     assert.equal(sandbox.window.__agPrismInlineDiffResolve, undefined);
     assert.equal(html.hasAttribute('data-ag-cs-target-fps'), false);
     assert.equal(html.hasAttribute('data-ag-cs-style'), false);
@@ -973,7 +917,7 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
         remove: (c) => classes.delete(c),
       },
       get className() { return Array.from(classes).join(' '); },
-      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => { classes.add(c); }); },
       get textContent() { return children.length ? children.map((c) => c.textContent).join('') : this._text; },
       set textContent(v) { children.length = 0; this._text = String(v); },
       get childElementCount() { return children.length; },
@@ -1097,14 +1041,13 @@ test('Q&A takeover card, side-question panel, and running tasks clear Clawd masc
   try {
     const res = vm.runInNewContext(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG), sandbox);
     assert.equal(res.status, 'ok');
-    // Load Channel 10 Mascot, Channel 12 Home Studio, Channel 9 Settings & Phase 3B offloaded Channels 13~16 on demand
+    // Load Channel 10 Mascot, Channel 12 Home Studio, Channel 9 Settings & offloaded Channels 13~15 on demand
     vm.runInNewContext(cdp.buildMascotChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildHomeStudioChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildSettingsChannelExpression(), sandbox);
     vm.runInNewContext(cdp.buildTelemetryChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildEffortSliderChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildWorkbenchEnhancerChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
-    vm.runInNewContext(cdp.buildContextMenuChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
 
     // 1. Q&A takeover card alone: wrapper raised by 46px with data-ag-cs-takeover="1"
     assert.equal(takeoverWrap.getAttribute('data-ag-cs-takeover'), '1');
@@ -1314,7 +1257,7 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
         remove: (c) => classes.delete(c),
       },
       get className() { return Array.from(classes).join(' '); },
-      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => { classes.add(c); }); },
       get textContent() { return children.length ? children.map((c) => c.textContent).join('') : this._text; },
       set textContent(v) { children.length = 0; this._text = String(v); },
       set innerHTML(h) { children.length = 0; this._html = String(h); },
@@ -1500,14 +1443,13 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
   try {
     const res = vm.runInNewContext(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG), sandbox);
     assert.equal(res.status, 'ok');
-    // Load Channel 10 Mascot, Channel 12 Home Studio, Channel 9 Settings & Phase 3B offloaded Channels 13~16 on demand
+    // Load Channel 10 Mascot, Channel 12 Home Studio, Channel 9 Settings & offloaded Channels 13~15 on demand
     vm.runInNewContext(cdp.buildMascotChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildHomeStudioChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildSettingsChannelExpression(), sandbox);
     vm.runInNewContext(cdp.buildTelemetryChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildEffortSliderChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
     vm.runInNewContext(cdp.buildWorkbenchEnhancerChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
-    vm.runInNewContext(cdp.buildContextMenuChannelExpression(cdp.DEFAULT_CONFIG), sandbox);
 
     // 1. Dual mascot stage mounts 2 real actor canvases (Clawd & Cat, 96x84)
     const stageEl = card.querySelector('.ag-cs-crab');
@@ -1536,58 +1478,34 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     const hydrogenRowGlyph = hoverHydrogenOpt.querySelector('.ag-cs-panel-row-glyph');
     const orchRowGlyph = orchOpt.querySelector('.ag-cs-panel-row-glyph');
     const claudeRowGlyph = claudeMenuItem.querySelector('.ag-cs-panel-row-glyph');
-    assert.ok(hydrogenRowGlyph, 'Expected .ag-cs-panel-row-glyph on Gemini option row');
-    assert.equal(hydrogenRowGlyph.getAttribute('data-brand'), 'gemini');
-    assert.equal(hydrogenRowGlyph.getAttribute('data-tier'), 'xhigh');
-    assert.equal(hydrogenRowGlyph.getAttribute('data-selected'), 'false');
-    assert.ok(orchRowGlyph, 'Expected .ag-cs-panel-row-glyph on Orchestrator option row');
+    assert.equal(hydrogenRowGlyph, null, 'v2.38 native icon handles Gemini rows without duplicate glyph');
+    assert.ok(orchRowGlyph, 'Expected .ag-cs-panel-row-glyph on Orchestrator option row when native icon is absent');
     assert.equal(orchRowGlyph.getAttribute('data-brand'), 'antigravity');
     assert.equal(orchRowGlyph.getAttribute('data-tier'), 'auto');
     assert.equal(orchRowGlyph.getAttribute('data-selected'), 'true');
     assert.equal(orchRowGlyph.style.getPropertyValue('opacity'), '1');
-    assert.ok(claudeRowGlyph, 'Expected .ag-cs-panel-row-glyph inside live menuitem lead flex container');
-    assert.equal(claudeRowGlyph.getAttribute('data-brand'), 'claude');
-    assert.equal(claudeRowGlyph.getAttribute('data-selected'), 'false');
-    assert.equal(claudeRowGlyph.style.getPropertyValue('opacity'), '0.78');
-    assert.equal(claudeLead.firstChild, claudeRowGlyph);
+    assert.equal(claudeRowGlyph, null, 'v2.38 native icon handles Claude rows without duplicate glyph');
     assert.equal(claudeName.textContent, 'Claude Sonnet 4.6');
     assert.equal(claudeBadge.textContent, '新建');
     assert.equal(usageMenuItem.querySelector('.ag-cs-panel-row-glyph'), null, 'Non-model menu item must be skipped');
 
-    // Verify live Base UI selection via data-ces-model-selected="true" lights up brand glow & inline opacity: 1
-    orchOpt.setAttribute('data-selected', 'false');
-    claudeMenuItem.setAttribute('data-ces-model-selected', 'true');
-    claudeMenuItem.className = 'agy-overlay-item text-foreground';
-    modelBtn.setAttribute('aria-label', 'Select model, current: Claude Sonnet 4.6');
-    modelSpan.textContent = 'Claude Sonnet 4.6';
-    sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
-    assert.equal(claudeRowGlyph.getAttribute('data-selected'), 'true');
-    assert.equal(claudeRowGlyph.style.getPropertyValue('opacity'), '1');
-    assert.ok(claudeRowGlyph.style.getPropertyValue('filter').includes('drop-shadow'));
-    const claudePath = claudeRowGlyph.querySelector('path') || claudeRowGlyph.children?.[0]?.children?.[0];
-    assert.ok(String(claudePath?.getAttribute?.('style') || '').includes('var(--glyph-color-hi)'));
-    claudeMenuItem.setAttribute('data-ces-model-selected', 'false');
-    claudeMenuItem.className = 'agy-overlay-item text-secondary-foreground hover:text-foreground';
-
-    // Switch committed model to Gemini 4 Hydrogen Extra -> hides crystal bar, restores native effort row, updates glyph to gemini/xhigh
+    // Switch committed model to Gemini 4 Hydrogen Extra -> hides crystal bar, restores native effort row, clears trigger glyph
     orchOpt.setAttribute('data-selected', 'false');
     hoverHydrogenOpt.setAttribute('data-selected', 'true');
     modelBtn.setAttribute('aria-label', 'Select model, current: Gemini 4 Hydrogen Extra');
     modelSpan.textContent = 'Gemini 4 Hydrogen Extra';
     sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
-    assert.equal(glyph.getAttribute('data-brand'), 'gemini');
-    assert.equal(glyph.getAttribute('data-tier'), 'xhigh');
-    assert.equal(hydrogenRowGlyph.getAttribute('data-selected'), 'true');
+    assert.equal(modelBtn.querySelector('.ag-cs-model-glyph'), null);
     assert.equal(orchRowGlyph.getAttribute('data-selected'), 'false');
     assert.equal(modelPanel.hasAttribute('data-ag-cs-orch-active'), false);
     assert.equal(orchBar.getAttribute('data-row-hidden'), 'true');
     assert.equal(cesRow.getAttribute('data-row-hidden'), 'false');
 
-    // Disabling composerRestyle cleanly removes panel row glyphs, and re-enabling restores them idempotently
+    // Disabling composerRestyle cleanly removes Orchestrator row glyph, and re-enabling restores it idempotently
     sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, composerRestyle: false });
     assert.equal(modelPanel.querySelectorAll('.ag-cs-panel-row-glyph').length, 0);
     sandbox.window.__agClaudeStyle.refreshConfig(cdp.DEFAULT_CONFIG);
-    assert.equal(modelPanel.querySelectorAll('.ag-cs-panel-row-glyph').length, 3);
+    assert.equal(modelPanel.querySelectorAll('.ag-cs-panel-row-glyph').length, 1);
 
     // 4. Thinking spark mounts on thinking-collapsible-trigger
     const spark = thinkTrig.querySelector('.ag-cs-thinking-spark');
@@ -1605,15 +1523,7 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     }
     assert.equal(html.getAttribute('data-ag-cs-sidebar-collapsed'), '1');
 
-    // 6. Pulse status bar shadowRoot bridged cleanly with vial rail & toggle button
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(sandbox.window.__agClaudeStyle.getState().hasPulseBridge, true);
-    assert.equal(pulseHost.getAttribute('data-pv-mode'), 'vial');
-    assert.equal(ctxCard.getAttribute('data-ag-pulse-vial-mode'), 'vial');
-    assert.ok(shadowRoot.querySelector('[data-ag-pulse-vial-toggle="1"]'));
-    assert.ok(shadowRoot.querySelector('canvas[data-vial-canvas="true"]'));
-
-    // 7. Full teardown via REMOVE_EXPRESSION restores host & cleans all v3.5.1 / v3.6 nodes
+    // 6. Full teardown via REMOVE_EXPRESSION restores host & cleans all nodes
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.equal(html.hasAttribute('data-ag-cs-sidebar-collapsed'), false);
     assert.equal(card.querySelector('.ag-cs-crab'), null);
@@ -1624,9 +1534,6 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     assert.equal(modelPanel.querySelector('[data-testid="orchestrator-effort-bar"]'), null);
     assert.equal(modelPanel.hasAttribute('data-ag-cs-orch-active'), false);
     assert.equal(thinkTrig.querySelector('.ag-cs-thinking-spark'), null);
-    assert.equal(pulseHost.hasAttribute('data-pv-mode'), false);
-    assert.equal(ctxCard.hasAttribute('data-ag-pulse-vial-mode'), false);
-    assert.equal(shadowRoot.querySelector('[data-ag-pulse-vial-toggle="1"]'), null);
   } finally {
     for (const id of timers) clearTimeout(id);
   }
@@ -1765,7 +1672,7 @@ test('v3.6.1 auto-unfolds inner thinking & tool collapsibles idempotently and dr
         remove: (c) => classes.delete(c),
       },
       get className() { return Array.from(classes).join(' '); },
-      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => { classes.add(c); }); },
       get textContent() { return children.length ? children.map((c) => c.textContent).join('') : this._text; },
       set textContent(v) { children.length = 0; this._text = String(v); },
       set innerHTML(h) { children.length = 0; this._html = String(h); },
@@ -2137,7 +2044,7 @@ test('v3.7 orchestrates 4-tier motionLevel, Hero A~E optical transitions, dual-t
         remove: (c) => classes.delete(c),
       },
       get className() { return Array.from(classes).join(' '); },
-      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => { classes.add(c); }); },
       get textContent() { return childNodes.map((c) => c.textContent).join(''); },
       set textContent(v) {
         childNodes.length = 0;
@@ -2481,7 +2388,7 @@ test('v3.7 orchestrates 4-tier motionLevel, Hero A~E optical transitions, dual-t
     assert.equal(firstBubble.getAttribute('data-ag-cs-liftoff-bubble'), '1');
     assert.ok(convInputBox._lastAnim, 'Expected FLIP spring dock animation on bottom agent-input-box');
     const stAfterLiftoff = sandbox.window.__agClaudeStyle.getState();
-    assert.ok(stAfterLiftoff.convAuraOptics.strength > 0.85, 'Expected high-water liftoff aura ebb start (~0.92)');
+    assert.ok(stAfterLiftoff.convAuraOptics.strength > 0.72, 'Expected high-water dark liftoff aura ebb start (~0.78)');
 
     // 3. Hero B2: Sidebar session switch -> .ag-cs-sidebar-glide-pill + data-ag-cs-stage-glide="up"
     row0.setAttribute('data-selected', 'false');
@@ -2742,7 +2649,7 @@ test('Prism v1.0 regression guard: Thought Translator overlay (.ag-prism-thought
         remove: (c) => { node._classMutations += 1; classes.delete(c); },
       },
       get className() { return Array.from(classes).join(' '); },
-      set className(v) { node._classMutations += 1; classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      set className(v) { node._classMutations += 1; classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => { classes.add(c); }); },
       get textContent() { return childNodes.map((c) => c.textContent).join(''); },
       set textContent(v) {
         childNodes.length = 0;
@@ -3258,20 +3165,18 @@ test('v1.0.1 compiler safety fixes, unified shared string pool (< 690 KiB CI bud
   assert.ok(expr2.includes('"palette":"warm"'));
   assert.ok(expr2.includes('"accentTone":"iris"'));
 
-  // 6. Extracted/Wave2/Phase3B microkernel domain modules registered in RUNTIME_PARTS or DEFERRED_ROOT_MODULES & SYNC_ROOT_FILES
-  for (const offMod of ['home-studio-panel.js', 'vial-core.js', 'pulse-vial-bridge.js', 'host-workbench-enhancer.js', 'context-menu-btw.js']) {
+  // 6. Frontend domain modules converged under src/frontend/ in RUNTIME_PARTS or DEFERRED_ROOT_MODULES
+  for (const offMod of ['src/frontend/home-studio-panel.js', 'src/frontend/host-workbench-enhancer.js']) {
     assert.equal(cdp.RUNTIME_PARTS.includes(offMod), false, `${offMod} must be split out of Channel 1 RUNTIME_PARTS into a declarative channel`);
     assert.ok(cdp.DEFERRED_ROOT_MODULES.includes(offMod), `Missing ${offMod} in DEFERRED_ROOT_MODULES`);
-    assert.ok(cdp.SYNC_ROOT_FILES.includes(offMod), `Missing ${offMod} in SYNC_ROOT_FILES`);
   }
   for (const modName of [
-    'home-ripple-host.js',
-    'model-glyph-crystal.js',
-    'stream-choreography.js',
-    'prism-rim-canvas.js',
+    'src/frontend/home-ripple-host.js',
+    'src/frontend/model-glyph-crystal.js',
+    'src/frontend/stream-choreography.js',
+    'src/frontend/prism-rim-canvas.js',
   ]) {
     assert.ok(cdp.RUNTIME_PARTS.includes(modName), `Missing ${modName} in RUNTIME_PARTS`);
-    assert.ok(cdp.SYNC_ROOT_FILES.includes(modName), `Missing ${modName} in SYNC_ROOT_FILES`);
   }
 
   // 7. Lightweight config refresh expression + thought/usage bridge enhancements
@@ -4040,42 +3945,14 @@ test('Antigravity v2.33.0+ dual-layer CDP opt-in guard: shortcut lossless patch/
   }
 });
 
-test('Channel 1 budget (< 684,500 B), periodicModelPicker default standard, style.css peek rule & 0 top-level :has(', () => {
-  assert.equal(cdp.DEFAULT_CONFIG.periodicModelPicker, 'standard');
-  assert.equal(cdp.shouldEnablePeriodicPicker(cdp.DEFAULT_CONFIG), true);
-  assert.equal(cdp.shouldEnablePeriodicPicker({ periodicModelPicker: 'keyboard3d' }), true);
-  assert.equal(cdp.shouldEnablePeriodicPicker({ periodicModelPicker: 'off' }), false);
-  assert.equal(cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'off' }), '');
-  assert.deepEqual(cdp.PERIODIC_PICKER_2D_MODULE_FILES, [
-    'model-catalog.js',
-    'host-bridge.js',
-    'orch-live-badge.js',
-    'periodic-2d-style.js',
-    'periodic-2d-view.js',
-    'periodic-2d-sync.js',
-    'periodic-2d-picker.js',
-  ]);
-  assert.deepEqual(cdp.PERIODIC_PICKER_MODULE_FILES, [
-    'pbr-grain-assets.js',
-    'audio-fx.js',
-    'model-catalog.js',
-    'host-bridge.js',
-    'orch-live-badge.js',
-    'oled-cyber-screen.js',
-    'keyboard-3d-gl.js',
-    'bento-ui.js',
-    'periodic-picker.js',
-  ]);
+test('Channel 1 budget (< 390,000 B), retired periodicModelPicker absent, src/frontend/style.css 0 top-level :has(', () => {
+  assert.equal(cdp.DEFAULT_CONFIG.periodicModelPicker, undefined);
 
   const expr = cdp.buildInjectExpression(cdp.DEFAULT_CONFIG);
   const ch1Bytes = Buffer.byteLength(expr, 'utf8');
-  assert.ok(ch1Bytes < 684500, `Channel 1 bundle must stay strictly < 684,500 B (got ${ch1Bytes} B)`);
+  assert.ok(ch1Bytes < 390000, `Channel 1 bundle must stay strictly < 390,000 B (got ${ch1Bytes} B)`);
 
-  const css = fs.readFileSync(path.join(path.dirname(require.resolve('../cdp.js')), 'style.css'), 'utf8');
-  assert.ok(
-    /\.ag-cs-crab\[data-ag-mascot-peek="1"\][^{]*html\[data-ag-pp-open="1"\] \.ag-cs-crab[^{]*\{z-index:8 !important;pointer-events:none !important;user-select:none !important;/.test(css),
-    'style.css must include html[data-ag-pp-open="1"] .ag-cs-crab in the mascot peek pass-through rule'
-  );
+  const css = fs.readFileSync(path.join(path.dirname(require.resolve('../cdp.js')), 'src', 'frontend', 'style.css'), 'utf8');
   const topLevelHas = css
     .split('\n')
     .filter((line) => !/^\s*(?:&|@|\/\*)/.test(line) && /:has\(/.test(line));
@@ -4245,7 +4122,7 @@ test('Issue #175 / PR #114: home toolbarPlacement="top" stays compact (no 46px g
     flushRaf();
     assert.equal(crabStage.getAttribute('data-ag-mascot-peek'), null, 'widening home composer on resize must restore full-height mascot');
 
-    const cssSrc = fs.readFileSync(path.join(path.dirname(require.resolve('../cdp.js')), 'style.css'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(path.dirname(require.resolve('../cdp.js')), 'src', 'frontend', 'style.css'), 'utf8');
     assert.ok(
       cssSrc.includes('[data-ag-cs-top-toolbar="1"]{position:relative!important;z-index:26!important;pointer-events:none!important;& :is(button,[role="button"],a){pointer-events:auto!important}}') &&
         !cssSrc.includes('[data-ag-cs-top-toolbar="1"]{margin-bottom:46px'),

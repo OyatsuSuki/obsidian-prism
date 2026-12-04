@@ -36,9 +36,9 @@ test('workbench server serves HTML, styles, shared core scripts, and safely vali
       '/shared/motion-engine.js',
       '/shared/animated-icons.js',
       '/shared/dual-mascot-rig.js',
-      '/shared/vial-core.js',
       '/shared/crystal-prism-core.js',
       '/shared/effort-slider-client.js',
+      '/shared/inline-diff-client.js',
     ]) {
       const res = await fetch(baseUrl + p);
       assert.equal(res.status, 200, `Expected 200 for ${p}`);
@@ -214,8 +214,8 @@ test('workbench & host runtime enforce GPU compositor optimization, 32% aura hei
   const appPath = path.resolve(import.meta.dirname, '..', 'workbench', 'app.js');
   const htmlPath = path.resolve(import.meta.dirname, '..', 'workbench', 'index.html');
   const cssPath = path.resolve(import.meta.dirname, '..', 'workbench', 'styles', 'v2-components.css');
-  const hostCssPath = path.resolve(import.meta.dirname, '..', 'style.css');
-  const runtimePath = path.resolve(import.meta.dirname, '..', 'ui-runtime.js');
+  const hostCssPath = path.resolve(import.meta.dirname, '..', 'src/frontend/style.css');
+  const runtimePath = path.resolve(import.meta.dirname, '..', 'src/frontend/ui-runtime.js');
   const src = fs.readFileSync(appPath, 'utf8');
   const htmlSrc = fs.readFileSync(htmlPath, 'utf8');
   const cssSrc = fs.readFileSync(cssPath, 'utf8');
@@ -228,7 +228,7 @@ test('workbench & host runtime enforce GPU compositor optimization, 32% aura hei
     'stream-choreography.js',
     'prism-rim-canvas.js',
   ]
-    .map((rel) => fs.readFileSync(path.resolve(import.meta.dirname, '..', rel), 'utf8'))
+    .map((rel) => fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'frontend', rel), 'utf8'))
     .join('\n');
   const runtimeSrc = fs.readFileSync(runtimePath, 'utf8') + '\n' + extractedParts;
 

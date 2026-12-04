@@ -119,7 +119,7 @@ export function normalizeApiProvider(provider, meta = {}) {
   }
   const hint = `${meta.modelDisplayName || ''} ${meta.responseModel || ''} ${meta.responseModelFull || ''}`.toLowerCase();
   const custom = meta.customMetadata && typeof meta.customMetadata === 'object' ? meta.customMetadata : {};
-  if (custom.used_claude === 'true' || /\bclaude\b|anthropic|\bsonnet\b|\bopus\b|\bhaiku\b/.test(hint)) {
+  if (custom.used_claude === 'true' || /\bclaude\b|anthropic|\bsonnet\b|\bopus\b|\bhaiku\b/.test(hint) || Number(provider) === 26) {
     return 'API_PROVIDER_ANTHROPIC';
   }
   if (/\bgpt\b|openai|\bo[134]\b/.test(hint)) {

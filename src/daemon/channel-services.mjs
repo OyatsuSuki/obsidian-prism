@@ -1,20 +1,16 @@
-// Obsidian Prism 通道专属本地后端服务懒启停管理器（Omni / Sidebar / Thought / Wallpaper / Suggester，无原型 Mixin）
+// Obsidian Prism 通道专属本地后端服务懒启停管理器（Omni / Thought / Wallpaper / Suggester，无原型 Mixin）
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { OmniServer } from '../../vendor/omni-viewer/omni-server.mjs';
-import { PKG_VERSION, SIDEBAR_BINDING } from './constants.mjs';
 
 export class ChannelServiceManager {
   constructor({
     rootDir = '',
     getCdp = () => null,
     log = () => {},
-    pickActiveSidebarHostEntry = () => null,
     onOmniServerStarted = null,
-    onSidebarServiceStarted = null,
     omniExecHooks = null,
-    sidebarService = null,
     thoughtService = null,
     wallpaperService = null,
     suggesterService = null,
@@ -22,16 +18,11 @@ export class ChannelServiceManager {
     this._rootDir = rootDir;
     this._getCdp = getCdp;
     this._log = log;
-    this._pickActiveSidebarHostEntry = pickActiveSidebarHostEntry;
     this._onOmniServerStarted = onOmniServerStarted;
-    this._onSidebarServiceStarted = onSidebarServiceStarted;
     this._omniExecHooks = omniExecHooks;
 
     this.omniServer = null;
     this._omniServerPromise = null;
-    this.sidebarService = sidebarService;
-    this._sidebarServicePromise = null;
-    this._sidebarStopped = false;
     this._lazyThoughtService = thoughtService;
     this._lazyWallpaperService = wallpaperService;
     this._wallpaperServicePromise = null;
@@ -46,28 +37,13 @@ export class ChannelServiceManager {
   }
 
   markStarted() {
-    this._sidebarStopped = false;
     this._wallpaperStopped = false;
     this._suggesterStopped = false;
   }
 
   markStopping() {
-    this._sidebarStopped = true;
     this._wallpaperStopped = true;
     this._suggesterStopped = true;
-  }
-
-  getSidebarServerMeta() {
-    const cdp = this._getCdp?.();
-    return {
-      binding: SIDEBAR_BINDING,
-      version: cdp?.PLUGIN_VERSION || PKG_VERSION,
-      schemaVersion: 2,
-      serviceReady:
-        !this._sidebarStopped &&
-        typeof this.sidebarService?.handleRpc === 'function' &&
-        !this.sidebarService.getBootDiagnostic?.(),
-    };
   }
 
   async ensureThoughtService() {
@@ -134,51 +110,6 @@ export class ChannelServiceManager {
     }
   }
 
-  async ensureSidebarService() {
-    if (this._sidebarStopped) return null;
-    if (this.sidebarService) return this.sidebarService;
-    if (this._sidebarServicePromise) return this._sidebarServicePromise;
-    this._sidebarServicePromise = (async () => {
-      const svcPath = path.join(this._rootDir, 'vendor', 'sidebar-studio', 'sidebar-service.mjs');
-      if (!fs.existsSync(svcPath)) return null;
-      const mod = await import(pathToFileURL(svcPath).href);
-      const Ctor = mod?.SidebarStudioService || mod?.default;
-      if (this._sidebarStopped || typeof Ctor !== 'function') return null;
-
-      let hostAdapter = null;
-      const adapterPath = path.join(this._rootDir, 'vendor', 'sidebar-studio', 'live-host-adapter.mjs');
-      if (fs.existsSync(adapterPath)) {
-        try {
-          const adapterMod = await import(pathToFileURL(adapterPath).href);
-          if (typeof adapterMod?.createLiveHostAdapter === 'function') {
-            hostAdapter = adapterMod.createLiveHostAdapter({
-              logger: (m) => this._log(m),
-              evaluateInHost: async (expr, timeoutMs = 4500) => {
-                const entry = this._pickActiveSidebarHostEntry();
-                if (!entry || entry.session.closed) return { ok: false, error: 'no-verified-host-window' };
-                return entry.session.evaluate(expr, true, timeoutMs);
-              },
-            });
-          }
-        } catch {}
-      }
-
-      const svc = new Ctor({
-        logger: (m) => this._log(m),
-        hostAdapter,
-        getLanguage: () => this._getCdp?.()?.readConfig?.()?.language || '',
-      });
-      this.sidebarService = svc;
-      this._onSidebarServiceStarted?.(svc);
-      return svc;
-    })();
-    try {
-      return await this._sidebarServicePromise;
-    } finally {
-      this._sidebarServicePromise = null;
-    }
-  }
-
   async ensureOmniServer() {
     if (this.omniServer && this.omniServer.running) return this.omniServer;
     if (this._omniServerPromise) return this._omniServerPromise;
@@ -216,14 +147,6 @@ export class ChannelServiceManager {
       } catch {}
     }
     await this.stopOmniServer();
-    await this._sidebarServicePromise?.catch(() => null);
-    if (this.sidebarService) {
-      const sb = this.sidebarService;
-      this.sidebarService = null;
-      try {
-        if (typeof sb.dispose === 'function') await sb.dispose();
-      } catch {}
-    }
     await this._wallpaperServicePromise?.catch(() => null);
     if (this._lazyWallpaperService) {
       const wp = this._lazyWallpaperService;

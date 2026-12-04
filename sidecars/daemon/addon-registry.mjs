@@ -4,7 +4,7 @@
 // - 严格白名单 HTTPS 下载 + 逐跳重定向重校验（防 SSRF / 开放重定向劫持）
 // - 先全量内存 SHA-256 验签再临时目录原子 rename 落盘
 // - 100% 拦截路径穿越与 Symlink/Junction 逃逸
-// - 内置声明 periodic-picker (bundled)，本地状态查询严格 0 隐藏网络请求
+// - 本地状态查询严格 0 隐藏网络请求
 // - 受 OBSIDIAN_PRISM_ADDONS_LAB=1 开发者隐藏标志门控，默认对普通用户完全不可见
 
 import fs from 'node:fs';
@@ -60,15 +60,7 @@ const REDLINE_DIR_SET = new Set(REDLINE_DIR_SEGMENTS);
 
 const RESERVED_ADDON_FILE_NAMES = new Set(['manifest.json', '.addon-meta.json']);
 
-export const BUNDLED_ADDONS = Object.freeze([
-  Object.freeze({
-    id: 'periodic-picker',
-    kind: 'bundled',
-    name: 'Periodic Model Picker',
-    entry: 'vendor/periodic-picker/periodic-picker.js',
-    removable: false,
-  }),
-]);
+export const BUNDLED_ADDONS = Object.freeze([]);
 
 /**
  * 开发者实验室隐藏标志门禁：仅当环境变量 OBSIDIAN_PRISM_ADDONS_LAB 严格等于 '1' 时放行。

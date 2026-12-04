@@ -51,6 +51,8 @@ function createFakeSuggesterDom(opts = {}) {
       this.hidden = false;
       this.isConnected = true;
       this._text = '';
+      this._offsetHeightReads = 0;
+      this._removeChildCalls = 0;
       const styleMap = new Map();
       this.style = {
         display: '',
@@ -60,6 +62,41 @@ function createFakeSuggesterDom(opts = {}) {
         getPropertyValue: (k) => styleMap.get(k) || '',
         removeProperty: (k) => styleMap.delete(k),
       };
+      this.classList = {
+        contains: (c) => this.className.split(/\s+/).includes(c),
+        add: (...cs) => {
+          const s = new Set(this.className.split(/\s+/).filter(Boolean));
+          for (const c of cs) if (c) s.add(c);
+          this.className = [...s].join(' ');
+          if (this.className) this.attributes.set('class', this.className);
+        },
+        remove: (...cs) => {
+          const s = new Set(this.className.split(/\s+/).filter(Boolean));
+          for (const c of cs) s.delete(c);
+          this.className = [...s].join(' ');
+          if (this.className) this.attributes.set('class', this.className);
+          else this.attributes.delete('class');
+        },
+      };
+    }
+    get children() {
+      return this.childNodes.filter((n) => n.nodeType === 1);
+    }
+    get firstElementChild() {
+      return this.childNodes.find((n) => n.nodeType === 1) || null;
+    }
+    get offsetHeight() {
+      this._offsetHeightReads += 1;
+      return 28;
+    }
+    _getOffsetHeightReads() {
+      return this._offsetHeightReads;
+    }
+    _getRemoveChildCalls() {
+      return this._removeChildCalls;
+    }
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 640, height: 420 };
     }
     get parentElement() {
       return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
@@ -113,6 +150,7 @@ function createFakeSuggesterDom(opts = {}) {
       return child;
     }
     removeChild(child) {
+      this._removeChildCalls += 1;
       const idx = this.childNodes.indexOf(child);
       if (idx >= 0) {
         this.childNodes.splice(idx, 1);
@@ -269,8 +307,12 @@ function createFakeSuggesterDom(opts = {}) {
   const fakeDoc = {
     nodeType: 9,
     readyState: 'complete',
+    hidden: false,
     listeners: new Map(),
     activeElement: null,
+    dispatchEvent(ev) {
+      for (const item of [...(fakeDoc.listeners.get(ev.type) || [])]) item.fn(ev);
+    },
     execCommand(cmd, _ui, val) {
       if (cmd === 'insertText' && lexicalEl) {
         execCommandCount += 1;
@@ -390,13 +432,17 @@ function createFakeSuggesterDom(opts = {}) {
     observed: 0,
     disconnected: 0,
     active: 0,
+    takeRecordsCalls: 0,
+    lastMo: null,
   };
 
   class FakeMutationObserver {
     constructor(cb) {
       this._cb = cb;
       this._observing = false;
+      this.disconnected = false;
       observerStats.created += 1;
+      observerStats.lastMo = this;
     }
     observe() {
       if (!this._observing) {
@@ -406,11 +452,16 @@ function createFakeSuggesterDom(opts = {}) {
       }
     }
     disconnect() {
+      this.disconnected = true;
       if (this._observing) {
         this._observing = false;
         observerStats.disconnected += 1;
         observerStats.active = Math.max(0, observerStats.active - 1);
       }
+    }
+    takeRecords() {
+      observerStats.takeRecordsCalls += 1;
+      return [];
     }
   }
 
@@ -505,7 +556,11 @@ test('Channel 1 stays strictly < 550,000 B and Channel 11 suggester sources obey
   );
   const cssBlockMatch = clientSrc.match(/const SUGGESTER_CSS = \[([\s\S]*?)\]\.join/);
   assert.ok(cssBlockMatch, 'Expected SUGGESTER_CSS block');
-  assert.equal(/[^\x00-\x7F]/.test(cssBlockMatch[1]), false, 'SUGGESTER_CSS must be pure ASCII');
+  assert.equal(
+    [...cssBlockMatch[1]].some((ch) => ch.charCodeAt(0) > 0x7f),
+    false,
+    'SUGGESTER_CSS must be pure ASCII'
+  );
 
   // 确认 daemon SUGGESTER_ALLOWED_ACTIONS 与 ALLOWED_SUGGESTER_ACTIONS 1:1 对齐
   const daemonSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'daemon', 'constants.mjs'), 'utf8');
@@ -515,7 +570,7 @@ test('Channel 1 stays strictly < 550,000 B and Channel 11 suggester sources obey
   assert.deepEqual(daemonActions, Array.from(ALLOWED_SUGGESTER_ACTIONS).sort());
 
   // 确认 settings-panel.js 在 Beta 分组中挂载 prism-suggester-slot，且 Channel 9 按需加载包含 __prismMountSg 兜底
-  const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'settings-panel.js'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/frontend/settings-panel.js'), 'utf8');
   assert.ok(
     /if\s*\(grp\.id\s*===\s*'beta'\)\s*\{\s*sgSlot\s*=/.test(panelSrc),
     'prism-suggester-slot must be mounted inside the Beta settings group'
@@ -788,20 +843,9 @@ test('parseSingleSuggestion cleans output and detectConversationLang supports 8 
   );
   assert.equal(
     detectConversationLang([{ role: 'user', text: '請幫我檢查這個設定與驗證結果' }], 'zh-CN'),
-    'zh-TW'
+    'zh-CN'
   );
   assert.equal(detectConversationLang([{ role: 'user', text: 'テストを実行してください' }]), 'ja');
-  assert.equal(detectConversationLang([{ role: 'user', text: '단위 테스트를 실행해 주세요' }]), 'ko');
-  assert.equal(
-    detectConversationLang([{ role: 'user', text: 'Ejecuta las pruebas unitarias ahora' }], 'es'),
-    'es',
-    'Spanish fallback must NOT be overwritten to en by latinWords >= 2'
-  );
-  assert.equal(
-    detectConversationLang([{ role: 'user', text: 'Lance les tests unitaires maintenant' }], 'fr'),
-    'fr',
-    'French fallback must NOT be overwritten to en by latinWords >= 2'
-  );
   assert.equal(
     detectConversationLang([{ role: 'user', text: 'Fuehre bitte die Tests aus' }], 'de'),
     'de',
@@ -1177,16 +1221,18 @@ test('Shortcut safety: Tab does NOT hijack when html[data-ag-pp-open="1"] or foc
   await new Promise((r) => setTimeout(r, 820));
   assert.ok(fakeDoc.querySelector('[data-testid="prism-ghost-overlay"]'), 'Ghost overlay must be active');
 
-  // 场景 1：周期表 3D 面板开启（html[data-ag-pp-open="1"]）时，Tab 严禁劫持
-  fakeDoc.documentElement.setAttribute('data-ag-pp-open', '1');
+  // 场景 1：原生 slash 命令菜单开启时，Tab 严禁劫持
+  const slashMenu = fakeDoc.createElement('div');
+  slashMenu.setAttribute('data-testid', 'slash-command-menu');
+  fakeDoc.body.appendChild(slashMenu);
   lexicalEl.focus();
   const tabPp = new fakeWin.Event('keydown', { bubbles: true });
   tabPp.key = 'Tab';
   lexicalEl.dispatchEvent(tabPp);
   await new Promise((r) => setTimeout(r, 15));
-  assert.equal(tabPp.defaultPrevented, false, 'Tab must NOT be prevented when Periodic Picker is open');
-  assert.equal(dom.getCounts().lexicalDispatchCount, 0, 'Must NOT insert suggestion while Periodic Picker is open');
-  fakeDoc.documentElement.removeAttribute('data-ag-pp-open');
+  assert.equal(tabPp.defaultPrevented, false, 'Tab must NOT be prevented when slash command menu is open');
+  assert.equal(dom.getCounts().lexicalDispatchCount, 0, 'Must NOT insert suggestion while slash command menu is open');
+  slashMenu.remove();
 
   // 场景 2：模型菜单打开（html[data-ag-cs-model-menu="1"]）时，Tab 严禁劫持
   fakeDoc.documentElement.setAttribute('data-ag-cs-model-menu', '1');
@@ -1293,16 +1339,16 @@ test('8-language alignment (no yue, 0 CJK leak in en/es/fr/de) and .bundle-cache
   const uiApi = fakeWin.__agPrismSuggesterSettingsUi;
   assert.ok(uiApi, 'Expected __agPrismSuggesterSettingsUi');
   assert.equal(uiApi.normalizeLang('yue'), 'zh-CN', 'yue must normalize to zh-CN');
-  assert.equal(uiApi.normalizeLang('zh-HK'), 'zh-TW', 'zh-HK must normalize to zh-TW');
-  assert.equal(uiApi.normalizeLang('zh-MO'), 'zh-TW', 'zh-MO must normalize to zh-TW');
+  assert.equal(uiApi.normalizeLang('zh-HK'), 'zh-CN', 'zh-HK must normalize to zh-CN');
+  assert.equal(uiApi.normalizeLang('zh-MO'), 'zh-CN', 'zh-MO must normalize to zh-CN');
   assert.equal(uiApi.normalizeLang('xx-ZZ'), '', 'Unknown lang normalizes to empty string');
   fakeDoc.documentElement.setAttribute('data-ag-cs-lang', 'xx-ZZ');
   assert.equal(uiApi.resolveLang(fakeDoc, {}), 'en', 'Unknown language must fall back to en');
 
-  // 逐一验证全部 8 语渲染，其中 en/es/fr/de 严格 0 CJK 泄漏
-  const ALL_8_LANGS = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'];
-  const ZERO_CJK_LANGS = new Set(['en', 'es', 'fr', 'de']);
-  for (const lang of ALL_8_LANGS) {
+  // 逐一验证全部 4 语渲染，其中 en/de 严格 0 CJK 泄漏
+  const ALL_4_LANGS = ['zh-CN', 'en', 'ja', 'de'];
+  const ZERO_CJK_LANGS = new Set(['en', 'de']);
+  for (const lang of ALL_4_LANGS) {
     sgSlot.__agPrismSgUiHandle.updateLang(lang);
     const cardText = sgSlot.textContent;
     assert.ok(cardText.length > 20, `Rendered card for ${lang} must be non-empty`);
@@ -1315,14 +1361,14 @@ test('8-language alignment (no yue, 0 CJK leak in en/es/fr/de) and .bundle-cache
     }
   }
 
-  // 静态验证两份前端源码词典不含 yue 键，且 ARIA_LABELS 覆盖完整 8 语
+  // 静态验证两份前端源码词典不含 yue 键，且 ARIA_LABELS 覆盖完整 4 语
   const uiSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'prompt-suggester', 'suggester-settings-ui.js'), 'utf8');
   const clientSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'prompt-suggester', 'suggester-client.js'), 'utf8');
   assert.equal(/^\s*['"]?yue['"]?\s*:/m.test(uiSrc), false, 'suggester-settings-ui.js must not declare yue locale key');
   assert.equal(/^\s*['"]?yue['"]?\s*:/m.test(clientSrc), false, 'suggester-client.js must not declare yue locale key');
   const ariaMatch = clientSrc.match(/const ARIA_LABELS = \{([\s\S]*?)\};/);
   assert.ok(ariaMatch, 'Expected ARIA_LABELS in suggester-client.js');
-  for (const l of ALL_8_LANGS) {
+  for (const l of ALL_4_LANGS) {
     assert.ok(ariaMatch[1].includes(l), `ARIA_LABELS must cover ${l}`);
   }
   for (const l of ZERO_CJK_LANGS) {
@@ -1657,4 +1703,111 @@ test('UX regression: reusing mounted Suggester card on settings sync updates lan
   assert.equal(firstHandle.root.getAttribute('data-ag-cs-lang'), 'zh-CN', 'Language update must still apply cleanly');
 
   fakeWin.__agPrismSuggester.destroy();
+});
+
+test('suggester-client performs tail-scan pruning, drains MutationObserver via takeRecords(), skips steady-state rebuild/reflow, and defers while hidden', async () => {
+  const dom = createFakeSuggesterDom({ lang: 'en', withMutationObserverSpy: true });
+  const { fakeDoc, fakeWin, convView, footer, observerStats } = dom;
+  convView.childNodes.length = 0;
+  convView.setAttribute('data-cascade-id', 'cid-perf-1');
+  fakeWin.location = { pathname: '/c/cid-perf-1' };
+  fakeWin.navigator = { language: 'en-US' };
+  fakeWin.Date = Date;
+  let capturedTurns = null;
+  let suggestCalls = 0;
+
+  let earlyNodeWalks = 0;
+  for (let i = 0; i < 24; i++) {
+    const isUser = i % 2 === 0;
+    const msg = fakeDoc.createElement('div');
+    msg.setAttribute('data-testid', isUser ? 'user-message-content' : 'planner-response-text');
+    const txt = fakeDoc.createTextNode(`${isUser ? 'User' : 'Assistant'} turn #${i}`);
+    if (i < 12) {
+      const rawVal = txt.nodeValue;
+      Object.defineProperty(txt, 'nodeValue', {
+        get() { earlyNodeWalks += 1; return rawVal; },
+        configurable: true,
+      });
+    }
+    msg.appendChild(txt);
+    convView.appendChild(msg);
+  }
+  const outerWrap = fakeDoc.createElement('div');
+  outerWrap.setAttribute('data-testid', 'agent-response');
+  const innerResp = fakeDoc.createElement('div');
+  innerResp.setAttribute('data-testid', 'planner-response-text');
+  innerResp.appendChild(fakeDoc.createTextNode('Final nested assistant reply'));
+  outerWrap.appendChild(innerResp);
+
+  fakeWin.__agPrismSuggestCall = (raw) => {
+    const msg = JSON.parse(raw);
+    setTimeout(() => {
+      if (msg.action === 'get-config') {
+        fakeWin.__agPrismSuggesterResolve(msg.id, {
+          ok: true,
+          config: { enabled: true, ttlMinutes: 15 },
+          backend: { aiReady: true, profileName: 'Default', model: 'gpt-4o-mini' },
+        });
+      } else if (msg.action === 'suggest') {
+        suggestCalls += 1;
+        capturedTurns = msg.payload?.turns || [];
+        fakeWin.__agPrismSuggesterResolve(msg.id, { ok: true, engine: 'ai', suggestion: 'Run the full test suite next' });
+      } else {
+        fakeWin.__agPrismSuggesterResolve(msg.id, { ok: true });
+      }
+    }, 5);
+  };
+
+  const ctx = vm.createContext(fakeWin);
+  vm.runInContext(cdp.buildSuggesterExpression(), ctx);
+  await new Promise((r) => setTimeout(r, 25));
+
+  const cancelBtn = fakeDoc.createElement('button');
+  cancelBtn.setAttribute('data-testid', 'input-cancel-button');
+  footer.appendChild(cancelBtn);
+  fakeWin.__agPrismSuggester.checkAgentStateTransition();
+
+  earlyNodeWalks = 0;
+  convView.appendChild(outerWrap);
+  cancelBtn.remove();
+  fakeWin.__agPrismSuggester.checkAgentStateTransition();
+  await new Promise((r) => setTimeout(r, 850));
+
+  assert.equal(suggestCalls, 1);
+  assert.equal(earlyNodeWalks, 0, 'Tail-scan must stop after 6 merged turns and never walk early historical turns');
+  assert.equal(capturedTurns.length, 6, 'Exactly 6 latest turns extracted');
+  assert.equal(
+    capturedTurns[capturedTurns.length - 1].text.includes('Final nested assistant reply\n\nFinal nested assistant reply'),
+    false,
+    'Nested container pruning must not duplicate inner message text'
+  );
+
+  const overlay = fakeDoc.querySelector('[data-testid="prism-ghost-overlay"]');
+  assert.ok(overlay, 'ghost overlay must mount');
+  assert.equal(overlay.getAttribute('data-ag-prism-suggester-owned'), '1');
+  assert.ok(observerStats.takeRecordsCalls >= 1, 'syncOverlayForActiveCascade must drain MutationObserver via takeRecords()');
+
+  const readsBefore = overlay._getOffsetHeightReads();
+  const removesBefore = overlay._getRemoveChildCalls();
+  const mo = observerStats.lastMo;
+  mo._cb([
+    { type: 'attributes', target: fakeDoc.documentElement, attributeName: 'data-ag-cs-lang' },
+    { type: 'attributes', target: fakeDoc.documentElement, attributeName: 'data-ag-prism-lang' },
+  ]);
+  assert.equal(overlay._getOffsetHeightReads(), readsBefore, 'Steady-state sync must skip forced offsetHeight reflow');
+  assert.equal(overlay._getRemoveChildCalls(), removesBefore, 'Steady-state sync must skip rebuilding overlay children');
+
+  fakeDoc.hidden = true;
+  mo._cb([{ type: 'childList', target: convView, addedNodes: [fakeDoc.createElement('div')], removedNodes: [] }]);
+  fakeDoc.hidden = false;
+  fakeDoc.dispatchEvent({ type: 'visibilitychange' });
+
+  const takeBeforeClear = observerStats.takeRecordsCalls;
+  fakeDoc.documentElement.setAttribute('data-ag-cs-model-menu', '1');
+  mo._cb([{ type: 'attributes', target: fakeDoc.documentElement, attributeName: 'data-ag-cs-model-menu' }]);
+  assert.equal(fakeDoc.querySelector('[data-testid="prism-ghost-overlay"]'), null);
+  assert.ok(observerStats.takeRecordsCalls > takeBeforeClear, 'removeOverlayDom must drain MutationObserver via takeRecords()');
+
+  fakeWin.__agPrismSuggester.destroy();
+  assert.equal(mo.disconnected, true);
 });

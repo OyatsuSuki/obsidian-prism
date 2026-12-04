@@ -28,8 +28,8 @@
 - **Core Focus / 核心聚焦**:
   1. **Optical Craft & Motion Order**: 4 dark & daylight themes, damped spring choreography, lightweight WebGL2 optical accents, and isolated Shadow DOM / `#ag-prism-overlay-portal` overlays. *(光学质感与动效秩序：4 套深浅配色、弹簧动效与隔离浮层)*
   2. **Zero-Degradation Lightweight Performance**: Keep 300Hz fluidity and frosted glass intact in default tiers via compile-time flattening, on-demand channels (`0 B` when off), `OffscreenCanvas` workers, and hot-path pruning. *(性能轻量与零负优化：默认档坚守 300Hz 与毛玻璃质感，关闭态 0 B)*
-  3. **9-Locale First-Class Support**: Full-stack synchronized coverage across `en` / `zh-CN` / `zh-TW` / `ja` / `ko` / `es` / `fr` / `de` / `tr` (`0` CJK characters in non-CJK locales). *(9 语种一等公民体验，非 CJK 语种 0 汉字)*
-  4. **Telemetry & Core Workbench Interaction**: 512K context vial, dual-window quota forecasts, effort slider, 2D/3D periodic model picker, Omni viewer, thought translator, slash commands, and workbench enhancements. *(上下文遥测与核心工作台增效)*
+  3. **4-Locale Focused Support (ADR-007)**: Full-stack synchronized coverage across `zh-CN` / `en` / `ja` / `de` (+ `auto`; `0` CJK characters in non-CJK locales `en`/`de`). *(4 语种精简覆盖，非 CJK 语种 0 汉字)*
+  4. **Telemetry Fusion & Core Workbench Interaction**: Slim composer-footer speed/cache telemetry fused into Antigravity v2.38's native Context & Usage popover, Home Studio Quotas tab with linear exhaustion forecast, effort slider, Omni viewer, thought translator, inline diff, wallpaper, prompt suggester, and workbench enhancements. *(与 v2.38 原生上下文弹窗融合的轻量化遥测与核心工作台增效)*
 
 - **Non-Goals / 明确不做的事** (Proposals crossing these boundaries stay outside the main repository; downstream `GPL-3.0-only` forks or independent companion tools are welcome):
   1. **Never patch host binaries or open host SQLite DBs**: Never touch `app.asar` or host executables, and never open `state.vscdb` or live `conversations/*.db`. *(不触碰宿主安装包与数据库)*
@@ -44,27 +44,22 @@
 To prevent channel collisions and core bundle bloat, every injected module is governed by [`src/channels/registry.cjs`](../src/channels/registry.cjs) as the single source of truth and enforced by [`test/gates/bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs):
 
 - **Core Entry `Ch1` (Core Runtime)**: Hard ceiling **`< 390,000 B`** (W6 ratchet `<= 389,200 B`; `crystal-prism-core.js` resides in `Ch14`, current baseline `auto = 378,896 B`). Non-first-paint heavy modules must never be added to `Ch1`. *(主入口硬上限 `< 390,000 B`，严禁塞入非首屏重模块)*
-- **Allocated On-Demand / Deferred Channels (17 channels total: `Ch2`–`Ch17`, incl. `Ch4.5`)**:
+- **Allocated On-Demand / Deferred Channels (12 active channels; `Ch3`, `Ch4.5`, `Ch8`, `Ch16`, `Ch17` retired in [ADR-007](./adr/ADR-007-oyatsu-v238-fusion-and-pruning.md))**:
 
 | Channel | ID | Module Label | Tier | Primary Config Keys | Budget (`budgetBytes`) | Default State |
 | --- | --- | --- | --- | --- | --- | --- |
 | `Ch2` | `omni` | Omni File Viewer | `core` | `omniModule`, `linkTarget` | `81,920 B` (`80 KB`) | `on` |
-| `Ch3` | `sidebar` | Sidebar Studio | `core` | `sidebarStudio` | `147,456 B` (`144 KB`) | `off` |
-| `Ch4` | `hostI18n` | Host UI Localization | `i18n` | `hostLocalization`, `language` | `573,440 B` (`560 KB`) | `auto` (on-demand) |
-| `Ch4.5` | `swarmI18n` | Swarm Board Localization (`oopif-swarm`) | `i18n` | `hostLocalization`, `language` | `49,152 B` (`48 KB`) | `auto` (on-demand) |
+| `Ch4` | `hostI18n` | Conservative Static-Shell Host Localization (`zh-CN`) | `i18n` | `hostLocalization`, `language` | `573,440 B` (`560 KB`) | `auto` (on-demand) |
 | `Ch5` | `thought` | Thought Stream Translator | `addon` | `thoughtTranslate`, `thoughtTrigger`, `thoughtView` | `163,840 B` (`160 KB`) | `off` |
 | `Ch6` | `inlineDiff` | Inline Diff Preview | `core` | — | `57,344 B` (`56 KB`) | `on` |
 | `Ch7` | `wallpaper` | Background Wallpaper Studio | `studio` | — | `65,536 B` (`64 KB`) | On-demand mount |
-| `Ch8` | `periodicPicker` | Periodic Model Picker (2D default / 3D optional) | `studio` | `periodicModelPicker` | `839,680 B` (`820 KB`) | `on` (`standard` 2D) |
-| `Ch9` | `settings` | Settings Panel & Full Locales (`on-demand-rpc`) | `addon` | `language`, `performanceMode`, `homeGlow`, `projectPartitions`, etc. | `512,000 B` (`500 KB`) | Modal on-demand |
+| `Ch9` | `settings` | Settings Panel & Full Locales (`on-demand-rpc`) | `addon` | `language`, `performanceMode`, `homeGlow`, `telemetryMetrics`, etc. | `512,000 B` (`500 KB`) | Modal on-demand |
 | `Ch10` | `mascot` | Dual Mascot Rig | `addon` | `mascot` | `131,072 B` (`128 KB`) | `crab` (`on`) |
 | `Ch11` | `suggester` | Prompt Suggester | `addon` | — | `73,728 B` (`72 KB`) | `on` |
 | `Ch12` | `homeStudio` | Home Studio Dashboard | `studio` | `homeLayout` | `57,344 B` (`56 KB`) | `studio` (`on`) |
-| `Ch13` | `telemetry` | Telemetry Bar & Physical Vial | `runtime` | `telemetryModule`, `telemetryQuotaMode`, `language` | `131,072 B` (`128 KB`) | `auto` |
-| `Ch14` | `effortSlider` | Reasoning Effort Slider (incl. `crystal-prism-core.js`) | `runtime` | `effortSliderModule`, `effortMemory` | `131,072 B` (`128 KiB`, ~`119,131 B`) | `auto` |
-| `Ch15` | `workbenchEnhancer` | Workbench Deep-Surface Enhancer | `runtime` | `sidebarNavFold`, `scrollBottomMotion`, `sidebarRestyle`, `motionLevel` | `57,344 B` (`56 KB`) | `on` |
-| `Ch16` | `contextMenu` | Context Menu & `/btw` Side Chat | `runtime` | `contextMenu`, `language`, `motionLevel` | `28,672 B` (`28 KB`) | `on` |
-| `Ch17` | `projectPartitions` | Project Partitions 3-Level Hierarchy | `addon` | `projectPartitions`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
+| `Ch13` | `telemetry` | Telemetry Bar & Native Popover Fusion | `runtime` | `telemetryModule`, `telemetryMetrics`, `language` | `49,152 B` (`48 KB`) | `auto` |
+| `Ch14` | `effortSlider` | Reasoning Effort Slider (incl. `crystal-prism-core.js`) | `runtime` | `effortSliderModule`, `effortMemory` | `131,072 B` (`128 KiB`) | `auto` |
+| `Ch15` | `workbenchEnhancer` | Workbench Deep-Surface Enhancer | `runtime` | `scrollBottomMotion`, `sidebarRestyle`, `motionLevel` | `57,344 B` (`56 KB`) | `on` |
 
 ### `Ch18+` Reserved Channel Slot Registry / `Ch18+` 预留通道槽位表 & 准入规则
 

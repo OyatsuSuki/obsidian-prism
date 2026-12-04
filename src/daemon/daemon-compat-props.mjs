@@ -97,7 +97,7 @@ export class PrismDaemonCompatBase {
   get _disconnectedAllSessions() { return this._s().sessionRegistry._disconnectedAllSessions; }
   set _disconnectedAllSessions(v) { this._s().sessionRegistry._disconnectedAllSessions = v; }
 
-  // ---- ChannelOrchestrator & Services & Swarm ----
+  // ---- ChannelOrchestrator & Services ----
   get injectExpr() { return this._s().channelOrchestrator.injectExpr; }
   set injectExpr(v) { this._s().channelOrchestrator.injectExpr = v; }
   get codeHash() { return this._s().channelOrchestrator.codeHash; }
@@ -120,25 +120,13 @@ export class PrismDaemonCompatBase {
   set _broadcastWaiters(v) { this._s().channelOrchestrator._broadcastWaiters = v; }
   get _configConvergenceDirty() { return this._s().channelOrchestrator._configConvergenceDirty; }
   set _configConvergenceDirty(v) { this._s().channelOrchestrator._configConvergenceDirty = v; }
-  get _safeSidebarFileCache() { return this._s().channelOrchestrator._safeSidebarFileCache; }
-  set _safeSidebarFileCache(v) { this._s().channelOrchestrator._safeSidebarFileCache = v; }
   get _clientFileExistsCache() { return this._s().channelOrchestrator._clientFileExistsCache; }
   set _clientFileExistsCache(v) { this._s().channelOrchestrator._clientFileExistsCache = v; }
 
-  get swarmSessions() { return this._s().channelOrchestrator.swarmManager.swarmSessions; }
-  set swarmSessions(v) { this._s().channelOrchestrator.swarmManager.swarmSessions = v; }
-  get _swarmAttaching() { return this._s().channelOrchestrator.swarmManager._swarmAttaching; }
-  set _swarmAttaching(v) { this._s().channelOrchestrator.swarmManager._swarmAttaching = v; }
   get omniServer() { return this._s().channelOrchestrator.services.omniServer; }
   set omniServer(v) { this._s().channelOrchestrator.services.omniServer = v; }
   get _omniServerPromise() { return this._s().channelOrchestrator.services._omniServerPromise; }
   set _omniServerPromise(v) { this._s().channelOrchestrator.services._omniServerPromise = v; }
-  get sidebarService() { return this._s().channelOrchestrator.services.sidebarService; }
-  set sidebarService(v) { this._s().channelOrchestrator.services.sidebarService = v; }
-  get _sidebarServicePromise() { return this._s().channelOrchestrator.services._sidebarServicePromise; }
-  set _sidebarServicePromise(v) { this._s().channelOrchestrator.services._sidebarServicePromise = v; }
-  get _sidebarStopped() { return this._s().channelOrchestrator.services._sidebarStopped; }
-  set _sidebarStopped(v) { this._s().channelOrchestrator.services._sidebarStopped = v; }
   get _lazyThoughtService() { return this._s().channelOrchestrator.services._lazyThoughtService; }
   set _lazyThoughtService(v) { this._s().channelOrchestrator.services._lazyThoughtService = v; }
   get _lazyWallpaperService() { return this._s().channelOrchestrator.services._lazyWallpaperService; }
@@ -154,17 +142,11 @@ export class PrismDaemonCompatBase {
   get _suggesterStopped() { return this._s().channelOrchestrator.services._suggesterStopped; }
   set _suggesterStopped(v) { this._s().channelOrchestrator.services._suggesterStopped = v; }
 
-  // ---- 16 通道表达式与哈希槽位 ----
+  // ---- 12 通道表达式与哈希槽位 ----
   get omniExpr() { return this._s().channelOrchestrator.getChannelExpr('omni'); }
   set omniExpr(v) { this._s().channelOrchestrator.setChannelExpr('omni', v); }
-  get sidebarExpr() { return this._s().channelOrchestrator.getChannelExpr('sidebar'); }
-  set sidebarExpr(v) { this._s().channelOrchestrator.setChannelExpr('sidebar', v); }
   get hostI18nExpr() { return this._s().channelOrchestrator.getChannelExpr('hostI18n'); }
   set hostI18nExpr(v) { this._s().channelOrchestrator.setChannelExpr('hostI18n', v); }
-  get swarmI18nExpr() { return this._s().channelOrchestrator.getChannelExpr('swarmI18n'); }
-  set swarmI18nExpr(v) { this._s().channelOrchestrator.setChannelExpr('swarmI18n', v); }
-  get swarmI18nCodeHash() { return this._s().channelOrchestrator.getChannelHash('swarmI18n'); }
-  set swarmI18nCodeHash(v) { this._s().channelOrchestrator.setChannelHash('swarmI18n', v); }
   get thoughtExpr() { return this._s().channelOrchestrator.getChannelExpr('thought'); }
   set thoughtExpr(v) { this._s().channelOrchestrator.setChannelExpr('thought', v); }
   get thoughtCodeHash() { return this._s().channelOrchestrator.getChannelHash('thought'); }
@@ -189,12 +171,6 @@ export class PrismDaemonCompatBase {
   set suggesterCodeHash(v) { this._s().channelOrchestrator.setChannelHash('suggester', v); }
   get _suggesterHashSource() { return this._s().channelOrchestrator.getChannelHashSource('suggester'); }
   set _suggesterHashSource(v) { this._s().channelOrchestrator.setChannelHashSource('suggester', v); }
-  get periodicPickerExpr() { return this._s().channelOrchestrator.getChannelExpr('periodicPicker'); }
-  set periodicPickerExpr(v) { this._s().channelOrchestrator.setChannelExpr('periodicPicker', v); }
-  get periodicPickerCodeHash() { return this._s().channelOrchestrator.getChannelHash('periodicPicker'); }
-  set periodicPickerCodeHash(v) { this._s().channelOrchestrator.setChannelHash('periodicPicker', v); }
-  get _periodicPickerHashSource() { return this._s().channelOrchestrator.getChannelHashSource('periodicPicker'); }
-  set _periodicPickerHashSource(v) { this._s().channelOrchestrator.setChannelHashSource('periodicPicker', v); }
   get settingsExpr() { return this._s().channelOrchestrator.getChannelExpr('settings'); }
   set settingsExpr(v) { this._s().channelOrchestrator.setChannelExpr('settings', v); }
   get settingsCodeHash() { return this._s().channelOrchestrator.getChannelHash('settings'); }
@@ -231,12 +207,6 @@ export class PrismDaemonCompatBase {
   set workbenchEnhancerCodeHash(v) { this._s().channelOrchestrator.setChannelHash('workbenchEnhancer', v); }
   get _workbenchEnhancerHashSource() { return this._s().channelOrchestrator.getChannelHashSource('workbenchEnhancer'); }
   set _workbenchEnhancerHashSource(v) { this._s().channelOrchestrator.setChannelHashSource('workbenchEnhancer', v); }
-  get contextMenuExpr() { return this._s().channelOrchestrator.getChannelExpr('contextMenu'); }
-  set contextMenuExpr(v) { this._s().channelOrchestrator.setChannelExpr('contextMenu', v); }
-  get contextMenuCodeHash() { return this._s().channelOrchestrator.getChannelHash('contextMenu'); }
-  set contextMenuCodeHash(v) { this._s().channelOrchestrator.setChannelHash('contextMenu', v); }
-  get _contextMenuHashSource() { return this._s().channelOrchestrator.getChannelHashSource('contextMenu'); }
-  set _contextMenuHashSource(v) { this._s().channelOrchestrator.setChannelHashSource('contextMenu', v); }
 
   // ---- TelemetrySubsystem ----
   get _lazyStore() { return this._s().telemetrySubsystem._lazyStore; }

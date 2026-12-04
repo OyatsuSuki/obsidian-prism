@@ -349,10 +349,25 @@ export class MetricsStore {
     const previousTask = safeTaskUsage(entry.data?.previousTaskUsage) || safeTaskUsage(entry.data?.taskUsage);
     if (previousTask) fresh.previousTaskUsage = previousTask;
     if (fresh.delegatedConversations.length || result.delegatedTruncated) {
-      fresh.taskUsage = {
+      const prevSub = Number.isSafeInteger(previousTask?.subagentTokens) && previousTask.subagentTokens > 0 ? previousTask.subagentTokens : 0;
+      const ownTotal = fresh.tokens.totalTokens;
+      fresh.taskUsage = prevSub > 0 ? {
+        ...previousTask,
+        tokens: {
+          ...previousTask.tokens,
+          totalTokens: Number.isSafeInteger(ownTotal) ? Math.max(previousTask.tokens?.totalTokens || 0, ownTotal + prevSub) : previousTask.tokens?.totalTokens,
+          complete: false,
+        },
+        cache: { ...previousTask.cache, complete: false },
+        ownTokens: Number.isSafeInteger(ownTotal) ? ownTotal : previousTask.ownTokens,
+        subagentTokens: prevSub,
+        subagents: Math.max(1, fresh.delegatedConversations.length, previousTask.subagents || 0),
+        state: 'partial',
+        complete: false,
+      } : {
         tokens: { ...fresh.tokens, outputAvailable: fresh.tokens.outputRequests > 0, complete: false },
         cache: { ...fresh.cache, complete: false },
-        ownTokens: fresh.tokens.totalTokens,
+        ownTokens: ownTotal,
         subagentTokens: 0,
         subagents: Math.max(1, fresh.delegatedConversations.length),
         loadedSubagents: 0,
@@ -515,7 +530,7 @@ export class MetricsStore {
     return entry.pending;
   }
 
-  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
+  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, includeQuota = true, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
     if (cdpPort) this.setCdpPort(cdpPort);
     let connection = 'live', error = null, speed = null, sessionError = null, collection = null;
     try {
@@ -536,11 +551,13 @@ export class MetricsStore {
         this.serverPid = server.pid;
         this.clearUsagePersistenceErrors();
       }
-      try {
-        await this.refreshQuota(force || quotaRefresh);
-      } catch (e) {
-        connection = this.quota ? 'stale' : 'offline';
-        error = e.message;
+      if (includeQuota !== false) {
+        try {
+          await this.refreshQuota(force || quotaRefresh);
+        } catch (e) {
+          connection = this.quota ? 'stale' : 'offline';
+          error = e.message;
+        }
       }
       let summaries = this.summaries;
       if (!conversationId && selectLatest !== false) {

@@ -12,7 +12,7 @@ const {
   assertSafeRegularFileSync,
   writeFileAtomicNoSymlinkSync,
 } = require('../utils/fs-safe.cjs');
-const { isEligibleTarget, isSwarmSidecarUrl } = require('../cdp/transport.cjs');
+const { isEligibleTarget } = require('../cdp/transport.cjs');
 const { parseWindowsTasklistCsv } = require('./process-probe.cjs');
 const { CDP_OPT_IN_SWITCH, isAntigravityShortcutTarget } = require('./shortcut-flags.cjs');
 const {
@@ -126,7 +126,6 @@ function isAntigravityCdpCloseTarget(target) {
   const url = String(target.url || '').trim();
   const title = String(target.title || '').trim();
   if (!url) return false;
-  if (isSwarmSidecarUrl(url)) return true;
   if (target.type !== 'page') return false;
   if (/\bvisual studio code\b/i.test(title) && !/\bantigravity\b/i.test(title)) {
     return false;

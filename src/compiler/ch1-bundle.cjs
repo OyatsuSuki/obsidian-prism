@@ -29,8 +29,8 @@ const {
 // Ch1 高频 DOM 热模块禁用成员属性（.prop / ?.prop）池化，恢复 V8 原生 Monomorphic IC
 const CH1_NO_MEMBER_PROP_POOL_PARTS = new Set([
   'src/runtime/dom-bus.js',
-  'stream-choreography.js',
-  'ui-runtime.js',
+  'src/frontend/stream-choreography.js',
+  'src/frontend/ui-runtime.js',
 ]);
 
 function createCh1Compiler({
@@ -53,7 +53,7 @@ function createCh1Compiler({
   }
 
   function readCss() {
-    const p = path.join(rootDir, 'style.css');
+    const p = path.join(rootDir, 'src', 'frontend', 'style.css');
     const sig = getFileSig(p);
     if (_cssCache.sig !== sig) {
       if (stats) stats.cssMinifyRuns += 1;
@@ -258,9 +258,7 @@ function createCh1Compiler({
     }
 
     let prepped = rawSource;
-    if (normName === 'pulse-vial-bridge.js' || normName === 'vendor/pulse-dashboard/inline-fallback.js') {
-      prepped = minifyEmbeddedCssTemplate(prepped);
-    } else if (normName === 'i18n-locales.js') {
+    if (normName === 'src/frontend/i18n-locales.js' || normName === 'i18n-locales.js') {
       prepped = compactStaticStringArrayMap(prepped, 'UI_TABLE');
     } else if (normName === 'vendor/effort-slider/slider-coexist.js') {
       const upstreamPath = path.join(rootDir, 'vendor', 'effort-slider', 'upstream-client.js');

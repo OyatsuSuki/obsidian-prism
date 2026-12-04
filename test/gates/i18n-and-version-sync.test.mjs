@@ -6,19 +6,14 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { checkVersionSync } from '../../scripts/bump-version.mjs';
 import { WORKBENCH_I18N } from '../../vendor/omni-viewer/workbench-page.mjs';
-import {
-  GREETING_POOLS,
-  HERO_GREETING_POOLS,
-  normalizeGreetingLang,
-} from '../../vendor/sidebar-studio/state-machine.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
-const i18nCore = require(path.join(ROOT, 'i18n-core.js'));
-const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
+const i18nCore = require(path.join(ROOT, 'src', 'frontend', 'i18n-core.js'));
+const i18nLocales = require(path.join(ROOT, 'src', 'frontend', 'i18n-locales.js'));
 
-const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
-const NON_CJK_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
+const CANONICAL_4_LOCALES = ['zh-CN', 'en', 'ja', 'de'];
+const NON_CJK_LOCALES = ['en', 'de'];
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 const FORBIDDEN_TERM_RE = /八方旅人|octopath/i;
 
@@ -39,19 +34,22 @@ function listRepoFiles() {
   }
 }
 
-test('Law 9a: Full 9-locale completeness, 0 CJK in non-CJK locales, 0 standalone yue dictionaries, legacy yue->zh-CN migration', () => {
+test('Law 9a: Full 4-locale completeness (zh-CN/en/ja/de), 0 CJK in non-CJK locales, legacy zh-TW/yue->zh-CN and dropped->en migration', () => {
   // 1) Core i18n-core.js + i18n-locales.js
   assert.deepEqual(
     i18nCore.LANG_OPTIONS.map((o) => o.id),
-    CANONICAL_9_LOCALES,
-    'i18n-core LANG_OPTIONS must match the canonical 9 locales'
+    CANONICAL_4_LOCALES,
+    'i18n-core LANG_OPTIONS must match the canonical 4 locales'
   );
-  assert.equal(i18nCore.normalizeLanguage('yue'), 'zh-CN');
-  assert.equal(i18nCore.normalizeLanguage('zh-yue'), 'zh-CN');
-  assert.equal(i18nCore.normalizeLanguage('tr-TR'), 'tr');
+  assert.equal(i18nCore.normalizeLanguage('yue', 'en'), 'zh-CN');
+  assert.equal(i18nCore.normalizeLanguage('zh-yue', 'en'), 'zh-CN');
+  assert.equal(i18nCore.normalizeLanguage('zh-TW', 'en'), 'zh-CN');
+  assert.equal(i18nCore.normalizeLanguage('ko-KR', 'en'), 'en');
+  assert.equal(i18nCore.normalizeLanguage('fr-FR', 'en'), 'en');
+  assert.equal(i18nCore.normalizeLanguage('tr-TR', 'en'), 'en');
 
   const zhKeys = Object.keys(i18nLocales.getUiStrings('zh-CN'));
-  for (const loc of CANONICAL_9_LOCALES) {
+  for (const loc of CANONICAL_4_LOCALES) {
     const dict = i18nLocales.getUiStrings(loc);
     for (const k of zhKeys) {
       const rawVal = dict[k];
@@ -67,11 +65,11 @@ test('Law 9a: Full 9-locale completeness, 0 CJK in non-CJK locales, 0 standalone
     }
   }
 
-  // 2) Omni Workbench 9-column table (zero yue column)
+  // 2) Omni Workbench 4-column table
   for (const [k, row] of Object.entries(WORKBENCH_I18N)) {
-    assert.equal(row.length, CANONICAL_9_LOCALES.length, `WORKBENCH_I18N.${k} must have exactly 9 locale columns`);
-    for (let i = 0; i < CANONICAL_9_LOCALES.length; i++) {
-      const loc = CANONICAL_9_LOCALES[i];
+    assert.equal(row.length, CANONICAL_4_LOCALES.length, `WORKBENCH_I18N.${k} must have exactly 4 locale columns`);
+    for (let i = 0; i < CANONICAL_4_LOCALES.length; i++) {
+      const loc = CANONICAL_4_LOCALES[i];
       assert.ok(typeof row[i] === 'string' && row[i].length > 0, `WORKBENCH_I18N.${k}[${loc}] must be non-empty`);
       if (NON_CJK_LOCALES.includes(loc)) {
         assert.equal(CJK_RE.test(row[i]), false, `WORKBENCH_I18N.${k}[${loc}] must contain 0 CJK chars: "${row[i]}"`);
@@ -79,34 +77,11 @@ test('Law 9a: Full 9-locale completeness, 0 CJK in non-CJK locales, 0 standalone
     }
   }
 
-  // 3) Sidebar Studio greeting pools (9 locales, zero standalone yue, legacy yue -> zh-CN)
-  assert.equal(GREETING_POOLS.yue, undefined, 'GREETING_POOLS must not contain standalone yue');
-  assert.equal(HERO_GREETING_POOLS.yue, undefined, 'HERO_GREETING_POOLS must not contain standalone yue');
-  assert.equal(normalizeGreetingLang('yue'), 'zh-CN');
-  assert.equal(normalizeGreetingLang('zh-yue'), 'zh-CN');
-  assert.equal(normalizeGreetingLang('tr-TR'), 'tr');
-  for (const loc of CANONICAL_9_LOCALES) {
-    assert.ok(GREETING_POOLS[loc]?.withUser?.length > 0, `GREETING_POOLS[${loc}].withUser missing`);
-    assert.ok(HERO_GREETING_POOLS[loc]?.headlines?.length > 0, `HERO_GREETING_POOLS[${loc}].headlines missing`);
-    if (NON_CJK_LOCALES.includes(loc)) {
-      const texts = [
-        ...GREETING_POOLS[loc].withUser,
-        ...GREETING_POOLS[loc].anonymous,
-        ...HERO_GREETING_POOLS[loc].eyebrowWithUser,
-        ...HERO_GREETING_POOLS[loc].eyebrowAnonymous,
-        ...HERO_GREETING_POOLS[loc].headlines,
-      ];
-      for (const s of texts) {
-        assert.equal(CJK_RE.test(s), false, `Sidebar greeting [${loc}] leaked CJK: "${s}"`);
-      }
-    }
-  }
-
-  // 4) Sidebar client & workbench studio UI have no standalone yue dictionary/option
-  const sidebarClientSrc = fs.readFileSync(path.join(ROOT, 'vendor/sidebar-studio/sidebar-client.js'), 'utf8');
-  assert.equal(/^\s*['"]?yue['"]?\s*:/m.test(sidebarClientSrc), false, 'sidebar-client.js must not declare standalone yue dictionary');
+  // 3) Workbench studio UI has no dropped locale dropdown options
   const studioHtml = fs.readFileSync(path.join(ROOT, 'workbench/studio.html'), 'utf8');
-  assert.equal(/value="yue"/i.test(studioHtml), false, 'workbench/studio.html must not expose yue dropdown option');
+  for (const dropped of ['yue', 'zh-TW', 'ko', 'es', 'fr', 'tr']) {
+    assert.equal(new RegExp(`value="${dropped}"`, 'i').test(studioHtml), false, `workbench/studio.html must not expose ${dropped} dropdown option`);
+  }
 });
 
 test('Law 9b: Zero forbidden third-party game terms across all user-facing docs, metadata, UI copy, locales & src/', () => {
@@ -120,15 +95,12 @@ test('Law 9b: Zero forbidden third-party game terms across all user-facing docs,
     'CITATION.cff',
     'package.json',
     'plugin.json',
-    'i18n-core.js',
-    'i18n-locales.js',
-    'settings-panel.js',
-    'ui-runtime.js',
-    'home-studio-panel.js',
-    'context-menu-btw.js',
+    'src/frontend/i18n-core.js',
+    'src/frontend/i18n-locales.js',
+    'src/frontend/settings-panel.js',
+    'src/frontend/ui-runtime.js',
+    'src/frontend/home-studio-panel.js',
     'vendor/omni-viewer/workbench-page.mjs',
-    'vendor/sidebar-studio/state-machine.mjs',
-    'vendor/sidebar-studio/sidebar-client.js',
   ]);
   for (const rel of tracked) {
     if (

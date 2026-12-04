@@ -1,0 +1,2248 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+import { AntigravityClient } from '../vendor/pulse-dashboard/sidecars/panel/client.mjs';
+import { MetricsStore } from '../vendor/pulse-dashboard/sidecars/panel/store.mjs';
+import { TrajectoryReader } from '../vendor/pulse-dashboard/sidecars/panel/trajectory-reader.mjs';
+import { trajectoryMetrics } from '../vendor/pulse-dashboard/sidecars/panel/metrics.mjs';
+import { platformPaths } from '../vendor/pulse-dashboard/compat/platform.mjs';
+import {
+  discoverProcesses,
+  discoverWindowsPorts,
+  extractHubPort,
+  parseTasklistCsv,
+  selectServerByCdpLineage,
+} from '../vendor/pulse-dashboard/sidecars/panel/discovery.mjs';
+import {
+  buildRendererRpcExpression,
+  normalizeRendererSummaries,
+  normalizeRendererTrajectory,
+  protoTimestampToIso,
+} from '../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
+import { ensureMetricsCollector } from '../src/daemon/telemetry-cache.mjs';
+import { createScopedRendererClient } from '../src/daemon/telemetry-scope.mjs';
+import { TelemetrySubsystem } from '../src/daemon/telemetry-subsystem.mjs';
+import {
+  PrismDaemon,
+  extractScopeKeyFromTitle,
+  extractScopeKeyFromUri,
+  isMainEntry as mainIsEntry,
+  normalizeUsageScopeKey,
+  resolveUsageCachePath,
+  resolveUsageScopeKey,
+} from '../sidecars/daemon/main.mjs';
+import * as conversationArchive from '../sidecars/daemon/conversation-archive.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+const cdp = require(path.join(ROOT, 'cdp.js'));
+const usageCore = require(path.join(ROOT, 'src/frontend/usage-core.js'));
+const homeStorage = require(path.join(ROOT, 'src/runtime/home-studio-storage.js'));
+const homeStudioPanel = require(path.join(ROOT, 'src/frontend/home-studio-panel.js'));
+const i18nLocales = require(path.join(ROOT, 'src/frontend/i18n-locales.js'));
+const modelGlyphMod = require(path.join(ROOT, 'src/frontend/model-glyph-crystal.js'));
+const telemetryBar = require(path.join(ROOT, 'vendor/pulse-dashboard/telemetry-bar.js'));
+
+const CID_1 = '11111111-2222-4333-8444-555555555555';
+const CID_2 = '22222222-3333-4444-8555-666666666666';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ==================== Shared Local DOM & Storage Fixtures ====================
+
+function createFusionDom({ lang = 'en', withShadow = true, title = 'obsidian-prism — Antigravity' } = {}) {
+  const docListeners = new Map();
+  const svgCreated = [];
+  const innerHtmlWrites = [];
+  const addL = (m, t, f) => {
+    if (!m.has(t)) m.set(t, new Set());
+    m.get(t).add(f);
+  };
+  const remL = (m, t, f) => { m.get(t)?.delete(f); };
+
+  function matchSingle(el, rawSel) {
+    if (!el || el.nodeType !== 1) return false;
+    let rem = String(rawSel || '').trim();
+    if (!rem) return false;
+    const tagM = rem.match(/^[a-zA-Z0-9-]+/);
+    if (tagM) {
+      if (el.tagName.toLowerCase() !== tagM[0].toLowerCase()) return false;
+      rem = rem.slice(tagM[0].length);
+    }
+    const idM = rem.match(/#([a-zA-Z0-9_-]+)/);
+    if (idM) {
+      if (el.id !== idM[1]) return false;
+      rem = rem.replace(idM[0], '');
+    }
+    for (const cm of rem.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      if (!el.classList.contains(cm[1])) return false;
+    }
+    rem = rem.replace(/\.[a-zA-Z0-9_-]+/g, '');
+    for (const am of rem.matchAll(/\[([a-zA-Z0-9_-]+)(?:(\^)?=["']?([^"'\]]*)["']?)?\]/g)) {
+      if (!el.hasAttribute(am[1])) return false;
+      const got = el.getAttribute(am[1]) || '';
+      if (am[3] !== undefined && (am[2] === '^' ? !got.startsWith(am[3]) : got !== am[3])) return false;
+    }
+    return true;
+  }
+
+  function matchesAny(el, selList) {
+    return String(selList || '')
+      .split(',')
+      .some((part) => {
+        const segs = part.trim().split(/\s+/).filter(Boolean);
+        if (!segs.length || !matchSingle(el, segs[segs.length - 1])) return false;
+        let cur = el.parentElement;
+        for (let i = segs.length - 2; i >= 0; i -= 1) {
+          while (cur && !matchSingle(cur, segs[i])) cur = cur.parentElement;
+          if (!cur) return false;
+          cur = cur.parentElement;
+        }
+        return true;
+      });
+  }
+
+  function makeNode(tag, init = {}) {
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const children = [];
+    const styleProps = new Map();
+    let text = init.text || '';
+    const style = new Proxy(
+      {
+        cssText: '',
+        setProperty(k, v) { styleProps.set(k, String(v)); },
+        removeProperty(k) { styleProps.delete(k); },
+        getPropertyValue(k) { return styleProps.get(k) || ''; },
+      },
+      {
+        get(target, prop) {
+          if (prop in target) return target[prop];
+          return typeof prop === 'string' ? styleProps.get(prop) || '' : undefined;
+        },
+        set(target, prop, value) {
+          if (prop === 'cssText') target.cssText = String(value);
+          else if (typeof prop === 'string') styleProps.set(prop, String(value));
+          return true;
+        },
+      }
+    );
+    const el = {
+      nodeType: 1,
+      tagName: String(tag).toUpperCase(),
+      namespaceURI: init.ns || '',
+      parentElement: null,
+      parentNode: null,
+      children,
+      childNodes: children,
+      isConnected: true,
+      hidden: false,
+      disabled: false,
+      title: '',
+      type: '',
+      value: '',
+      shadowRoot: null,
+      style,
+      classList: {
+        contains: (c) => classes.has(c),
+        add: (...cs) => { for (const c of cs) if (c) classes.add(c); attrs.set('class', [...classes].join(' ')); },
+        remove: (...cs) => { for (const c of cs) classes.delete(c); attrs.set('class', [...classes].join(' ')); },
+      },
+      get id() { return attrs.get('id') || ''; },
+      set id(v) { if (v) attrs.set('id', String(v)); else attrs.delete('id'); },
+      get className() { return [...classes].join(' '); },
+      set className(v) {
+        classes.clear();
+        for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c);
+        if (classes.size) attrs.set('class', [...classes].join(' '));
+        else attrs.delete('class');
+      },
+      get childElementCount() { return children.length; },
+      get firstChild() { return children[0] || null; },
+      get firstElementChild() { return children[0] || null; },
+      get previousSibling() {
+        if (!el.parentElement) return null;
+        const i = el.parentElement.children.indexOf(el);
+        return i > 0 ? el.parentElement.children[i - 1] : null;
+      },
+      get nextSibling() {
+        if (!el.parentElement) return null;
+        const i = el.parentElement.children.indexOf(el);
+        return i >= 0 ? el.parentElement.children[i + 1] || null : null;
+      },
+      get textContent() { return children.length && !text ? children.map((c) => c.textContent).join('') : text; },
+      set textContent(v) { children.length = 0; text = String(v ?? ''); },
+      get innerHTML() { return ''; },
+      set innerHTML(v) {
+        if (v !== '') innerHtmlWrites.push(String(v));
+        for (const c of children) { c.parentElement = null; c.parentNode = null; c.isConnected = false; }
+        children.length = 0;
+        text = '';
+      },
+      setAttribute(k, v) {
+        const sv = String(v);
+        attrs.set(k, sv);
+        if (k === 'class') el.className = sv;
+        if (k === 'hidden') el.hidden = true;
+      },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); if (k === 'hidden') el.hidden = false; },
+      appendChild(ch) {
+        if (!ch) return ch;
+        if (ch.tagName === '#FRAGMENT') {
+          for (const sub of ch.children.slice()) el.appendChild(sub);
+          ch.children.length = 0;
+          return ch;
+        }
+        if (ch.parentNode && ch.parentNode !== el) ch.parentNode.removeChild(ch);
+        ch.parentNode = el;
+        ch.parentElement = el.tagName === '#SHADOW-ROOT' ? null : el;
+        ch.isConnected = el.isConnected;
+        children.push(ch);
+        return ch;
+      },
+      insertBefore(ch, ref) {
+        if (!ref) return el.appendChild(ch);
+        if (ch.parentNode) ch.parentNode.removeChild(ch);
+        ch.parentNode = el;
+        ch.parentElement = el.tagName === '#SHADOW-ROOT' ? null : el;
+        ch.isConnected = el.isConnected;
+        const idx = children.indexOf(ref);
+        if (idx >= 0) children.splice(idx, 0, ch);
+        else children.push(ch);
+        return ch;
+      },
+      removeChild(ch) {
+        const idx = children.indexOf(ch);
+        if (idx >= 0) children.splice(idx, 1);
+        ch.parentElement = null;
+        ch.parentNode = null;
+        ch.isConnected = false;
+        return ch;
+      },
+      remove() {
+        if (el.parentNode) el.parentNode.removeChild(el);
+        el.isConnected = false;
+      },
+      replaceChildren(...nodes) {
+        for (const c of [...children]) el.removeChild(c);
+        for (const n of nodes) if (n) el.appendChild(n);
+      },
+      cloneNode(deep) {
+        const cp = makeNode(tag, { text });
+        for (const [k, v] of attrs.entries()) cp.setAttribute(k, v);
+        if (deep) for (const c of children) cp.appendChild(c.cloneNode(true));
+        return cp;
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) { if (cur === el) return true; cur = cur.parentNode || cur.parentElement; }
+        return false;
+      },
+      matches: (sel) => matchesAny(el, sel),
+      closest(sel) {
+        let cur = el;
+        while (cur && cur.tagName !== '#SHADOW-ROOT') {
+          if (matchesAny(cur, sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (matchesAny(c, sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      querySelector: (sel) => el.querySelectorAll(sel)[0] || null,
+      getElementById: (id) => el.querySelector(`#${id}`),
+      addEventListener(t, fn) { addL(listeners, t, fn); },
+      removeEventListener(t, fn) { remL(listeners, t, fn); },
+      dispatchEvent(ev) {
+        for (const fn of [...(listeners.get(ev?.type) || [])]) {
+          fn({ target: el, currentTarget: el, preventDefault() {}, stopPropagation() {}, ...ev });
+        }
+        return true;
+      },
+      click() { el.dispatchEvent({ type: 'click' }); },
+      focus() { doc.activeElement = el; },
+      getBoundingClientRect: () => ({ width: 960, height: 32, left: 0, top: 0, right: 960, bottom: 32 }),
+    };
+    if (withShadow) {
+      el.attachShadow = () => {
+        const sr = makeNode('#shadow-root');
+        sr.host = el;
+        el.shadowRoot = sr;
+        return sr;
+      };
+    }
+    if (init.id) el.id = init.id;
+    if (init.className) el.className = init.className;
+    if (init.attrs) for (const [k, v] of Object.entries(init.attrs)) el.setAttribute(k, v);
+    return el;
+  }
+
+  const html = makeNode('html', { attrs: { 'data-ag-cs-lang': lang } });
+  const head = makeNode('head');
+  const body = makeNode('body');
+  html.appendChild(head);
+  html.appendChild(body);
+
+  const doc = {
+    title,
+    documentElement: html,
+    head,
+    body,
+    hidden: false,
+    activeElement: null,
+    createElement: (t) => makeNode(t),
+    createElementNS: (ns, t) => { svgCreated.push(t); return makeNode(t, { ns }); },
+    createDocumentFragment: () => makeNode('#FRAGMENT'),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    addEventListener: (t, fn) => addL(docListeners, t, fn),
+    removeEventListener: (t, fn) => remL(docListeners, t, fn),
+  };
+
+  return { html, head, body, doc, makeNode, docListeners, svgCreated, innerHtmlWrites };
+}
+
+function createStudioDom(title = 'obsidian-prism — Antigravity') {
+  const env = createFusionDom({ title, withShadow: false });
+  const home = env.makeNode('div', { className: 'agy-home' });
+  const greeting = env.makeNode('div', { attrs: { 'data-testid': 'home-greeting' } });
+  greeting.appendChild(env.makeNode('h1', { text: 'Good evening' }));
+  home.appendChild(greeting);
+  env.body.appendChild(home);
+  return { ...env, home, greeting };
+}
+
+function createMemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  let setCount = 0;
+  return {
+    get length() { return map.size; },
+    getItem: (k) => (map.has(String(k)) ? map.get(String(k)) : null),
+    setItem: (k, v) => { setCount += 1; map.set(String(k), String(v)); },
+    removeItem: (k) => { map.delete(String(k)); },
+    clear: () => { map.clear(); },
+    getSetItemCount: () => setCount,
+    resetSetItemCount: () => { setCount = 0; },
+  };
+}
+
+function createMemoryIndexedDB() {
+  const stores = new Map();
+  let putCount = 0;
+  const open = (name) => {
+    const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+    queueMicrotask(() => {
+      let dbStores = stores.get(name);
+      const needUpgrade = !dbStores;
+      if (!dbStores) { dbStores = new Map(); stores.set(name, dbStores); }
+      req.result = {
+        objectStoreNames: { contains: (s) => dbStores.has(s) },
+        createObjectStore: (s) => { if (!dbStores.has(s)) dbStores.set(s, new Map()); return {}; },
+        transaction: (storeName) => {
+          const tx = { oncomplete: null, onerror: null, onabort: null };
+          const stMap = dbStores.get(storeName) || new Map();
+          tx.objectStore = () => ({
+            put: (val, key) => {
+              putCount += 1;
+              stMap.set(String(key), JSON.parse(JSON.stringify(val)));
+              queueMicrotask(() => tx.oncomplete?.());
+            },
+            get: (key) => {
+              const gr = { result: undefined, onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                const hit = stMap.get(String(key));
+                gr.result = hit ? JSON.parse(JSON.stringify(hit)) : undefined;
+                gr.onsuccess?.();
+              });
+              return gr;
+            },
+          });
+          return tx;
+        },
+      };
+      if (needUpgrade) req.onupgradeneeded?.();
+      req.onsuccess?.();
+    });
+    return req;
+  };
+  return {
+    open,
+    getPutCount: () => putCount,
+    readRaw: (dbName, storeName, key) => stores.get(dbName)?.get(storeName)?.get(String(key)) || null,
+  };
+}
+
+function makeChatGen(stepIdx, createdIso, usedTokens, maxTokens = 512000, respId = 'r-1', usageOverride = {}) {
+  return {
+    stepIndices: [stepIdx],
+    chatModel: {
+      model: 1427,
+      modelDisplayName: 'Gemini 4 Carbon (High)',
+      responseModel: 'gemini-4-carbon',
+      timeToFirstToken: { seconds: 1, nanos: 100000000 },
+      streamingDuration: { seconds: 3, nanos: 0 },
+      usage: {
+        model: 1427,
+        inputTokens: '4000',
+        outputTokens: '500',
+        responseOutputTokens: '350',
+        thinkingOutputTokens: '150',
+        cacheReadTokens: '28000',
+        cacheWriteTokens: '0',
+        apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+        responseId: respId,
+        ...usageOverride,
+      },
+      chatStartMetadata: {
+        createdAt: createdIso,
+        startStepIndex: Math.max(0, stepIdx - 1),
+        contextWindowMetadata: { estimatedTokensUsed: usedTokens, maxContextTokens: maxTokens },
+      },
+    },
+  };
+}
+
+function makeTrajectory(cid, {
+  status = 'CASCADE_RUN_STATUS_IDLE',
+  numTotalSteps = 4,
+  usedTokens = 460800,
+  maxTokens = 512000,
+  createdIso = '2026-11-26T10:00:00.000Z',
+  completedIso = '2026-11-26T10:00:05.000Z',
+  checkpoint = null,
+  cwu = null,
+} = {}) {
+  const steps = [
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: createdIso } },
+    {
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      metadata: { createdAt: createdIso, completedAt: completedIso },
+      plannerResponse: { response: 'ok', toolCalls: [] },
+    },
+  ];
+  if (checkpoint) steps.push(checkpoint);
+  return {
+    status,
+    numTotalSteps,
+    numTotalGeneratorMetadata: 1,
+    ...(cwu ? { contextWindowUsage: cwu } : {}),
+    trajectory: { cascadeId: cid, steps, generatorMetadata: [makeChatGen(1, createdIso, usedTokens, maxTokens)] },
+  };
+}
+
+function makeBloatedLegacyRecords(count, { daysPerRecord = 2, modelsPerDay = 2, baseDate = new Date() } = {}) {
+  const out = {};
+  const baseSec = Math.floor(baseDate.getTime() / 1000);
+  const wsPool = ['obsidian-prism', 'alpha-app', 'beta-core'];
+  const modelPool = ['Gemini 4 Carbon', 'Claude 4.5 Sonnet', 'Gemini 4 Hydrogen', 'GPT-5 Codex'];
+  for (let i = 0; i < count; i++) {
+    const id = `conv-legacy-${String(i).padStart(4, '0')}`;
+    const isArchived = i % 5 === 0;
+    const isSubagent = !isArchived && i % 7 === 0;
+    const days = {};
+    let totalCalls = 0;
+    for (let d = 0; d < daysPerRecord; d++) {
+      const dk = usageCore.homeDayKey(new Date(baseDate.getTime() - ((i % 150) + d) * 86400000));
+      const hours = new Array(24).fill(0);
+      hours[(i + d) % 24] = 2;
+      const models = {};
+      let dayTotal = 0;
+      let dayInput = 0;
+      let dayOutput = 0;
+      let dayCacheRead = 0;
+      let dayCacheWrite = 0;
+      let dayCalls = 0;
+      for (let m = 0; m < modelsPerDay; m++) {
+        const mName = modelPool[(i + m) % modelPool.length];
+        const inp = 400 + m * 100;
+        const outTok = 200 + m * 50;
+        const cr = 300;
+        const cw = 50;
+        const tot = inp + outTok + cr + cw;
+        models[mName] = { input: inp, output: outTok, cacheRead: cr, cacheWrite: cw, total: tot, calls: 1 };
+        dayTotal += tot;
+        dayInput += inp;
+        dayOutput += outTok;
+        dayCacheRead += cr;
+        dayCacheWrite += cw;
+        dayCalls += 1;
+      }
+      totalCalls += dayCalls;
+      days[dk] = { calls: dayCalls, input: dayInput, output: dayOutput, cacheRead: dayCacheRead, cacheWrite: dayCacheWrite, total: dayTotal, hours, models };
+    }
+    out[id] = {
+      cascadeId: id,
+      stepCount: 12,
+      lastModifiedSec: baseSec - i * 600,
+      gmCount: totalCalls,
+      subagent: isSubagent,
+      parentId: isSubagent ? 'conv-legacy-0001' : '',
+      workspace: wsPool[i % wsPool.length],
+      calls: totalCalls,
+      dbMtimeSec: 0,
+      dbSize: 0,
+      days,
+      ...(isArchived ? { archived: true } : {}),
+    };
+  }
+  return out;
+}
+
+// ==================== 1. v2.38 Telemetry-Bar Fusion & Orchestrator Dedup ====================
+
+test('v2.38 telemetry-bar helpers, includeQuota:false, popover fusion, >=80% /compact, off-mode & destroy cleanup', async () => {
+  // Pure helpers
+  assert.deepEqual(telemetryBar.parseMetricsPref('auto'), ['speed', 'cache']);
+  assert.deepEqual(telemetryBar.parseMetricsPref('context,five,week'), ['speed', 'cache']);
+  assert.deepEqual(telemetryBar.parseMetricsPref('context,speed,five,week,tokens'), ['speed', 'tokens']);
+  assert.equal(telemetryBar.formatCompactTokens(0), '0');
+  assert.equal(telemetryBar.formatCompactTokens(1500), '1.5K');
+  assert.equal(telemetryBar.formatCompactTokens(2_500_000), '2.5M');
+  assert.equal(telemetryBar.formatCompactTokens(-5), '');
+  assert.equal(telemetryBar.formatTtft(0.42), '420ms');
+  assert.equal(telemetryBar.formatTtft(1.25), '1.25s');
+  assert.equal(telemetryBar.formatTps(48.34), '48.3 tok/s');
+  assert.equal(telemetryBar.formatTps(142.8), '143 tok/s');
+  assert.equal(telemetryBar.formatPct(0.875), '87.5%');
+  assert.equal(telemetryBar.formatPct(120), '100%');
+
+  const env = createFusionDom({ lang: 'en', withShadow: true });
+  const convView = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view' } });
+  const inputBox = env.makeNode('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const textarea = env.makeNode('textarea');
+  inputBox.appendChild(textarea);
+
+  const footer = env.makeNode('div', { className: 'agy-composer-footer' });
+  let nativeTriggerClicks = 0;
+  const nativeTrigger = env.makeNode('button', {
+    attrs: {
+      'data-testid': 'context-usage-indicator',
+      'aria-label': 'Context usage: 65%',
+      'aria-expanded': 'true',
+      'aria-controls': 'native-ctx-popover',
+    },
+  });
+  nativeTrigger.addEventListener('click', () => { nativeTriggerClicks += 1; });
+  footer.appendChild(env.makeNode('div', { className: 'footer-left' }));
+  footer.appendChild(nativeTrigger);
+  convView.appendChild(inputBox);
+  convView.appendChild(footer);
+  env.body.appendChild(convView);
+
+  assert.equal(telemetryBar.readNativeContextPct(env.doc, { speed: { context: { usedPercent: 20 } } }), 65);
+  assert.equal(telemetryBar.readNativeContextPct(createFusionDom().doc, { speed: { context: { ratio: 0.5 } } }), 50);
+
+  const nativePopover = env.makeNode('div', { id: 'native-ctx-popover', attrs: { role: 'dialog', 'data-open': '' } });
+  nativePopover.appendChild(env.makeNode('div', { text: '65% used · Instructions and tools' }));
+  env.body.appendChild(nativePopover);
+
+  const rpcCalls = [];
+  const sampleSnap = {
+    speed: {
+      ttftSeconds: 0.68,
+      latestTps: 74.2,
+      peakTps: 118.4,
+      cache: { hitRate: 0.86 },
+      tokens: { totalTokens: 48200 },
+      context: { usedPercent: 65 },
+      taskUsage: { subagents: 3, ownTokens: 32000, subagentTokens: 16200, tokens: { totalTokens: 48200 } },
+    },
+  };
+  const win = {
+    location: { href: `vscode-file://vscode-app/c/${CID_1}` },
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    __agPrismMetricsCall(rawJson) {
+      const parsed = JSON.parse(rawJson);
+      rpcCalls.push(parsed.input);
+      queueMicrotask(() => win.__agPrismMetricsResolve?.(parsed.id, sampleSnap));
+    },
+  };
+
+  const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
+  try {
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache,tokens', language: 'en' });
+    await ctl.refresh(true);
+
+    assert.ok(rpcCalls.length >= 1);
+    for (const input of rpcCalls) {
+      assert.equal(input.includeQuota, false);
+      assert.equal(input.quotaRefresh, false);
+      assert.equal(input.conversationId, CID_1);
+    }
+
+    const barHost = env.doc.getElementById('ag-prism-pulse-bar');
+    assert.ok(barHost && barHost.parentElement === footer && !barHost.hidden);
+    const barBtn = barHost.shadowRoot.querySelector('button.bar');
+    assert.ok(barBtn.textContent.includes('74.2 tok/s') && barBtn.textContent.includes('86%') && barBtn.textContent.includes('48.2K'));
+
+    barBtn.click();
+    assert.equal(nativeTriggerClicks, 1);
+
+    const fused = nativePopover.querySelector('[data-ag-prism-native-telemetry="1"]');
+    assert.ok(fused && fused.textContent.includes('680ms') && fused.textContent.includes('118') && fused.textContent.includes('3 · 16.2K/48.2K (34%)'));
+    assert.equal(fused.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'No /compact button below 80%');
+
+    nativeTrigger.setAttribute('aria-label', 'Context 82%');
+    ctl.__test.syncNativePopover();
+    assert.equal(fused.querySelector('[data-ag-prism-compact-btn="1"]'), null, '/compact button removed even at >=80%');
+
+    ctl.sync({ telemetryModule: 'off' });
+    assert.equal(env.doc.getElementById('ag-prism-pulse-bar'), null);
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(env.doc.getElementById('ag-prism-pulse-bar'), null);
+  assert.equal(env.doc.querySelector('[data-ag-prism-native-telemetry="1"]'), null);
+  assert.equal([...env.docListeners.values()].reduce((a, s) => a + s.size, 0), 0);
+});
+
+test('v2.38 telemetry-bar 2-column popover layout + pure click-to-toggle & lossless cleanup', async () => {
+  const env = createFusionDom({ lang: 'zh-CN', withShadow: true });
+  const win = {
+    location: { href: `https://127.0.0.1:41621/c/${CID_2}` },
+    __agPrismMetricsBridge: {
+      async getMetrics() {
+        return { connection: 'ok', speed: { latestTps: 133, peakTps: 903, ttftSeconds: 8.65, cache: { hitRate: 0.958 } } };
+      },
+    },
+  };
+  const convView = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view' } });
+  const footer = env.makeNode('div', { className: 'agy-composer-footer' });
+  const trigger = env.makeNode('button', {
+    attrs: { 'data-testid': 'context-usage-indicator', 'aria-label': 'Context window 60% full', 'aria-expanded': 'false' },
+  });
+  let triggerClicks = 0;
+  trigger.click = () => {
+    triggerClicks += 1;
+    trigger.setAttribute('aria-expanded', trigger.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+  };
+  footer.appendChild(env.makeNode('div', { className: 'left' }));
+  footer.appendChild(trigger);
+  convView.appendChild(footer);
+  env.body.appendChild(convView);
+
+  const popover = env.makeNode('div', { attrs: { role: 'dialog', 'data-open': '', 'data-popover-popup': '' }, className: 'agy-overlay', text: 'Context Window 60% used' });
+  const inner = env.makeNode('div', { className: 'overflow-y-auto' });
+  inner.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' }, text: 'Context Window 60% used' }));
+  const usageCol = env.makeNode('div', { className: 'border-t' });
+  usageCol.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' }, text: 'Usage 84% left' }));
+  inner.appendChild(usageCol);
+  popover.appendChild(inner);
+  env.body.appendChild(popover);
+
+  const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
+  try {
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    await ctl.refresh(true);
+
+    const barBtn = env.doc.getElementById('ag-prism-pulse-bar').shadowRoot.querySelector('button.bar');
+    barBtn.dispatchEvent({ type: 'pointerenter' });
+    await sleep(320);
+    assert.equal(triggerClicks, 0, 'Hovering telemetry bar must NOT auto-open popover (click-only)');
+
+    barBtn.click();
+    assert.equal(triggerClicks, 1, 'Clicking telemetry bar opens native popover');
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    ctl.__test.syncNativePopover();
+    assert.equal(popover.getAttribute('data-ag-prism-popover-2col'), '1');
+    assert.equal(inner.getAttribute('data-ag-prism-popover-inner'), '1');
+    assert.equal(usageCol.getAttribute('data-ag-prism-usage-col'), '1');
+
+    barBtn.click();
+    assert.equal(triggerClicks, 2, 'Clicking telemetry bar again closes native popover');
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(popover.getAttribute('data-ag-prism-popover-2col'), null);
+  assert.equal(inner.getAttribute('data-ag-prism-popover-inner'), null);
+  assert.equal(usageCol.getAttribute('data-ag-prism-usage-col'), null);
+});
+
+test('v2.38 Orchestrator icon dedup & style.css empty-spacer + 2-column popover rules', () => {
+  const env = createFusionDom({ lang: 'en', withShadow: false });
+  const prevDoc = globalThis.document;
+  const prevPerf = globalThis.performance;
+  globalThis.document = env.doc;
+  globalThis.performance = { now: () => 1000 };
+
+  try {
+    const ctl = modelGlyphMod.createModelGlyphCrystalController({
+      animatedIcons: null,
+      crystalPrismCore: null,
+      isDestroyed: () => false,
+      isComposerRestyleEnabled: () => true,
+      isZh: () => false,
+      isDarkTheme: () => true,
+      motionReduced: () => true,
+      getMinFrameGapMs: () => 16,
+      canMountRealCanvas: () => false,
+      getLastPointerPos: () => null,
+      setAttrIfChanged: (el, k, v) => el?.setAttribute?.(k, v),
+      getCfg: () => ({ effortSliderModule: 'auto' }),
+    });
+
+    for (const label of ['Gemini 4 Carbon (High)', 'Claude Sonnet 4.6 (Medium)', 'GPT-5.4 (High)', 'DeepSeek V3.2 (High)', 'GLM-5 ZCode (Medium)']) {
+      const btn = env.makeNode('button', { attrs: { 'data-testid': 'model-selector-trigger' } });
+      btn.appendChild(env.makeNode('span', { className: 'ag-cs-model-glyph' }));
+      btn.appendChild(env.makeNode('span', { text: label }));
+      env.body.appendChild(btn);
+      ctl.syncModelGlyphOnButton(btn);
+      assert.equal(btn.querySelectorAll('.ag-cs-model-glyph').length, 0);
+    }
+
+    const orchBtn = env.makeNode('button', { attrs: { 'data-testid': 'model-selector-trigger' } });
+    orchBtn.appendChild(env.makeNode('span', { text: 'Orchestrator' }));
+    env.body.appendChild(orchBtn);
+    ctl.syncModelGlyphOnButton(orchBtn);
+    const orchGlyphs = orchBtn.querySelectorAll('.ag-cs-model-glyph');
+    assert.equal(orchGlyphs.length, 1);
+    assert.equal(orchGlyphs[0].getAttribute('data-brand'), 'antigravity');
+    assert.ok(orchGlyphs[0].querySelector('svg'));
+
+    const orchNative = env.makeNode('button', { attrs: { 'data-testid': 'model-selector-trigger' } });
+    orchNative.appendChild(env.makeNode('span', { attrs: { 'data-testid': 'model-selector-icon' } }));
+    orchNative.appendChild(env.makeNode('span', { text: 'Orchestrator' }));
+    env.body.appendChild(orchNative);
+    ctl.syncModelGlyphOnButton(orchNative);
+    assert.equal(orchNative.querySelectorAll('.ag-cs-model-glyph').length, 0);
+
+    const panel = env.makeNode('div', { attrs: { 'data-testid': 'model-selector-panel' } });
+    const specs = [
+      { label: 'Gemini 4 Carbon', nativeIcon: false, want: 0 },
+      { label: 'Claude Opus 4.7', nativeIcon: false, want: 0 },
+      { label: 'Orchestrator', nativeIcon: false, want: 1 },
+      { label: 'Orchestrator', nativeIcon: true, want: 0 },
+    ];
+    const rows = specs.map((spec) => {
+      const row = env.makeNode('div', { attrs: { role: 'menuitem' } });
+      if (spec.nativeIcon) row.appendChild(env.makeNode('span', { attrs: { 'data-testid': 'model-selector-icon' } }));
+      row.appendChild(env.makeNode('span', { text: spec.label }));
+      panel.appendChild(row);
+      return { row, spec };
+    });
+    env.body.appendChild(panel);
+    ctl.syncPanelRowGlyphs(panel);
+    for (const { row, spec } of rows) {
+      assert.equal(row.querySelectorAll('.ag-cs-panel-row-glyph').length, spec.want);
+    }
+
+    const css = fs.readFileSync(path.join(ROOT, 'src/frontend/style.css'), 'utf8');
+    assert.ok(css.includes('.ag-cs-model-glyph+span[data-icon]:empty{display:none!important}'));
+    assert.ok(css.includes('[data-ag-prism-popover-2col="1"]') && css.includes('[data-ag-prism-usage-col="1"]'));
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevPerf === undefined) delete globalThis.performance; else globalThis.performance = prevPerf;
+  }
+});
+
+// ==================== 2. Backend Compact/Refresh, Metrics & Quota Classification ====================
+
+test('MetricsStore includeQuota:false vs true, PR #217 TTL guard, freshContext cache bust & ensureMetricsCollector forwarding', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-tel-store-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // 1) includeQuota:false makes 0 quota RPCs; includeQuota:true populates groups
+  const calls = [];
+  const fakeClient = {
+    server: { pid: 4242, port: 0, csrf: '', mode: 'renderer-proxy', scopeKey: 'local' },
+    async discover() { return this.server; },
+    async call(method) {
+      calls.push(method);
+      if (method === 'GetUserStatus') return { userStatus: { email: 'dev@example.com' } };
+      if (method === 'RetrieveUserQuotaSummary') {
+        return { fetchedAt: Date.now(), groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.92 }] }] };
+      }
+      return { trajectorySummaries: {} };
+    },
+    async trajectory(id) { return makeTrajectory(id, { usedTokens: 12000 }); },
+    dispose() {},
+  };
+  const storeQ = new MetricsStore(fakeClient, { dataDir: tmpDir, background: null });
+  t.after(() => storeQ.dispose());
+  let refreshQuotaCount = 0;
+  const origRQ = storeQ.refreshQuota.bind(storeQ);
+  storeQ.refreshQuota = async (...a) => { refreshQuotaCount += 1; return origRQ(...a); };
+
+  const noQ = await storeQ.snapshot({ conversationId: CID_1, includeQuota: false, quotaRefresh: false, includeConversations: false });
+  assert.equal(refreshQuotaCount, 0);
+  assert.equal(calls.includes('GetUserStatus'), false);
+  assert.equal(noQ.connection, 'live');
+  assert.ok(noQ.speed);
+
+  const withQ = await storeQ.snapshot({ conversationId: CID_1, includeQuota: true, includeConversations: false });
+  assert.equal(refreshQuotaCount, 1);
+  assert.ok(Array.isArray(withQ.groups) && withQ.groups.length > 0);
+
+  // 2) freshContext bypasses 4.5s store cache & 3.5s client peek gate without forcing quota/listConversations
+  let getUserStatusCalls = 0;
+  let listConvCalls = 0;
+  let peekCalls = 0;
+  let getTrajCalls = 0;
+  let compacted = false;
+  const storeFresh = new MetricsStore({
+    dataDir: tmpDir,
+    rendererRpc: async (method) => {
+      if (method === 'GetUserStatus') {
+        getUserStatusCalls += 1;
+        return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [{ label: 'Gemini 4 Carbon', modelOrAlias: { model: 'gemini-4-carbon' }, quotaInfo: { remainingFraction: 0.82 } }] } } };
+      }
+      if (method === 'GetAllCascadeTrajectories') {
+        listConvCalls += 1;
+        return { trajectorySummaries: { [CID_1]: { cascadeId: CID_1, status: 'CASCADE_RUN_STATUS_IDLE', stepCount: compacted ? 5 : 4, lastModifiedTime: compacted ? '2026-11-26T10:01:00.000Z' : '2026-11-26T10:00:05.000Z' } } };
+      }
+      if (method === 'PeekContextState') {
+        peekCalls += 1;
+        return compacted
+          ? { status: 'CASCADE_RUN_STATUS_IDLE', stepCount: 5, lastModifiedTime: '2026-11-26T10:01:00.000Z', contextWindowUsage: { estimatedTokensUsed: 26000, maxContextTokens: 512000, estimatedAfterCompaction: true, lastStepIndex: 4 } }
+          : { status: 'CASCADE_RUN_STATUS_IDLE', stepCount: 4, lastModifiedTime: '2026-11-26T10:00:05.000Z', contextWindowUsage: { estimatedTokensUsed: 460800, maxContextTokens: 512000, estimatedAfterCompaction: false, lastStepIndex: 1 } };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        getTrajCalls += 1;
+        return compacted
+          ? makeTrajectory(CID_1, {
+              numTotalSteps: 5,
+              usedTokens: 460800,
+              checkpoint: { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-11-26T10:01:00.000Z', completedAt: '2026-11-26T10:01:00.000Z' }, checkpoint: { checkpointIndex: 1, intentOnly: false, summaryTokens: 26000 } },
+              cwu: { estimatedTokensUsed: 26000, maxContextTokens: 512000, estimatedAfterCompaction: true, lastStepIndex: 4 },
+            })
+          : makeTrajectory(CID_1, { numTotalSteps: 4, usedTokens: 460800 });
+      }
+      return null;
+    },
+  });
+  storeFresh.client.server = { mode: 'renderer-proxy', pid: 0, port: 0, csrf: '' };
+  storeFresh.client.discoveredAt = storeFresh.client.now();
+  t.after(() => storeFresh.dispose());
+
+  const s1 = await storeFresh.snapshot({ conversationId: CID_1 });
+  assert.equal(s1.speed.context.usedTokens, 460800);
+  const initListCalls = listConvCalls;
+  compacted = true;
+  await sleep(30);
+  assert.equal((await storeFresh.snapshot({ conversationId: CID_1, force: false })).speed.context.usedTokens, 460800);
+  const sFresh = await storeFresh.snapshot({ conversationId: CID_1, freshContext: true });
+  assert.equal(sFresh.speed.context.usedTokens, 26000);
+  assert.equal(sFresh.speed.context.compacted, true);
+  assert.equal(peekCalls, 1);
+  assert.equal(getTrajCalls, 2);
+  assert.equal(getUserStatusCalls, 1);
+  assert.equal(listConvCalls, initListCalls);
+
+  // 3) PR #217 TTL guard: 0 GetUserStatus inside 60s TTL; quotaRefresh replaces quota on account switch
+  let email = 'first@example.test';
+  let remaining = 0.2;
+  let uCalls = 0;
+  let qReads = 0;
+  const fetchedAt = Date.now() - 10_000;
+  const storeTtl = new MetricsStore({
+    async discover() { return { pid: 1 }; },
+    async call(method) {
+      if (method === 'GetUserStatus') { uCalls += 1; return { userStatus: { email } }; }
+      qReads += 1;
+      return { fetchedAt, response: { groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'weekly', window: 'weekly', remainingFraction: remaining }] }] } };
+    },
+  }, { background: null, transcripts: null });
+  t.after(() => storeTtl.dispose());
+
+  const a = await storeTtl.snapshot({ selectLatest: false });
+  assert.equal((await storeTtl.snapshot({ selectLatest: false })).quotaContext, a.quotaContext);
+  assert.equal(uCalls, 1);
+  assert.equal(qReads, 1);
+  email = 'second@example.test';
+  remaining = 0.8;
+  const b = await storeTtl.snapshot({ selectLatest: false, quotaRefresh: true });
+  assert.equal(uCalls, 2);
+  assert.equal(b.groups[0].windows.weekly.remaining, 0.8);
+  assert.notEqual(a.quotaContext, b.quotaContext);
+  assert.equal(b.quotaUpdatedAt, new Date(fetchedAt).toISOString());
+
+  // 4) ensureMetricsCollector forwards freshContext without escalating force
+  const forwarded = [];
+  const collect = await ensureMetricsCollector({
+    _lazyStore: { async snapshot(input) { forwarded.push(input); return { groups: [], speed: null }; } },
+  });
+  await collect({ conversationId: CID_1, force: false, freshContext: true });
+  assert.equal(forwarded[0].freshContext, true);
+  assert.equal(forwarded[0].force, false);
+});
+
+test('Backend trajectory caching: >=200-step 20s TTL + compaction/sharp-drop bust, settled cache invalidation, HTTP TrajectoryReader rewind & ScopedRenderer race guard', async (t) => {
+  // 1) Long running conversation (>=200 steps) keeps 20s TTL on normal growth, breaks on compaction or >=30% & >=10k drop
+  let trajCalls = 0;
+  let trajCwu = null;
+  let peekState = {
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    stepCount: 220,
+    lastModifiedTime: '2026-11-26T10:05:00.000Z',
+    contextWindowUsage: { estimatedTokensUsed: 395000, maxContextTokens: 512000, estimatedAfterCompaction: false, lastStepIndex: 219 },
+  };
+  const client = new AntigravityClient({
+    rendererRpc: async (method) => {
+      if (method === 'PeekContextState') return peekState;
+      if (method === 'GetCascadeTrajectory') {
+        trajCalls += 1;
+        return makeTrajectory(CID_1, { status: peekState.status, numTotalSteps: peekState.stepCount, usedTokens: 380000, cwu: trajCwu });
+      }
+      return null;
+    },
+  });
+  client.server = { mode: 'renderer-proxy', pid: 0, port: 0, csrf: '' };
+  client.discoveredAt = client.now();
+
+  await client.trajectory(CID_1);
+  assert.equal(trajCalls, 1);
+  const cacheKey = `local::${CID_1.toLowerCase()}`;
+  const entry = client._proxyTrajCache.get(cacheKey);
+  entry.at = Date.now() - 5000;
+  entry.peekAt = Date.now() - 5000;
+  const t2 = await client.trajectory(CID_1);
+  assert.equal(trajCalls, 1, 'Normal growth reuses cached trajectory in-place');
+  assert.equal(t2.contextWindowUsage.estimatedTokensUsed, 395000);
+
+  trajCwu = { estimatedTokensUsed: 28000, maxContextTokens: 512000, estimatedAfterCompaction: true, lastStepIndex: 220 };
+  peekState = { status: 'CASCADE_RUN_STATUS_RUNNING', stepCount: 221, lastModifiedTime: '2026-11-26T10:05:08.000Z', contextWindowUsage: trajCwu };
+  await client.trajectory(CID_1, { freshContext: true });
+  assert.equal(trajCalls, 2);
+
+  const entry2 = client._proxyTrajCache.get(cacheKey);
+  entry2.ctxSig.used = 300000;
+  entry2.ctxSig.afterCompact = false;
+  entry2.at = Date.now() - 4000;
+  entry2.peekAt = Date.now() - 4000;
+  trajCwu = { estimatedTokensUsed: 32000, maxContextTokens: 512000, estimatedAfterCompaction: false, lastStepIndex: 221 };
+  peekState = { status: 'CASCADE_RUN_STATUS_RUNNING', stepCount: 222, lastModifiedTime: '2026-11-26T10:05:15.000Z', contextWindowUsage: trajCwu };
+  await client.trajectory(CID_1);
+  assert.equal(trajCalls, 3, 'Sharp token drop (>=30% & >=10k) must bust 20s TTL');
+
+  // 2) Settled cache detects first lastModifiedTime change & IDLE -> RUNNING transition
+  let settledCalls = 0;
+  let settledPeek = { status: 'CASCADE_RUN_STATUS_IDLE', stepCount: 4, lastModifiedTime: '2026-11-26T10:00:05.000Z', contextWindowUsage: null };
+  const settledClient = new AntigravityClient({
+    rendererRpc: async (method) => {
+      if (method === 'PeekContextState') return settledPeek;
+      if (method === 'GetCascadeTrajectory') {
+        settledCalls += 1;
+        return makeTrajectory(CID_1, { status: settledPeek.status, numTotalSteps: settledPeek.stepCount });
+      }
+      return null;
+    },
+  });
+  settledClient.server = { mode: 'renderer-proxy', pid: 0, port: 0, csrf: '' };
+  settledClient.discoveredAt = settledClient.now();
+  await settledClient.trajectory(CID_1);
+  settledPeek = { status: 'CASCADE_RUN_STATUS_IDLE', stepCount: 4, lastModifiedTime: '2026-11-26T10:00:20.000Z', contextWindowUsage: null };
+  await settledClient.trajectory(CID_1, { freshContext: true });
+  assert.equal(settledCalls, 2);
+  settledPeek = { status: 'CASCADE_RUN_STATUS_RUNNING', stepCount: 4, lastModifiedTime: '2026-11-26T10:00:20.000Z', contextWindowUsage: null };
+  await settledClient.trajectory(CID_1, { freshContext: true });
+  assert.equal(settledCalls, 3);
+
+  // 3) HTTP Direct TrajectoryReader freshContext bypasses throttle & rewinds pending CHECKPOINT + backgroundOnly cooldown bypass
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-http-tr-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  let summaryCalls = 0;
+  let checkpointDone = false;
+  let nowMs = 1795600000000;
+  const stepsOffsets = [];
+  const reader = new TrajectoryReader({
+    now: () => nowMs,
+    async discover() { return { pid: 100, port: 43210, csrf: 'tok' }; },
+    async call(method, body) {
+      if (method === 'GetAllCascadeTrajectories') {
+        summaryCalls += 1;
+        return { trajectorySummaries: { [CID_1]: { cascadeId: CID_1, stepCount: 4, status: checkpointDone ? 'CASCADE_RUN_STATUS_IDLE' : 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: checkpointDone ? '2026-11-26T10:02:10.000Z' : '2026-11-26T10:02:00.000Z' } } };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        const offset = Number(body?.stepOffset || 0);
+        stepsOffsets.push(offset);
+        const all = [
+          { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-11-26T10:00:00.000Z' } },
+          { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-11-26T10:00:02.000Z', completedAt: '2026-11-26T10:00:05.000Z' }, plannerResponse: { response: 'hi', toolCalls: [] } },
+          { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: checkpointDone ? 'CORTEX_STEP_STATUS_DONE' : 'CORTEX_STEP_STATUS_RUNNING', metadata: { createdAt: '2026-11-26T10:02:00.000Z' }, checkpoint: { checkpointIndex: 1, intentOnly: false, summaryTokens: 18000 } },
+          { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-11-26T10:02:05.000Z', completedAt: '2026-11-26T10:02:06.000Z' }, plannerResponse: { response: 'next', toolCalls: [] } },
+        ];
+        return { steps: all.slice(offset), numTotalSteps: all.length };
+      }
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        const offset = Number(body?.generatorMetadataOffset || 0);
+        return { generatorMetadata: [makeChatGen(3, '2026-11-26T10:02:05.000Z', 420000)].slice(offset), numTotalGeneratorMetadata: 1 };
+      }
+      return {};
+    },
+  });
+  const r1 = await reader.read(CID_1, { force: false });
+  assert.equal(r1.trajectory.steps[2].status, 'CORTEX_STEP_STATUS_RUNNING');
+  checkpointDone = true;
+  nowMs += 500;
+  const r2 = await reader.read(CID_1, { force: false, freshContext: true });
+  assert.equal(summaryCalls, 2);
+  assert.ok(stepsOffsets.includes(2));
+  assert.equal(r2.trajectory.steps[2].status, 'CORTEX_STEP_STATUS_DONE');
+
+  const bgStore = new MetricsStore({ dataDir: tmpDir });
+  t.after(() => bgStore.dispose());
+  let bgStarted = 0;
+  bgStore.client.server = { pid: 100, port: 43210, csrf: 'tok' };
+  bgStore.client.reader.summary = async () => ({ stepCount: 1801, lastModifiedTime: '2026-11-26T10:03:00.000Z', status: 'CASCADE_RUN_STATUS_IDLE' });
+  bgStore.background = { state: () => ({ state: 'idle' }), request: () => { bgStarted += 1; return true; }, dispose: () => {} };
+  bgStore.sessions.set(CID_1, {
+    data: { context: { usedTokens: 450000, maxTokens: 512000, usedFraction: 0.88 } },
+    updatedAt: Date.now() - 5000,
+    backgroundOnly: true,
+    backgroundReady: true,
+    backgroundCompletedAt: Date.now() - 1000,
+    backgroundCheckedAt: Date.now() - 100,
+    backgroundRevision: JSON.stringify([1800, '2026-11-26T10:00:00.000Z', 'CASCADE_RUN_STATUS_IDLE', null]),
+    pending: null,
+  });
+  await bgStore.session(CID_1, false, { freshContext: true });
+  assert.equal(bgStarted, 1);
+
+  // 4) createScopedRendererClient keeps newer force/freshContext response against out-of-order completion
+  const pending = [];
+  const scoped = createScopedRendererClient({ invokeRendererLsRpc: () => new Promise((r) => pending.push(r)) }, { pageId: 'p1' }, 'local');
+  const older1 = scoped.trajectory(CID_1);
+  const fresh1 = scoped.trajectory(CID_1, { freshContext: true });
+  const v2 = { version: 2, status: 'CASCADE_RUN_STATUS_IDLE' };
+  const v1 = { version: 1, status: 'CASCADE_RUN_STATUS_IDLE' };
+  pending[1](v2);
+  assert.equal(await fresh1, v2);
+  pending[0](v1);
+  assert.equal(await older1, v1);
+  assert.equal(await scoped.trajectory(CID_1), v2);
+
+  const older2 = scoped.trajectory(CID_2);
+  const force2 = scoped.trajectory(CID_2, { force: true });
+  const stale2 = { version: 10, status: 'CASCADE_RUN_STATUS_IDLE' };
+  const fresh2 = { version: 11, status: 'CASCADE_RUN_STATUS_IDLE' };
+  pending[2](stale2);
+  assert.equal(await older2, stale2);
+  const joined = scoped.trajectory(CID_2);
+  pending[3](fresh2);
+  assert.equal(await force2, fresh2);
+  assert.equal(await joined, fresh2);
+});
+
+test('trajectoryMetrics: cwuSharpDrop recovery & Issue #221 multimodal PDF 512K calibration with checkpoint isolation', () => {
+  const t0 = '2026-11-30T10:00:00.000Z';
+  const t1 = '2026-11-30T10:00:10.000Z';
+  const tCp = '2026-11-30T10:01:00.000Z';
+
+  // cwuSharpDrop recovers without estimatedAfterCompaction flag
+  const dropped = trajectoryMetrics(makeTrajectory(CID_1, {
+    usedTokens: 460800,
+    createdIso: t0,
+    completedIso: t0,
+    cwu: { estimatedTokensUsed: 25600, maxContextTokens: 512000, estimatedAfterCompaction: false, lastStepIndex: 1 },
+  }));
+  assert.equal(dropped.context.usedTokens, 25600);
+  assert.equal(dropped.context.compacted, true);
+
+  // Issue #221: PDF usage = 3278 + 154065 + 0 + 5657 = 163000 calibrates under-reported 30.6K
+  const pdfUsage = { inputTokens: '3278', cacheReadTokens: '154065', cacheWriteTokens: '0', outputTokens: '6000', responseOutputTokens: '5657', thinkingOutputTokens: '343' };
+  const pdfBranch3 = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 2,
+    numTotalGeneratorMetadata: 1,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+      ],
+      generatorMetadata: [makeChatGen(1, t0, 30600, 512000, 'pdf-1', pdfUsage)],
+    },
+  });
+  assert.equal(pdfBranch3.context.usedTokens, 163000);
+
+  // Post-compaction pass-through keeps 26K despite prior 163K PDF usage
+  const postCompact = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 1,
+    contextWindowUsage: { estimatedTokensUsed: 26000, maxContextTokens: 512000, estimatedAfterCompaction: true, lastStepIndex: 2 },
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: tCp, completedAt: tCp }, checkpoint: { checkpointIndex: 1, intentOnly: false, summaryTokens: 26000 } },
+      ],
+      generatorMetadata: [makeChatGen(1, t0, 30600, 512000, 'pdf-1', pdfUsage)],
+    },
+  });
+  assert.equal(postCompact.context.usedTokens, 26000);
+  assert.equal(postCompact.context.compacted, true);
+
+  // Non-main CHECKPOINT generator must NOT pollute main PLANNER_RESPONSE calibration
+  const cpIsolated = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 2,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: tCp, completedAt: tCp }, checkpoint: { checkpointIndex: 1, intentOnly: true } },
+      ],
+      generatorMetadata: [
+        makeChatGen(1, t0, 30600, 512000, 'pdf-1', pdfUsage),
+        {
+          stepIndices: [2],
+          chatModel: {
+            model: 1427,
+            usage: { inputTokens: '900000', cacheReadTokens: '0', cacheWriteTokens: '0', outputTokens: '500', responseOutputTokens: '500', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'cp-2' },
+            chatStartMetadata: { createdAt: tCp, startStepIndex: 2 },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(cpIsolated.context.usedTokens, 163000);
+});
+
+test('Quota classification, pool selection, linear depletion forecast & multi-language pace status', () => {
+  const nowMs = Date.parse('2026-11-18T06:00:00.000Z');
+  const unifiedGemini = {
+    id: 'gemini',
+    name: 'Gemini Models',
+    description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 3.8 Flash',
+    windows: {
+      '5h': { available: true, id: 'gemini-5h', remaining: 0.72, resetAt: new Date(nowMs + 2.5 * 3600 * 1000).toISOString() },
+      weekly: { available: true, id: 'gemini-weekly', remaining: 0.84, resetAt: new Date(nowMs + 4 * 86400 * 1000).toISOString() },
+    },
+  };
+  const dedicatedArgon = {
+    id: 'gemini-argon-wtu',
+    name: 'Gemini (Argon)',
+    description: 'Models within this group: Gemini 4 Argon',
+    windows: {
+      '5h': { available: false },
+      weekly: { available: true, id: 'gemini-argon-wtu-weekly', remaining: 0.2, resetAt: new Date(nowMs + 5 * 86400 * 1000).toISOString() },
+    },
+  };
+  const claudePool = {
+    id: 'claude',
+    name: 'Claude / GPT',
+    description: 'Models within this group: Claude Opus 4.6, GPT-OSS',
+    windows: { '5h': { available: true, id: 'claude-5h', remaining: 0.9, resetAt: new Date(nowMs + 4 * 3600 * 1000).toISOString() } },
+  };
+
+  assert.equal(usageCore.quotaGroupKind(unifiedGemini), 'gemini');
+  assert.equal(usageCore.quotaGroupLabel(unifiedGemini, 'en'), 'Gemini');
+  assert.equal(usageCore.quotaGroupKind(dedicatedArgon), 'gemini-argon');
+  assert.equal(usageCore.quotaGroupKind(claudePool), 'claude');
+  assert.equal(usageCore.quotaGroupKind({ id: 'group-2', name: 'Quota Group 3', windows: { weekly: { available: true, id: 'gemini-argon-wtu-weekly' } } }), 'gemini-argon');
+  assert.equal(usageCore.quotaGroupKind({ id: '3p', name: 'Third-party Models', description: 'Claude Sonnet 4.6, GPT-5.2' }), 'claude');
+  assert.equal(usageCore.quotaGroupKind({ id: 'group-0', name: 'Quota Group 1', description: 'Gemini 4 Carbon, Gemini 4 Argon' }), 'gemini');
+  assert.equal(usageCore.quotaGroupKind({ id: 'group-9', name: 'Special Pool', description: 'Weekly WTU allowance for Argon preview' }), 'gemini-argon');
+  assert.equal(usageCore.quotaGroupKind(null), 'other');
+
+  // Unified vs legacy split selection
+  assert.equal(usageCore.chooseQuotaGroup([claudePool, unifiedGemini], 'Gemini 4 Argon (High)')?.id, 'gemini');
+  assert.equal(usageCore.chooseQuotaGroup([dedicatedArgon, unifiedGemini, claudePool], 'Gemini 4 Argon (High)')?.id, 'gemini-argon-wtu');
+  assert.equal(usageCore.chooseQuotaGroup([dedicatedArgon, unifiedGemini, claudePool], 'Gemini 4 Carbon (High)')?.id, 'gemini');
+  assert.equal(usageCore.chooseQuotaGroup([dedicatedArgon, unifiedGemini, claudePool], 'Claude Sonnet 4.6')?.id, 'claude');
+
+  // Forecast & pace
+  const fcOk = usageCore.quotaForecast(unifiedGemini.windows['5h'], '5h', nowMs);
+  assert.equal(fcOk.status, 'ok');
+  assert.ok(Math.abs(fcOk.endRemaining - 0.44) < 0.01);
+  const fcExhaust = usageCore.quotaForecast(dedicatedArgon.windows.weekly, 'weekly', nowMs);
+  assert.equal(fcExhaust.status, 'exhaust');
+  assert.equal(fcExhaust.willExhaust, true);
+  assert.equal(usageCore.groupQuotaPace(dedicatedArgon, 'zh-CN', nowMs).label, '提前耗尽');
+  assert.equal(usageCore.groupQuotaPace(unifiedGemini, 'en', nowMs).label, 'On track');
+});
+
+// ==================== 3. Home Studio Model Colors, SVG Chart, Shell Decoupling & Storage Budget ====================
+
+test('Home Studio model colors (10/16/32 unique), Models tab swatches/SVG chart, shell/body decoupling & prism rim preservation', () => {
+  const models10 = [
+    'Gemini 4 Carbon', 'Gemini 4 Neon', 'Gemini 4 Hydrogen', 'Gemini 3.1 Pro',
+    'Claude Opus 4.5', 'Claude Sonnet 4.5', 'GPT-5', 'o3-mini', 'DeepSeek R1', 'Qwen 2.5 Max',
+  ];
+  const mapA = homeStudioPanel.resolveHomeModelColours(models10);
+  const mapB = homeStudioPanel.resolveHomeModelColours([...models10].reverse());
+  assert.deepEqual(mapA, mapB, 'Color assignment must be order-independent');
+  assert.equal(new Set(models10.map((id) => mapA[id].dark)).size, 10);
+  assert.equal(new Set(models10.map((id) => mapA[id].light)).size, 10);
+  assert.equal(mapA['Gemini 4 Carbon'].camp, 'gemini');
+  assert.equal(mapA['Claude Opus 4.5'].camp, 'claude');
+  assert.equal(mapA['GPT-5'].camp, 'gpt');
+  assert.equal(mapA['DeepSeek R1'].camp, 'deepseek');
+
+  const models32 = Array.from({ length: 32 }, (_, i) => `Custom-Model-${i + 1}`);
+  const map32 = homeStudioPanel.resolveHomeModelColours(models32);
+  assert.equal(new Set(models32.map((id) => map32[id].dark)).size, 32);
+  assert.equal(new Set(models32.map((id) => map32[id].light)).size, 32);
+
+  // CSS & runtime shell/body decoupling + 12-model legend/bar matching + pure SVG area-line chart
+  const styleCss = fs.readFileSync(path.join(ROOT, 'src/frontend/style.css'), 'utf8');
+  const homePanelLine = styleCss.split('\n').find((l) => l.startsWith('.ag-cs-home-panel{')) || '';
+  assert.ok(homePanelLine.includes('overflow:hidden;') && !homePanelLine.includes('overflow-y:auto'));
+  const homePanelSrc = fs.readFileSync(path.join(ROOT, 'src/frontend/home-studio-panel.js'), 'utf8');
+  assert.equal(homePanelSrc.includes('repeating-linear-gradient'), false);
+  assert.equal(homePanelSrc.includes('ag-cs-qbar-hatch'), false);
+  assert.equal(cdp.RUNTIME_PARTS.includes('home-studio-panel.js'), false);
+
+  const dom = createStudioDom('obsidian-prism — Antigravity');
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLs = globalThis.localStorage;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const modelList = [...models10, 'Gemini 3 Flash', 'Claude Haiku 4.5'];
+  const dayModels = Object.fromEntries(modelList.map((id, idx) => [id, (12 - idx) * 1000]));
+  const stubUsageCore = {
+    ...usageCore,
+    HOME_MODEL_ROWS: 20,
+    aggregateUsageRollup: () => ({
+      workspaces: [],
+      sessions: 12,
+      calls: 48,
+      tokens: 78000,
+      subagentTokens: 0,
+      cacheHitRate: 0.5,
+      activeDays: 3,
+      model: modelList[0],
+      grid: { cells: [] },
+      models: modelList.map((id, idx) => ({ id, tokens: (12 - idx) * 1000, sessions: 1, input: (12 - idx) * 700, output: (12 - idx) * 300, cacheHitRate: 0.5 })),
+      modelDays: [
+        { date: '2026-11-23', models: { [modelList[0]]: 4000 } },
+        { date: '2026-11-24', models: { [modelList[0]]: 12000 } },
+        { date: '2026-11-25', models: dayModels },
+      ],
+    }),
+  };
+
+  try {
+    globalThis.localStorage = createMemoryStorage();
+    globalThis.document = dom.doc;
+    globalThis.window = { document: dom.doc };
+    globalThis.requestAnimationFrame = () => 1;
+
+    const ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore: stubUsageCore,
+      isDestroyed: () => false,
+      getHomeLayout: () => 'studio',
+      getLang: () => 'en',
+      uiText: () => ({}),
+      getDisplayName: () => '',
+      ensureHooks: () => null,
+      canMountRealCanvas: () => false,
+      setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+      runGuardedMut: (fn) => fn(),
+    });
+    try {
+      ctl.renderHomePanel(true);
+      const panel = dom.home.querySelector('.ag-cs-home-panel');
+      const panelBody = panel?.querySelector('.ag-cs-home-panel-body');
+      assert.ok(panel && panelBody && panelBody.parentElement === panel);
+
+      const heatTip = dom.home.querySelector('.ag-cs-home-heat-hint');
+      assert.equal(heatTip?.getAttribute('translate'), 'no');
+      assert.equal(heatTip?.getAttribute('data-ag-no-i18n'), '');
+
+      const rimCv = dom.makeNode('canvas', { className: 'ag-cs-prism-rim-cv' });
+      panel.appendChild(rimCv);
+
+      dom.home.querySelector('[data-tab="models"]').click();
+      assert.equal(rimCv.parentElement, panel, 'Tab switch must preserve .ag-cs-prism-rim-cv on outer shell');
+      assert.equal(dom.innerHtmlWrites.length, 0);
+
+      const swatches = dom.home.querySelectorAll('.ag-cs-home-model-swatch');
+      const segs = dom.home.querySelectorAll('.ag-cs-home-chart-seg');
+      assert.equal(swatches.length, 12);
+      assert.equal(new Set(swatches.map((s) => s.style.getPropertyValue('--_mc-d'))).size, 12);
+      assert.ok(segs.length >= 12);
+      assert.equal(dom.home.querySelector('.ag-cs-home-chart-svg')?.namespaceURI, 'http://www.w3.org/2000/svg');
+      assert.ok(dom.svgCreated.includes('linearGradient') && dom.svgCreated.includes('path'));
+
+      dom.home.querySelector('[data-tab="quotas"]').click();
+      assert.equal(rimCv.parentElement, panel);
+      ctl.unmountPanelSeat();
+      assert.equal(dom.home.querySelector('.ag-cs-home-panel'), null);
+    } finally {
+      ctl.dispose();
+    }
+  } finally {
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test('Home Studio tiered storage budget: >700KB -> <80KB lossless, 2MB+ stress, async IndexedDB hydration, Ch12 VM & prototype-pollution block', async () => {
+  const nowDate = new Date();
+  const makeCtl = (ls, idb = null) => {
+    const prev = { ls: globalThis.localStorage, idb: globalThis.indexedDB, win: globalThis.window, doc: globalThis.document };
+    homeStorage.resetIdbHandle();
+    globalThis.localStorage = ls;
+    if (idb) globalThis.indexedDB = idb;
+    else delete globalThis.indexedDB;
+    globalThis.window = globalThis;
+    globalThis.document = {
+      title: 'obsidian-prism - Antigravity',
+      documentElement: { setAttribute() {}, removeAttribute() {}, getAttribute: () => null },
+      body: null,
+      head: null,
+      querySelector: () => null,
+      getElementById: () => null,
+    };
+    const ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore,
+      storageUsageCacheKey: 'ag-prism:trajRollup.v1',
+      getHomeLayout: () => 'studio',
+      getLang: () => 'zh-CN',
+      uiText: () => ({}),
+      getDisplayName: () => '',
+      ensureHooks: () => null,
+      canMountRealCanvas: () => false,
+      setAttrIfChanged: () => {},
+      runGuardedMut: (fn) => fn(),
+    });
+    return {
+      ctl,
+      restore() {
+        try { ctl.dispose(); } catch {}
+        homeStorage.resetIdbHandle();
+        if (prev.ls === undefined) delete globalThis.localStorage; else globalThis.localStorage = prev.ls;
+        if (prev.idb === undefined) delete globalThis.indexedDB; else globalThis.indexedDB = prev.idb;
+        if (prev.win === undefined) delete globalThis.window; else globalThis.window = prev.win;
+        if (prev.doc === undefined) delete globalThis.document; else globalThis.document = prev.doc;
+      },
+    };
+  };
+
+  // 1) 1200-record >700KB shrinks to <80KB with 100% lossless stats & dirty-bit guard
+  const legacyObj = makeBloatedLegacyRecords(1200, { daysPerRecord: 2, modelsPerDay: 2, baseDate: nowDate });
+  const legacyJson = JSON.stringify(legacyObj);
+  assert.ok(legacyJson.length > 700000);
+  const expectedAll = usageCore.aggregateUsageRollup(Object.values(legacyObj), 'all', 0.07, 'zh-CN', nowDate, { includeArchived: true });
+  const expectedAct = usageCore.aggregateUsageRollup(Object.values(legacyObj), 'all', 0.07, 'zh-CN', nowDate, { includeArchived: false });
+
+  const ls1 = createMemoryStorage({ 'ag-prism:trajRollup.v1': legacyJson });
+  const h1 = makeCtl(ls1, null);
+  try {
+    assert.equal(h1.ctl.getUsageRecordsCount(), 1200);
+    assert.equal(h1.ctl.flushUsageCacheNow(), true);
+    const compactJson = ls1.getItem('ag-prism:trajRollup.v1');
+    assert.ok(compactJson.length <= homeStorage.LS_CHAR_BUDGET && compactJson.length < 80 * 1024);
+    const recAll = usageCore.aggregateUsageRollup(Object.values(JSON.parse(compactJson)), 'all', 0.07, 'zh-CN', nowDate, { includeArchived: true });
+    const recAct = usageCore.aggregateUsageRollup(Object.values(JSON.parse(compactJson)), 'all', 0.07, 'zh-CN', nowDate, { includeArchived: false });
+    assert.equal(recAll.tokens, expectedAll.tokens);
+    assert.equal(recAll.sessions, expectedAll.sessions);
+    assert.equal(recAll.archivedSessions, expectedAll.archivedSessions);
+    assert.equal(recAll.subagentTokens, expectedAll.subagentTokens);
+    assert.equal(recAct.tokens, expectedAct.tokens);
+
+    ls1.resetSetItemCount();
+    assert.equal(h1.ctl.flushUsageCacheNow(), false);
+    h1.ctl.dispose();
+    assert.equal(ls1.getSetItemCount(), 0);
+  } finally {
+    h1.restore();
+  }
+
+  // 2) 2MB+ stress stays <= 72,000 chars losslessly
+  const hugeObj = makeBloatedLegacyRecords(1200, { daysPerRecord: 8, modelsPerDay: 4, baseDate: nowDate });
+  const expHuge = usageCore.aggregateUsageRollup(Object.values(hugeObj), 'all', 0.07, 'zh-CN', nowDate, { includeArchived: true });
+  const tiered = homeStorage.buildTieredLocalPayload(hugeObj);
+  assert.ok(tiered.json.length <= homeStorage.LS_CHAR_BUDGET && tiered.hasColdBuckets);
+  const recHuge = usageCore.aggregateUsageRollup(Object.values(JSON.parse(tiered.json)), 'all', 0.07, 'zh-CN', nowDate, { includeArchived: true });
+  assert.equal(recHuge.tokens, expHuge.tokens);
+  assert.equal(recHuge.archivedSessions, expHuge.archivedSessions);
+
+  // 3) Async IndexedDB full ledger write + cold-start hydration without clobbering IDB
+  const legacy300 = makeBloatedLegacyRecords(300, { daysPerRecord: 2, modelsPerDay: 2, baseDate: nowDate });
+  const ls2 = createMemoryStorage({ 'ag-prism:trajRollup.v1': JSON.stringify(legacy300) });
+  const idb = createMemoryIndexedDB();
+  const c1 = makeCtl(ls2, idb);
+  try {
+    assert.equal(c1.ctl.flushUsageCacheNow(), true);
+    await sleep(25);
+    assert.equal(Object.keys(idb.readRaw('ag-prism-usage-v1', 'scopes', 'ag-prism:trajRollup.v1')?.records || {}).length, 300);
+  } finally {
+    c1.restore();
+  }
+  const putsBefore = idb.getPutCount();
+  const c2 = makeCtl(ls2, idb);
+  try {
+    assert.equal(c2.ctl.getUsageRecordsCount(), 300);
+    c2.ctl.flushUsageCacheNow();
+    assert.equal(idb.getPutCount(), putsBefore, 'Un-hydrated cold state must never overwrite full IDB ledger');
+    await sleep(30);
+    assert.equal(c2.ctl.getUsageRecordsCount(), 300);
+  } finally {
+    c2.restore();
+  }
+
+  // 4) Ch12 VM mount/reuse & prototype-pollution defense
+  const ch12Expr = cdp.buildHomeStudioChannelExpression({ ...cdp.DEFAULT_CONFIG, homeLayout: 'studio' }, { noDiskCache: true });
+  assert.match(ch12Expr, /const targetHash = "([^"]+)"/);
+  const ctx = {
+    setTimeout, clearTimeout, console,
+    document: { documentElement: { removeAttribute() {} }, getElementById: () => null, querySelectorAll: () => [] },
+    location: { href: 'vscode-file://vscode-app/index.html' },
+  };
+  ctx.window = ctx; ctx.globalThis = ctx; ctx.self = ctx; ctx.top = ctx;
+  const first = vm.runInNewContext(ch12Expr, ctx);
+  assert.equal(first.ok, true);
+  assert.equal(first.status, 'mounted');
+  const second = vm.runInNewContext(ch12Expr, ctx);
+  assert.equal(second.reused, true);
+
+  const malDay = '{"days":{"__proto__":{"calls":7,"total":99},"2026-01-01":{"models":{"__proto__":{"calls":3,"total":55}}}}}';
+  const malMap = `{"__proto__":${malDay},"constructor":${malDay},"conv-safe":${malDay}}`;
+  const lsMal = createMemoryStorage({ 'ag-prism:trajRollup.v1': malMap });
+  const hMal = makeCtl(lsMal, null);
+  try {
+    homeStorage.compactRecord('conv-direct', JSON.parse(malDay));
+    homeStorage.buildTieredLocalPayload(JSON.parse(malMap));
+    assert.equal(hMal.ctl.getUsageRecordsCount(), 1);
+    assert.equal(Object.prototype.calls, undefined);
+  } finally {
+    hMal.restore();
+  }
+});
+
+// ==================== 4. usage-core, BigInt, Sidecar/Discovery, Deleted/Self-Root & Remote-SSH Isolation ====================
+
+test('usage-core analyzers, delta merge, Swarm subagent inheritance, heatGrid, chartTicks & BigInt safety', () => {
+  assert.equal(usageCore.formatCompactTokens(0), '0');
+  assert.equal(usageCore.formatCompactTokens(1540), '1.5k');
+  assert.equal(usageCore.formatCompactTokens(2500000000), '2.5B');
+  assert.equal(usageCore.formatHomeHour(15, true), '下午 3 点');
+  assert.equal(usageCore.formatHomeHour(14, false), '2 PM');
+
+  // retryInfos fallback + chatModel + Swarm subagent workspace inheritance
+  const isoDay = '2026-11-15T10:30:00.000Z';
+  const mainRec = usageCore.analyzeTrajectoryForUsage(
+    {
+      trajectory: {
+        steps: [{ metadata: { createdAt: isoDay } }],
+        generatorMetadata: [{ stepIndices: [0], chatModel: { modelDisplayName: 'Gemini 4 Carbon (High)', usage: { inputTokens: 2000, cacheReadTokens: 18000, outputTokens: 1000 } } }],
+      },
+    },
+    { stepCount: 1, lastModifiedTime: isoDay, workspaces: [{ workspaceFolderAbsoluteUri: 'file:///c%3A/projects/obsidian-prism/' }] },
+    'conv-main'
+  );
+  const subRec = usageCore.analyzeTrajectoryForUsage(
+    {
+      trajectory: {
+        steps: [{ metadata: { createdAt: isoDay } }],
+        generatorMetadata: [{
+          stepIndices: [0],
+          metadata: { value: { responseModel: 'claude-opus-5.5', retryInfos: [{ usage: { inputTokens: '100', outputTokens: '10' } }, { usage: { inputTokens: '5000', cacheReadTokens: '15000', outputTokens: '2000' } }] } },
+        }],
+      },
+    },
+    { stepCount: 1, lastModifiedTime: isoDay, trajectoryMetadata: { parentConversationId: 'conv-main', nestingDepth: 1 } },
+    'conv-sub-1'
+  );
+  assert.equal(mainRec.workspace, 'obsidian-prism');
+  assert.equal(subRec.subagent, true);
+  assert.equal(subRec.parentId, 'conv-main');
+
+  const rollup = usageCore.aggregateUsageRollup([mainRec, subRec], 'all', 0, 'zh-CN', new Date('2026-11-16T12:00:00.000Z'), { workspace: 'obsidian-prism' });
+  assert.equal(rollup.sessions, 1);
+  assert.equal(rollup.subagentSessions, 1);
+  assert.equal(rollup.tokens, 43000);
+  assert.equal(rollup.subagentTokens, 22000);
+  assert.ok(rollup.funBook.length > 0);
+
+  // Heat grid & non-overlapping chart ticks
+  const now = new Date(2026, 10, 14, 12, 0, 0);
+  const dToday = usageCore.homeDayKey(now);
+  const grid = usageCore.homeHeatGrid({ [dToday]: 10000 }, now);
+  assert.ok(grid.cells.length >= 26 * 7 && grid.cells.at(-1).level === 5);
+  const ticks = usageCore.homeChartTicks(new Array(30).fill(42), 420, 8, 2);
+  for (let i = 1; i < ticks.length; i++) assert.ok(ticks[i - 1].left + 50 <= ticks[i].left);
+
+  // BigInt safety across analyzeTrajectoryForUsage, mergeUsageRecordDelta, aggregateUsageRollup & formatters
+  const stepSec = 1763400900;
+  const expectedDay = usageCore.homeDayKey(BigInt(stepSec * 1000));
+  const bigRec = usageCore.analyzeTrajectoryForUsage(
+    {
+      numTotalSteps: 8n,
+      numTotalGeneratorMetadata: 1n,
+      trajectory: {
+        cascadeId: 'cid-big',
+        steps: [{ metadata: { createdAt: { seconds: BigInt(stepSec), nanos: 500000000n } } }],
+        generatorMetadata: [{ stepIndices: [0n], chatModel: { modelDisplayName: 'Gemini 4 Carbon', usage: { inputTokens: 1200n, outputTokens: 300n, cacheReadTokens: 500n, cacheWriteTokens: 100n } } }],
+      },
+    },
+    { stepCount: 8n, createdTime: BigInt(stepSec - 60), lastModifiedTime: { seconds: BigInt(stepSec + 30), nanos: 0n }, trajectoryMetadata: { nestingDepth: 1n } },
+    'cid-big'
+  );
+  assert.doesNotThrow(() => JSON.stringify(bigRec));
+  assert.equal(bigRec.days[expectedDay].total, 2100);
+
+  const merged = usageCore.mergeUsageRecordDelta(
+    { cascadeId: 'cid-big', stepCount: 4n, lastModifiedSec: BigInt(stepSec), gmCount: 1n, calls: 1n, days: { [expectedDay]: { calls: 1n, input: 100n, output: 50n, cacheRead: 25n, cacheWrite: 0n, total: 175n, hours: new Array(24).fill(0n), models: {} } } },
+    { calls: 2n, days: { [expectedDay]: { calls: 2n, input: 200n, output: 100n, cacheRead: 75n, cacheWrite: 25n, total: 400n, hours: new Array(24).fill(0n), models: {} } } },
+    { stepCount: 9n, lastModifiedSec: BigInt(stepSec + 90), gmCount: 3n }
+  );
+  assert.doesNotThrow(() => JSON.stringify(merged));
+  assert.equal(merged.days[expectedDay].total, 575);
+  assert.equal(usageCore.shortEta(3600000n, 'en'), '1h 0m');
+  assert.equal(usageCore.durSec({ seconds: 3n, nanos: 500000000n }), 3.5);
+  assert.equal(usageCore.tsSec(BigInt(stepSec)), stepSec);
+  assert.equal(usageCore.axisMax(12500n), 20000);
+});
+
+test('renderer-rpc-adapter merge-before-1024-cap, BigInt timestamps, WeakRef store cache, prototype-pollution block & numeric durations', async () => {
+  const mkGuid = (n) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const baseSec = 1763500000;
+  const reduxSums = Object.create(null);
+  for (let i = 0; i < 1030; i += 1) {
+    reduxSums[mkGuid(i)] = {
+      summary: i === 1029 ? '' : `Redux #${i}`,
+      stepCount: BigInt(i + 1),
+      status: 1n,
+      lastModifiedTime: i % 2 === 0 ? BigInt(baseSec + i) : (baseSec + i) * 1000,
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///d:/proj/main' }],
+    };
+  }
+  reduxSums.__proto__ = { summary: 'evil', lastModifiedTime: BigInt(baseSec + 999999) };
+  reduxSums['not-a-guid'] = { summary: 'evil', lastModifiedTime: BigInt(baseSec + 999999) };
+
+  const activeNew = mkGuid(9001);
+  const lsMock = {
+    getUserStatus: async () => ({}),
+    getCascadeTrajectory: async () => ({
+      status: 1,
+      numTotalSteps: 1,
+      numTotalGeneratorMetadata: 1,
+      trajectory: {
+        cascadeId: activeNew,
+        steps: [{ type: 14, step: { case: 'userInput', value: {} }, metadata: { createdAt: BigInt(baseSec + 50000) } }],
+        generatorMetadata: [{ stepIndices: [0], chatModel: { model: 1427, timeToFirstToken: 1.25, streamingDuration: 4, usage: { inputTokens: '100', outputTokens: '200', apiProvider: 24, responseId: 'd1' }, chatStartMetadata: { createdAt: BigInt((baseSec + 50000) * 1000) } } }],
+      },
+    }),
+    searchConversations: async () => ({
+      results: [
+        { cascadeId: activeNew.toUpperCase(), title: 'Brand New Active', workspaceName: 'ws-live', lastModifiedTime: BigInt(baseSec + 50000) },
+        { cascadeId: mkGuid(1029), title: 'Backfilled Latest', workspaceName: 'ws-ignored', lastModifiedTime: BigInt(baseSec + 1029) },
+        { cascadeId: '__proto__', title: 'polluted', lastModifiedTime: BigInt(baseSec + 999999) },
+      ],
+    }),
+  };
+
+  const unrelatedStore = { getState: () => ({ ui: { theme: 'dark' } }) };
+  const realStore = { getState: () => ({ trajectorySummaries: { summaries: reduxSums } }) };
+  const anchor = {
+    __reactFiber$1: {
+      memoizedProps: { store: unrelatedStore },
+      return: { dependencies: { firstContext: { memoizedValue: { store: realStore }, next: null } }, return: null },
+    },
+  };
+  const rootEl = { __reactContainer$1: { memoizedProps: { value: lsMock }, child: null, sibling: null } };
+
+  let queryCalls = 0;
+  let currentAnchors = [anchor];
+  const sandbox = vm.createContext({
+    document: { getElementById: (id) => (id === 'root' ? rootEl : null), querySelectorAll: () => { queryCalls += 1; return currentAnchors; }, body: rootEl },
+    WeakRef: globalThis.WeakRef,
+    Promise,
+  });
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const expr = buildRendererRpcExpression('GetAllCascadeTrajectories', {});
+  const res = await vm.runInContext(expr, sandbox);
+  assert.equal(res.ok, true);
+  assert.doesNotThrow(() => JSON.stringify(res));
+  const map = res.data.trajectorySummaries;
+  assert.equal(Object.getPrototypeOf(map), null);
+  assert.equal(Object.keys(map).length, 1024);
+  assert.equal(map[activeNew]?.summary, 'Brand New Active');
+  assert.equal(map[mkGuid(1029)]?.summary, 'Backfilled Latest');
+  assert.equal(map[activeNew].lastModifiedTime, protoTimestampToIso(BigInt(baseSec + 50000)));
+  assert.equal(normalizeRendererSummaries(res.data).trajectorySummaries[activeNew].lastModifiedTime, new Date((baseSec + 50000) * 1000).toISOString());
+
+  // Second invocation hits WeakRef store cache without re-scanning DOM
+  currentAnchors = [];
+  assert.equal((await vm.runInContext(expr, sandbox)).ok, true);
+  assert.equal(queryCalls, 1);
+
+  // Numeric durations stay numeric (not 1970 ISO timestamps)
+  const trajRes = await vm.runInContext(buildRendererRpcExpression('GetCascadeTrajectory', { cascadeId: activeNew }), sandbox);
+  const normTraj = normalizeRendererTrajectory(trajRes.data, activeNew);
+  assert.equal(normTraj.trajectory.generatorMetadata[0].chatModel.timeToFirstToken, 1.25);
+  assert.equal(normTraj.trajectory.generatorMetadata[0].chatModel.streamingDuration, 4);
+});
+
+test('Sidecar isolation, multi-instance CDP lineage, #209 zero-PowerShell Windows discovery & PR #19 symlinked isMainEntry', async (t) => {
+  const defaultPaths = platformPaths();
+  assert.ok(defaultPaths.data.includes('obsidian-prism') && !defaultPaths.data.includes('antigravity-pulse'));
+
+  const allRows = [
+    { ProcessId: 1000, ParentProcessId: 100, Name: 'Antigravity.exe', CommandLine: 'Antigravity.exe --remote-debugging-port=9222' },
+    { ProcessId: 1050, ParentProcessId: 1000, Name: 'language_server.exe', CommandLine: 'language_server.exe --standalone --hub-port 51111' },
+    { ProcessId: 2000, ParentProcessId: 100, Name: 'Antigravity.exe', CommandLine: 'Antigravity.exe --remote-debugging-port=9223' },
+    { ProcessId: 2050, ParentProcessId: 2000, Name: 'language_server.exe', CommandLine: 'language_server.exe --standalone --hub-port=52222' },
+  ];
+  const matched = selectServerByCdpLineage([allRows[1], allRows[3]], allRows, new Map([[9222, new Set([1000])], [9223, new Set([2000])]]), 9223);
+  assert.equal(matched[0].ProcessId, 2050);
+  assert.equal(extractHubPort(matched[0].CommandLine), 52222);
+
+  // #209 Windows native tasklist + netstat + loopback probe (0 PowerShell)
+  const csvRows = parseTasklistCsv('"language_server_windows_x64.exe","113040","Console","1","120,000 K"\r\n');
+  assert.equal(csvRows[0].ProcessId, 113040);
+  const calls = [];
+  const winRes = await discoverProcesses({
+    platform: 'win32',
+    cdpPort: 3014,
+    run: async (bin, args) => {
+      calls.push({ bin, args });
+      if (/tasklist/i.test(bin)) return { stdout: '"language_server_windows_x64.exe","113040","Console","1","120,000 K"\r\n' };
+      if (/netstat/i.test(bin)) return { stdout: '  TCP    127.0.0.1:5506         0.0.0.0:0              LISTENING       113040\r\n' };
+      return { stdout: '' };
+    },
+  });
+  assert.deepEqual(winRes[0].Ports, [5506]);
+  assert.equal(calls.some((c) => /powershell|pwsh/i.test(c.bin)), false);
+  const recovered = await discoverWindowsPorts([2001], { expectedPorts: new Map([[2001, [6123]]]), run: async () => ({ stdout: '' }), probe: async (p) => p === 6123 });
+  assert.deepEqual(recovered.get(2001), [6123]);
+
+  // PR #19 symlinked CLI entrypoint
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-pr19-'));
+  t.after(() => fs.rmSync(tmpBase, { recursive: true, force: true }));
+  const daemonDir = path.join(ROOT, 'sidecars', 'daemon');
+  const linkDir = path.join(tmpBase, 'daemon-link');
+  fs.symlinkSync(daemonDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(mainIsEntry(path.join(linkDir, 'main.mjs'), pathToFileURL(path.join(daemonDir, 'main.mjs')).href), true);
+  assert.equal(conversationArchive.isMainEntry(path.join(linkDir, 'conversation-archive.mjs'), pathToFileURL(path.join(daemonDir, 'conversation-archive.mjs')).href), true);
+  const cliOut = execFileSync(process.execPath, [path.join(linkDir, 'conversation-archive.mjs'), '--list-batches', '--json'], {
+    encoding: 'utf8',
+    timeout: 8000,
+    env: { ...process.env, USERPROFILE: tmpBase, HOME: tmpBase },
+  });
+  assert.deepEqual(JSON.parse(cliOut), []);
+});
+
+test('PR #22 disk cache security, deleted conversations, self-referential rootConversationId healing & PR #41/#49 Home Studio scope toggle', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-usage-heal-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const dKey = usageCore.homeDayKey(new Date(nowSec * 1000));
+  const mainId = '37df370c-2a64-4ad4-a9d6-9fd7429ea757';
+  const deletedId = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const subId = 'd17837e3-f5b2-4220-9d1b-5bf39df8979d';
+
+  const makeRec = (id, total, extra = {}) => ({
+    cascadeId: id,
+    stepCount: 10,
+    lastModifiedSec: nowSec,
+    gmCount: 2,
+    calls: 2,
+    subagent: false,
+    parentId: '',
+    workspace: 'obsidian-prism',
+    days: { [dKey]: { calls: 2, input: total, output: 0, cacheRead: 0, cacheWrite: 0, total, hours: new Array(24).fill(0), models: { 'Gemini 4': { input: total, output: 0, cacheRead: 0, cacheWrite: 0, total, calls: 2 } } } },
+    ...extra,
+  });
+
+  // 1) Self-referential rootConversationId auto-healing across usage-core, daemon & archive catalog
+  assert.equal(usageCore.isSubagentSummary({ cascadeId: mainId, subagent: true, parentId: '', rootId: mainId.toUpperCase() }), false);
+  const poisonedMain = makeRec(mainId, 2000, { subagent: true, parentId: '', rootId: mainId.toUpperCase() });
+  const realSub = makeRec(subId, 500, { subagent: true, parentId: mainId });
+  const agg = usageCore.aggregateUsageRollup([poisonedMain, realSub], 'all', 0.1, true, new Date(nowSec * 1000));
+  assert.equal(agg.sessions, 1);
+  assert.equal(agg.subagentSessions, 1);
+  assert.equal(agg.mainTokens, 2000);
+  assert.equal(agg.subagentTokens, 500);
+
+  const archDir = path.join(tmpDir, 'archive');
+  conversationArchive.saveCatalogIndex(archDir, { [mainId]: { summary: 'Main', parentId: mainId.toUpperCase(), rootConversationId: mainId.toUpperCase(), subagent: true } });
+  const cat = conversationArchive.loadCatalogIndex(archDir);
+  assert.equal(cat.entries[mainId]?.subagent, false);
+  assert.equal(cat.entries[mainId]?.parentId, undefined);
+  assert.equal(cat.entries[mainId]?.rootId, undefined);
+
+  // 2) PR #22 disk cache: 0o600, symlink refusal, >4MB ignore, cold restart 0-RPC hit + archived deleted preservation + self-root heal
+  const cachePath = path.join(tmpDir, 'usage-cache.json');
+  assert.equal(resolveUsageCachePath(cachePath), path.resolve(cachePath));
+  const d1 = new PrismDaemon({ rootDir: ROOT, usageCachePath: cachePath, silent: true });
+  d1._discoverLocalAppConversations = () => [];
+  d1._putUsageDiskCache(mainId, 10, nowSec, poisonedMain, 'local');
+  d1._putUsageDiskCache(deletedId, 6, nowSec - 60, makeRec(deletedId, 42000), 'local');
+  d1._putUsageDiskCache(subId, 4, nowSec, realSub, 'local');
+  d1._flushUsageDiskCache();
+  if (process.platform !== 'win32') assert.equal(fs.lstatSync(cachePath).mode & 0o777, 0o600);
+
+  const d2 = new PrismDaemon({ rootDir: ROOT, usageCachePath: cachePath, silent: true });
+  d2._discoverLocalAppConversations = () => [];
+  let trajRpcCalls = 0;
+  d2._lazyLsClient = {
+    server: { port: 0, mode: 'renderer-proxy' },
+    call: async (m) => (m === 'GetAllCascadeTrajectories'
+      ? { trajectorySummaries: { [mainId]: { stepCount: 10, lastModifiedTime: { seconds: String(nowSec) }, rootId: mainId.toUpperCase() } } }
+      : {}),
+    trajectory: async () => { trajRpcCalls += 1; throw new Error('Should hit disk cache'); },
+  };
+  const listRes = await d2.fetchUsageRollupBatch(null, { action: 'list-summaries', scopeKey: 'local' });
+  const byId = new Map(listRes.records.map((r) => [r.id, r]));
+  assert.equal(byId.get(mainId)?.record?.subagent, false, 'Daemon disk cache must heal self-rootId');
+  assert.equal(byId.get(deletedId)?.archived, true, 'Deleted real-usage conversation must be emitted as archived: true');
+  await d2.fetchUsageRollupBatch([{ id: mainId, stepCount: 10, lastModifiedSec: nowSec }], { action: 'fetch-batch', scopeKey: 'local' });
+  assert.equal(trajRpcCalls, 0);
+
+  // Oversize (>4MB) & symlink cache paths refused
+  const bigPath = path.join(tmpDir, 'big.json');
+  fs.writeFileSync(bigPath, ' '.repeat(4 * 1024 * 1024 + 64));
+  assert.equal(new PrismDaemon({ rootDir: ROOT, usageCachePath: bigPath, silent: true })._loadUsageDiskCache().size, 0);
+  const victim = path.join(tmpDir, 'victim.txt');
+  fs.writeFileSync(victim, 'KEEP');
+  const symPath = path.join(tmpDir, 'sym.json');
+  fs.symlinkSync(victim, symPath);
+  const dSym = new PrismDaemon({ rootDir: ROOT, usageCachePath: symPath, silent: true });
+  assert.equal(dSym._loadUsageDiskCache().size, 0);
+  dSym._putUsageDiskCache(mainId, 1, nowSec, makeRec(mainId, 100), 'local');
+  dSym._flushUsageDiskCache();
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'KEEP');
+
+  // 3) PR #41/#49 Home Studio session scope toggle (All vs Current) + frozen Redux safety + local-only note
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLs = globalThis.localStorage;
+  try {
+    const ls = createMemoryStorage();
+    const dom = createStudioDom('obsidian-prism — Antigravity');
+    globalThis.localStorage = ls;
+    globalThis.document = dom.doc;
+    const frozenSums = Object.freeze({ [mainId]: Object.freeze({ stepCount: 10, lastModifiedTime: Object.freeze({ seconds: nowSec }) }) });
+    globalThis.window = {
+      document: dom.doc,
+      location: { href: 'vscode-file://vscode-app/workbench.html' },
+      __agPrismUsageBridge: {
+        isOnline: () => true,
+        listSummaries: async () => ({
+          ok: true,
+          scopeKey: 'local',
+          summaries: [{ id: mainId, stepCount: 10, lastModifiedSec: nowSec, workspace: 'obsidian-prism' }],
+          records: [
+            { id: mainId, mode: 'full', record: makeRec(mainId, 1000) },
+            { id: deletedId, mode: 'full', archived: true, record: makeRec(deletedId, 42000) },
+          ],
+        }),
+        fetchBatch: async () => ({ ok: true, records: [] }),
+      },
+    };
+    const ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore,
+      storageUsageCacheKey: 'test:pr41',
+      isDestroyed: () => false,
+      getHomeLayout: () => 'studio',
+      getLang: () => 'en',
+      uiText: (l) => i18nLocales.getUiStrings(l),
+      getDisplayName: () => 'Dev',
+      ensureHooks: () => ({ store: { getState: () => ({ trajectorySummaries: { summaries: frozenSums } }) }, svc: {} }),
+      canMountRealCanvas: () => false,
+      setAttrIfChanged: () => {},
+      runGuardedMut: (fn) => fn(),
+    });
+    try {
+      await ctl.refreshUsageRollup(true);
+      ctl.renderHomePanel(true);
+      const tg1 = dom.doc.querySelector('.ag-cs-home-head-right [data-ag-scope-toggle]');
+      assert.ok(tg1 && tg1.getAttribute('aria-pressed') === 'false' && tg1.textContent === 'All');
+      assert.equal(dom.doc.querySelector('[data-stat="sessions"] .ag-cs-home-stat-sub')?.textContent, 'Active 1 · Archived 1');
+      assert.ok(dom.doc.querySelector('.ag-cs-home-local-note')?.textContent.includes('local sessions'));
+      tg1.focus();
+      tg1.click();
+      const tg2 = dom.doc.querySelector('.ag-cs-home-head-right [data-ag-scope-toggle]');
+      assert.equal(tg2?.getAttribute('aria-pressed'), 'true');
+      assert.equal(tg2?.textContent, 'Current');
+      assert.equal(ls.getItem('ag-prism:homeSessionScope.v1'), 'active');
+      assert.equal(dom.doc.activeElement, tg2);
+    } finally {
+      ctl.dispose();
+    }
+  } finally {
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
+  }
+});
+
+test('Remote-SSH isolation: scopeKey parsing, daemon targeted RPC & v2 partitioned cache, frontend namespaced storage/XSS-safe badge, and TelemetrySubsystem entry store isolation', async (t) => {
+  // 1) Pure scopeKey parsing & prototype-pollution rejection
+  assert.equal(normalizeUsageScopeKey('local'), 'local');
+  assert.equal(extractScopeKeyFromUri('vscode-remote://ssh-remote+prod-gpu/home/dev/repo'), 'ssh:prod-gpu');
+  const hexAuth = Buffer.from(JSON.stringify({ hostName: 'gpu-box.internal' }), 'utf8').toString('hex');
+  assert.equal(extractScopeKeyFromUri(`vscode-remote://ssh-remote+${hexAuth}/srv/app`), 'ssh:gpu-box.internal');
+  assert.equal(extractScopeKeyFromTitle('ml-repo [SSH: prod-gpu] — Antigravity'), 'ssh:prod-gpu');
+  assert.equal(extractScopeKeyFromTitle('proj [WSL: Ubuntu-22.04] — Antigravity'), 'remote:wsl-ubuntu-22.04');
+  assert.equal(normalizeUsageScopeKey('ssh:__proto__'), '');
+  assert.equal(resolveUsageScopeKey({ entry: { title: 'plain — Antigravity', url: 'vscode-file://vscode-app/workbench.html' } }), 'local');
+
+  // 2) Daemon targeted RPC routing, fail-closed SSH error, hidden SSH dynamic upgrade & v2 partitioned cache
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-ssh-iso-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const cacheFile = path.join(tmpDir, 'usage-cache.json');
+  const localCid = '33333333-3333-4333-8333-333333333301';
+  const sshCid = '33333333-3333-4333-8333-333333333302';
+  const hiddenSshCid = '33333333-3333-4333-8333-333333333304';
+  const dSec = 1763400200;
+
+  const makeTraj = (model, inp, out) => ({
+    trajectory: {
+      steps: [{ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: { seconds: String(dSec), nanos: 0 } } }],
+      generatorMetadata: [{ stepIndices: [0], chatModel: { model, usage: { inputTokens: String(inp), outputTokens: String(out) } } }],
+    },
+  });
+  const makeEntry = (pageId, title, url, rpcHandler) => {
+    const responses = [];
+    return {
+      pageId,
+      wsUrl: `ws://127.0.0.1:9222/devtools/page/${pageId}`,
+      title,
+      url,
+      mainFrameId: `f-${pageId}`,
+      contextFrames: new Map([[1, { frameId: `f-${pageId}`, isDefault: true, type: 'default' }]]),
+      detectedScopeKey: '',
+      responses,
+      session: {
+        closed: false,
+        evaluate: async (expr) => {
+          const m = String(expr || '').match(/\}\)\((\{[\s\S]*\})\)\s*$/);
+          return m ? rpcHandler(JSON.parse(m[1]).method, JSON.parse(m[1])) : null;
+        },
+        send: async (method, params) => {
+          if (method === 'Runtime.evaluate') {
+            const rm = String(params?.expression || '').match(/__agPrismUsageResolve\((\d+),\s*(\{[\s\S]*\})\)/);
+            if (rm) responses.push({ id: Number(rm[1]), payload: JSON.parse(rm[2]) });
+          }
+          return { result: { value: true } };
+        },
+      },
+    };
+  };
+
+  const localLog = [];
+  const sshLog = [];
+  let sshBroken = false;
+  const localEntry = makeEntry('p-local', 'obsidian-prism — Antigravity', 'vscode-file://vscode-app/workbench.html', async (m, b) => {
+    localLog.push(m);
+    if (m === 'GetAllCascadeTrajectories') return { ok: true, data: { trajectorySummaries: { [localCid]: { stepCount: 5, lastModifiedTime: { seconds: String(dSec) }, workspaces: [{ workspaceFolderAbsoluteUri: 'file:///c:/proj/obsidian-prism' }] } } } };
+    return b.cascadeId === localCid ? { ok: true, data: makeTraj('Gemini 4 Carbon', 40000, 10000) } : { ok: false, error: 'unknown' };
+  });
+  const sshEntry = makeEntry('p-ssh', 'ml-repo [SSH: prod-gpu] — Antigravity', 'vscode-file://vscode-app/workbench.html?remoteAuthority=ssh-remote%2Bprod-gpu', async (m, b) => {
+    sshLog.push(m);
+    if (sshBroken) return { ok: false, error: 'ssh-down' };
+    if (m === 'GetAllCascadeTrajectories') return { ok: true, data: { scopeHint: 'ssh:prod-gpu', trajectorySummaries: { [sshCid]: { stepCount: 8, lastModifiedTime: { seconds: String(dSec) }, workspaces: [{ workspaceFolderAbsoluteUri: 'vscode-remote://ssh-remote+prod-gpu/home/dev/ml-repo' }] } } } };
+    return b.cascadeId === sshCid ? { ok: true, data: makeTraj('Claude Opus 4.6', 100000, 20000) } : { ok: false, error: 'unknown' };
+  });
+  const hiddenSshEntry = makeEntry('p-hid', 'Antigravity', 'vscode-file://vscode-app/workbench.html', async (m) =>
+    m === 'GetAllCascadeTrajectories'
+      ? { ok: true, data: { trajectorySummaries: { [hiddenSshCid]: { stepCount: 3, lastModifiedTime: { seconds: String(dSec) }, workspaces: [{ workspaceFolderAbsoluteUri: 'vscode-remote://ssh-remote+hidden-box/srv/app' }] } } } }
+      : { ok: false, error: 'not-found' }
+  );
+
+  const daemon = new PrismDaemon({ rootDir: ROOT, usageCachePath: cacheFile, silent: true });
+  daemon.sessions.set(localEntry.wsUrl, localEntry);
+  daemon.sessions.set(sshEntry.wsUrl, sshEntry);
+  daemon.sessions.set(hiddenSshEntry.wsUrl, hiddenSshEntry);
+  daemon._lazyLsClient = {
+    server: { port: 0, csrf: '', pid: 0, mode: 'renderer-proxy' },
+    call: (m, b = {}) => daemon._invokeRendererLsRpc(m, b),
+    trajectory: (cascadeId) => daemon._invokeRendererLsRpc('GetCascadeTrajectory', { cascadeId }),
+  };
+  let localDiskScans = 0;
+  daemon._discoverLocalAppConversations = async () => { localDiskScans += 1; return { conversations: [] }; };
+
+  const callBinding = async (entry, id, payload) => {
+    await daemon.handleBindingCall(entry, { name: '__agPrismUsageCall', payload: JSON.stringify({ id, ...payload }), executionContextId: 1 });
+    return entry.responses.at(-1).payload;
+  };
+
+  assert.equal((await callBinding(localEntry, 1, { action: 'list-summaries' })).scopeKey, 'local');
+  await callBinding(localEntry, 2, { action: 'fetch-batch', items: [{ id: localCid, stepCount: 5, lastModifiedSec: dSec }] });
+  assert.equal(sshLog.length, 0);
+
+  const localBeforeSsh = localLog.length;
+  const sshList = await callBinding(sshEntry, 3, { action: 'list-summaries' });
+  assert.equal(sshList.scopeKey, 'ssh:prod-gpu');
+  assert.deepEqual(sshList.summaries.map((s) => s.id), [sshCid]);
+  assert.equal(localDiskScans, 1, 'SSH scope must make 0 local disk scans');
+  assert.equal(localLog.length, localBeforeSsh);
+  await callBinding(sshEntry, 4, { action: 'fetch-batch', items: [{ id: sshCid, stepCount: 8, lastModifiedSec: dSec }] });
+
+  sshBroken = true;
+  const failBatch = await callBinding(sshEntry, 5, { action: 'fetch-batch', items: [{ id: '33333333-3333-4333-8333-333333333303', stepCount: 3, lastModifiedSec: dSec }] });
+  assert.equal(failBatch.records[0].mode, 'error');
+  assert.equal(localLog.length, localBeforeSsh, 'Failed SSH RPC must never fall back to local window');
+
+  const hidList = await callBinding(hiddenSshEntry, 6, { action: 'list-summaries' });
+  assert.equal(hidList.scopeKey, 'ssh:hidden-box');
+  assert.equal(localDiskScans, 1);
+
+  daemon._flushUsageDiskCache();
+  const persisted = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  assert.equal(persisted.version, 2);
+  assert.ok(persisted.scopes.local[localCid] && !persisted.scopes.local[sshCid]);
+  assert.ok(persisted.scopes['ssh:prod-gpu'][sshCid] && !persisted.scopes['ssh:prod-gpu'][localCid]);
+
+  // 3) Frontend namespaced localStorage + XSS-safe scope badge
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLs = globalThis.localStorage;
+  try {
+    const ls = createMemoryStorage();
+    globalThis.localStorage = ls;
+    const xssDom = createStudioDom('repo [SSH: <img src=x onerror=alert(1)>prod] — Antigravity');
+    globalThis.document = xssDom.doc;
+    globalThis.window = { document: xssDom.doc, location: { href: 'vscode-file://vscode-app/workbench.html' } };
+    const ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore,
+      storageUsageCacheKey: 'test:scope:v1',
+      isDestroyed: () => false,
+      getHomeLayout: () => 'studio',
+      getLang: () => 'en',
+      uiText: () => ({}),
+      getDisplayName: () => 'Dev',
+      ensureHooks: () => ({ store: { getState: () => ({ trajectorySummaries: { summaries: {} } }) }, svc: {} }),
+      canMountRealCanvas: () => false,
+      setAttrIfChanged: (el, k, v) => el?.setAttribute?.(k, v),
+      runGuardedMut: (fn) => fn(),
+    });
+    try {
+      ctl.renderHomePanel(true);
+      const badge = xssDom.doc.querySelector('.ag-cs-home-scope-badge');
+      assert.ok(badge && !/[<>"]/.test(badge.textContent) && badge.getAttribute('translate') === 'no');
+    } finally {
+      ctl.dispose();
+    }
+  } finally {
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
+  }
+
+  // 4) TelemetrySubsystem entry metrics isolate SSH/remote/unverified documents from desktop store
+  const tel = new TelemetrySubsystem({});
+  const entries = ['ssh:host', 'remote:wsl-debian', ''].map((detectedScopeKey) => ({ detectedScopeKey, sidebarDocument: 1, session: { closed: false } }));
+  tel.invokeRendererLsRpc = async (method, _body, route) => {
+    assert.equal(route.strictEntry, true);
+    if (method === 'GetUserStatus') return { userStatus: { email: 'same@example.test' } };
+    return { response: { groups: [{ displayName: route.scopeKey, buckets: [] }] } };
+  };
+  const contexts = new Set();
+  for (const entry of entries) {
+    const [a, b] = await Promise.all([tel.ensureMetricsCollector(entry), tel.ensureMetricsCollector(entry)]);
+    const [first, second] = await Promise.all([a({ selectLatest: false, includeUsage: true }), b({ selectLatest: false })]);
+    assert.equal(first.transport, 'renderer-proxy');
+    assert.equal(first.quotaContext, second.quotaContext);
+    assert.equal(first.usage, null);
+    contexts.add(first.quotaContext);
+  }
+  assert.equal(contexts.size, 3);
+  assert.equal(tel._lazyStore, null);
+  const oldStore = await tel._entryStores.get(entries[0]).storePromise;
+  entries[0].sidebarDocument += 1;
+  await tel.ensureMetricsCollector(entries[0]);
+  assert.equal(oldStore.disposed, true);
+  await tel.disposeAll();
+});
+
+test('sustained TPS spike filtering, latest TTFT, stable subagent share & multi-pane subagent/btw popover fusion', async () => {
+  // 1) trajectoryMetrics computes sustainedTps / recentSustainedTps / sustainedPeakTps / latestTtftSeconds without 200+ short-burst spikes
+  const gens = [
+    { chatModel: { usage: { apiProvider: 'GOOGLE_GEMINI', inputTokens: 1000, outputTokens: 320, responseOutputTokens: 300, thinkingOutputTokens: 20, responseId: 'r1' }, streamingDuration: '3.0s', timeToFirstToken: '4.5s', responseModel: 'gemini-4-neon' } },
+    { chatModel: { usage: { apiProvider: 'GOOGLE_GEMINI', inputTokens: 1000, outputTokens: 360, responseOutputTokens: 330, thinkingOutputTokens: 30, responseId: 'r2' }, streamingDuration: '3.0s', timeToFirstToken: '5.5s', responseModel: 'gemini-4-neon' } },
+    { chatModel: { usage: { apiProvider: 'GOOGLE_GEMINI', inputTokens: 1000, outputTokens: 400, responseOutputTokens: 360, thinkingOutputTokens: 40, responseId: 'r3' }, streamingDuration: '3.0s', timeToFirstToken: '6.0s', responseModel: 'gemini-4-neon' } },
+    { chatModel: { usage: { apiProvider: 'GOOGLE_GEMINI', inputTokens: 1000, outputTokens: 1100, responseOutputTokens: 1080, thinkingOutputTokens: 20, responseId: 'r4' }, streamingDuration: '1.2s', timeToFirstToken: '3.0s', responseModel: 'gemini-4-neon' } }, // 900 tok/s outlier spike
+    { chatModel: { usage: { apiProvider: 'GOOGLE_GEMINI', inputTokens: 1000, outputTokens: 100, responseOutputTokens: 100, thinkingOutputTokens: 0, responseId: 'r5' }, streamingDuration: '0.25s', timeToFirstToken: '1.8s', responseModel: 'gemini-4-neon' } }, // 400 tok/s short burst
+  ];
+  const m = trajectoryMetrics({ trajectory: { cascadeId: CID_1, generatorMetadata: gens, steps: [] } });
+  assert.ok(m.recentSustainedTps >= 110 && m.recentSustainedTps <= 136, `recentSustainedTps must ignore 400/900 spikes, got ${m.recentSustainedTps}`);
+  assert.ok(m.sustainedPeakTps >= 120 && m.sustainedPeakTps <= 136, `sustainedPeakTps must ignore 900 spike, got ${m.sustainedPeakTps}`);
+  assert.equal(m.latestTtftSeconds, 1.8);
+  assert.equal(telemetryBar.pickDisplayTps(m), m.recentSustainedTps);
+  assert.equal(telemetryBar.pickDisplayPeakTps({ tps: 110, peakTps: 1261 }), null, 'Raw 1261 spike must be suppressed when sustainedPeakTps absent');
+
+  // 2) Multi-pane subagent & /btw side-question footers + popover fusion + stable subagent share
+  const env = createFusionDom({ lang: 'zh-CN', withShadow: true });
+  const mainConv = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view', 'data-cascade-id': CID_1 } });
+  const mainFooter = env.makeNode('div', { className: 'agy-composer-footer' });
+  const mainTrig = env.makeNode('button', { attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'false' } });
+  mainFooter.appendChild(env.makeNode('div', { className: 'left' }));
+  mainFooter.appendChild(mainTrig);
+  mainConv.appendChild(mainFooter);
+
+  const subTab = env.makeNode('div', { attrs: { 'data-testid': 'subagent-tab-conversation', 'data-cascade-id': CID_2 } });
+  const subFooter = env.makeNode('div', { className: 'agy-composer-footer' });
+  const subTrig = env.makeNode('button', { attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'true', 'aria-controls': 'sub-ctx-pop' } });
+  subFooter.appendChild(env.makeNode('div', { className: 'left' }));
+  subFooter.appendChild(subTrig);
+  subTab.appendChild(subFooter);
+
+  const btwPanel = env.makeNode('div', { attrs: { 'data-testid': 'side-question-panel' } });
+  const btwFooter = env.makeNode('div', { className: 'agy-composer-footer' });
+  btwFooter.appendChild(env.makeNode('div', { className: 'left' }));
+  btwPanel.appendChild(btwFooter);
+
+  const subPopover = env.makeNode('div', { id: 'sub-ctx-pop', attrs: { role: 'dialog', 'data-open': '' } });
+  const inner = env.makeNode('div');
+  inner.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' }, text: '40% used' }));
+  const usageCol = env.makeNode('div');
+  usageCol.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' }, text: '85% left' }));
+  inner.appendChild(usageCol);
+  subPopover.appendChild(inner);
+
+  env.body.appendChild(mainConv);
+  env.body.appendChild(subTab);
+  env.body.appendChild(btwPanel);
+  env.body.appendChild(subPopover);
+
+  let taskTokens = 16200;
+  const win = {
+    location: { href: `https://127.0.0.1:41621/c/${CID_1}` },
+    __agPrismMetricsBridge: {
+      async getMetrics() {
+        return {
+          connection: 'live',
+          speed: {
+            conversationId: CID_1,
+            recentSustainedTps: 112.4,
+            sustainedTps: 108.0,
+            sustainedPeakTps: 158.2,
+            latestTtftSeconds: 2.1,
+            ttftSeconds: 8.5,
+            counts: { responseOutput: 32000, thinkingOutput: 12500 },
+            cache: { hitRate: 0.962 },
+            taskUsage: { subagents: 5, ownTokens: 32000, subagentTokens: taskTokens, tokens: { totalTokens: 32000 + taskTokens } },
+          },
+        };
+      },
+    },
+  };
+  const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
+  try {
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    await ctl.refresh(true);
+    ctl.__test.syncNativePopover();
+
+    const allBars = env.doc.querySelectorAll('[data-ag-prism-pulse-bar="1"]');
+    assert.equal(allBars.length, 3, 'Main, subagent, and /btw footers must all mount telemetry bars');
+    assert.equal(mainFooter.querySelector('#ag-prism-pulse-bar')?.getAttribute('data-ag-prism-pulse-bar'), '1');
+    assert.equal(subPopover.getAttribute('data-ag-prism-popover-2col'), '1', 'Subagent popover must fuse 2-col layout');
+    const sec = subPopover.querySelector('[data-ag-prism-native-telemetry="1"]');
+    assert.ok(sec && sec.textContent.includes('2.1s') && sec.textContent.includes('8.5s'), 'Shows latest + avg TTFT');
+    assert.ok(sec.textContent.includes('112 tok/s') && sec.textContent.includes('158'), 'Shows sustained speed & peak');
+    assert.ok(sec.textContent.includes('32K / 12.5K'), 'Shows response/thinking token split');
+    assert.ok(sec.textContent.includes('5 · 16.2K/48.2K (34%)'), 'Shows subagent share');
+    assert.equal(sec.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'No /compact button');
+
+    // Simulate momentary refresh where subagentTokens drops to 0: row must NOT disappear!
+    taskTokens = 0;
+    await ctl.refresh(true);
+    ctl.__test.syncNativePopover();
+    assert.ok(sec.textContent.includes('5 · 16.2K/48.2K (34%)'), 'Subagent share must stay visible without flickering during refresh');
+  } finally {
+    ctl.destroy();
+  }
+});
+
+test('PR #249 telemetry accuracy: total-output decode TPS, per-model 5-step window, cache cliff data-warn & proto3 zero-input', () => {
+  // 1) Thinking model total-output decode TPS + proto3 omitted inputTokens (cached-only) + cache break detection
+  const gens = [
+    { chatModel: { usage: { apiProvider: 'GOOGLE_GEMINI', cacheReadTokens: 100000, outputTokens: 500, responseOutputTokens: 100, thinkingOutputTokens: 400, responseId: 'p1' }, streamingDuration: '5.0s', timeToFirstToken: '3.0s', responseModel: 'gemini-4-neon' } },
+    { chatModel: { usage: { apiProvider: 'GOOGLE_GEMINI', inputTokens: 80000, cacheReadTokens: 20000, outputTokens: 600, responseOutputTokens: 120, thinkingOutputTokens: 480, responseId: 'p2' }, streamingDuration: '5.0s', timeToFirstToken: '4.0s', responseModel: 'gemini-4-neon' } },
+  ];
+  const m = trajectoryMetrics({ trajectory: { cascadeId: CID_1, generatorMetadata: gens, steps: [] } });
+  assert.equal(m.rateVersion, 3);
+  assert.equal(m.rateBasis, 'total-output');
+  assert.ok(Math.abs(m.windowTps - 110) < 0.1, `Expected 1100/10s = 110 tok/s, got ${m.windowTps}`);
+  assert.equal(m.cache.latestHitRate, 0.2);
+  assert.equal(m.cache.latestBreak, true, 'Prefix drop 100K -> 20K must flag latestBreak');
+  assert.equal(m.cache.breakCount, 1);
+
+  // 2) Popover cache row sets data-warn="2" on latestBreak and shows latest vs cumulative hit rate
+  const env = createFusionDom({ lang: 'zh-CN', withShadow: true });
+  const conv = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view', 'data-cascade-id': CID_1 } });
+  const footer = env.makeNode('div', { className: 'agy-composer-footer' });
+  const trig = env.makeNode('button', { attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'true', 'aria-controls': 'p249-pop' } });
+  footer.appendChild(trig);
+  conv.appendChild(footer);
+  env.body.appendChild(conv);
+  const pop = env.makeNode('div', { id: 'p249-pop', attrs: { id: 'p249-pop', role: 'dialog' }, text: 'Context window 20% used' });
+  pop.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' } }));
+  env.body.appendChild(pop);
+  const win = { location: { href: `https://127.0.0.1:41621/c/${CID_1}` }, __agPrismMetricsBridge: { getMetrics: async () => ({ connection: 'live', speed: { ...m } }) } };
+  const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
+  ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+  return ctl.refresh(true).then(() => {
+    ctl.__test.syncNativePopover();
+    const sec = pop.querySelector('[data-ag-prism-native-telemetry="1"]');
+    assert.ok(sec, 'Telemetry section must mount inside popover');
+    const warn2 = sec.children.find((c) => c.getAttribute('data-warn') === '2');
+    assert.ok(warn2, `Cache break must mark popover cache row with data-warn="2", got rows: ${sec.children.map((c) => `${c.getAttribute('data-warn')}:${c.textContent}`).join(' | ')}`);
+    assert.ok(warn2.textContent.includes('20%') && warn2.textContent.includes('60%'), `Expected 20% and 60% in ${warn2.textContent}`);
+  }).finally(() => ctl.destroy());
+});
+
+test('v2.38 regressions: model panel never overflows 320px host overlay & telemetry survives cold-boot .agy-home transition + empty-snap 2-col popover', async () => {
+  // 1) Guard against PR #278 width:478px!important overflow inside 320px host overlay
+  const sliderSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'effort-slider', 'upstream-client.js'), 'utf8');
+  assert.equal(sliderSrc.includes('width:478px!important'), false, 'model-selector-panel must NOT hardcode 478px width over v2.38 320px outer overlay');
+  assert.ok(sliderSrc.includes("[data-testid='model-selector-panel'].ces-ag-panel-enhanced{width:100%;max-width:100%;box-sizing:border-box;max-height:26rem!important}"));
+
+  // 2) Cold boot on .agy-home -> transition where URL changes while .agy-home still present -> .agy-home removed
+  const env = createFusionDom({ lang: 'zh-CN', withShadow: true });
+  const homeEl = env.makeNode('div', { className: 'agy-home' });
+  env.body.appendChild(homeEl);
+  let calls = 0;
+  let onBusMut = null;
+  const win = {
+    location: { href: 'https://127.0.0.1:41621/', pathname: '/' },
+    __agPrismDomBus: { subscribe(_id, fn) { onBusMut = fn; return () => { onBusMut = null; }; } },
+    __agPrismMetricsBridge: {
+      async getMetrics() {
+        calls++;
+        return { connection: 'live', speed: { conversationId: CID_1, recentSustainedTps: 140, cache: { latestHitRate: 0.98, hitRate: 0.96 } } };
+      },
+    },
+  };
+  const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
+  try {
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    assert.equal(calls, 0, 'Must not fetch while on .agy-home');
+
+    // URL changes to /c/<CID_1> BEFORE .agy-home unmounts: must NOT poison lastCid!
+    win.location.href = `https://127.0.0.1:41621/c/${CID_1}`;
+    win.location.pathname = `/c/${CID_1}`;
+    onBusMut?.();
+    assert.equal(calls, 0, 'Must wait until .agy-home unmounts');
+
+    // Now .agy-home unmounts and conversation view + popover mount (before snapshot arrives)
+    homeEl.remove();
+    const conv = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view', 'data-cascade-id': CID_1 } });
+    const footer = env.makeNode('div', { className: 'agy-composer-footer' });
+    const trig = env.makeNode('button', { attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'true', 'aria-controls': 'boot-pop' } });
+    footer.appendChild(env.makeNode('div', { className: 'left' }));
+    footer.appendChild(trig);
+    conv.appendChild(footer);
+    env.body.appendChild(conv);
+    const pop = env.makeNode('div', { id: 'boot-pop', attrs: { role: 'dialog', 'data-open': '' } });
+    const inner = env.makeNode('div');
+    inner.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' }, text: '10% used' }));
+    const uCol = env.makeNode('div');
+    uCol.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' }, text: '90% left' }));
+    inner.appendChild(uCol);
+    pop.appendChild(inner);
+    env.body.appendChild(pop);
+
+    // Before RPC resolves, 2-col layout must ALREADY apply without clearLayAttrs() stripping it!
+    ctl.__test.syncNativePopover();
+    assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), '1', '2-col popover layout must stay active even before first telemetry snapshot resolves');
+
+    // onDom triggers recovery fetch automatically!
+    onBusMut?.();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.ok(calls >= 1, 'Must automatically fetch telemetry after leaving .agy-home without deadlocking lastCid');
+    const bar = footer.querySelector('#ag-prism-pulse-bar');
+    assert.ok(bar && !bar.hidden && bar.shadowRoot.textContent.includes('140 tok/s'), 'Footer bar must populate immediately after cold-boot transition');
+  } finally {
+    ctl.destroy();
+  }
+});
+
+test('v2.38 telemetry popover QoL: click-only toggle (zero hover popup), window-capture bar press guard & coordinated open/close CSS', async () => {
+  const css = fs.readFileSync(path.join(ROOT, 'src', 'frontend', 'style.css'), 'utf8');
+  assert.ok(css.includes('@keyframes ag-pt-pop-in{0%{opacity:0;transform:translate3d(0,8px,0) scale(.965)}to{opacity:1;transform:none}}'));
+  assert.ok(css.includes('@keyframes ag-pt-pop-out{0%{opacity:1;transform:none}to{opacity:0;transform:translate3d(0,7px,0) scale(.965)}}'));
+  assert.ok(css.includes('transform-origin:var(--transform-origin,85% 100%)!important'));
+  assert.ok(css.includes('animation:ag-pt-pop-out .15s cubic-bezier(.4,0,.2,1) forwards!important;pointer-events:none!important'));
+
+  const env = createFusionDom({ lang: 'zh-CN', withShadow: true });
+  const winListeners = [];
+  const win = {
+    location: { href: `https://127.0.0.1:41621/c/${CID_2}` },
+    addEventListener(type, fn, cap) { winListeners.push({ type, fn, cap: Boolean(cap) }); },
+    removeEventListener(type, fn, cap) { const i = winListeners.findIndex((l) => l.type === type && l.fn === fn && l.cap === Boolean(cap)); if (i >= 0) winListeners.splice(i, 1); },
+    __agPrismMetricsBridge: { async getMetrics() { return { connection: 'live', speed: { conversationId: CID_2, recentSustainedTps: 120, cache: { latestHitRate: 0.95, hitRate: 0.95 } } }; } },
+  };
+  const conv = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view', 'data-cascade-id': CID_2 } });
+  const footer = env.makeNode('div', { className: 'agy-composer-footer' });
+  const trig = env.makeNode('button', { attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'false', 'aria-controls': 'qol-pop' } });
+  let nativeClicks = 0;
+  trig.click = () => {
+    nativeClicks += 1;
+    trig.setAttribute('aria-expanded', trig.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+  };
+  footer.appendChild(env.makeNode('div', { className: 'left' }));
+  footer.appendChild(trig);
+  conv.appendChild(footer);
+  env.body.appendChild(conv);
+  const pop = env.makeNode('div', { id: 'qol-pop', attrs: { role: 'dialog', 'data-open': '', 'data-popover-popup': '' }, className: 'agy-overlay' });
+  const inner = env.makeNode('div');
+  inner.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' }, text: 'Context 40% used' }));
+  const uCol = env.makeNode('div');
+  uCol.appendChild(env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' }, text: 'Usage 90% left' }));
+  inner.appendChild(uCol);
+  pop.appendChild(inner);
+  env.body.appendChild(pop);
+
+  const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
+  try {
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    await ctl.refresh(true);
+    const barHost = env.doc.getElementById('ag-prism-pulse-bar');
+    const barBtn = barHost.shadowRoot.querySelector('button.bar');
+
+    // 1) Hover on native trigger or telemetry bar must never auto-open popover
+    trig.dispatchEvent({ type: 'pointerenter' });
+    barBtn.dispatchEvent({ type: 'pointerenter' });
+    await sleep(320);
+    assert.equal(nativeClicks, 0, 'Hover must never trigger popover open');
+
+    // 2) Clicking telemetry bar opens once; while open, window-capture pointerdown stops Base UI outside-press; second click closes cleanly
+    barBtn.click();
+    assert.equal(nativeClicks, 1);
+    assert.equal(trig.getAttribute('aria-expanded'), 'true');
+    let winPdStopped = false;
+    for (const l of winListeners.filter((x) => x.type === 'pointerdown' && x.cap)) {
+      l.fn({ type: 'pointerdown', target: barBtn, composedPath: () => [barBtn, barHost, footer], stopPropagation() { winPdStopped = true; } });
+    }
+    assert.equal(winPdStopped, true, 'window capture pointerdown on bar must stopPropagation while popover is open');
+    barBtn.click();
+    assert.equal(nativeClicks, 2);
+    assert.equal(trig.getAttribute('aria-expanded'), 'false');
+
+    // 3) Native trigger click passes through with zero preventDefault/stopPropagation interference
+    let interfered = false;
+    trig.dispatchEvent({ type: 'click', preventDefault() { interfered = true; }, stopPropagation() { interfered = true; } });
+    assert.equal(interfered, false, 'Native trigger click must never be intercepted');
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(winListeners.length, 0, 'destroy() must unregister all window capture bar listeners');
+});

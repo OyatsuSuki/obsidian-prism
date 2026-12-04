@@ -399,7 +399,7 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
 }
 
 export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
-  const usageCore = require(path.join(tel._rootDir, 'usage-core.js'));
+  const usageCore = require(path.join(tel._rootDir, 'src', 'frontend', 'usage-core.js'));
   const entry = opts?.entry || null;
   const action = opts?.action || 'fetch-batch';
   const wantSummaries = action === 'list-summaries' || Boolean(opts?.includeSummaries);

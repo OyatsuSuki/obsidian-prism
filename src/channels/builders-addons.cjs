@@ -9,14 +9,14 @@ const {
   computeHash,
   serializeJsonForEval,
 } = require('../utils/fs-safe.cjs');
-const { VALIDATORS, PARTITIONS_BINDING, reconcileConfigAliases } = require('../config/schema.cjs');
+const { VALIDATORS, reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { packTextJsExpr, compactStaticStringArrayMap, minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
 const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
-function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitionsData = null, bundleCache }) {
+function createAddonChannelBuilders({ rootDir, readConfig, bundleCache }) {
   function shouldEnableThought(config = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
     const raw = typeof cfg.thoughtTranslate === 'string' ? cfg.thoughtTranslate.trim().toLowerCase() : '';
@@ -198,38 +198,29 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function readCompiledSettingsChannelAssets(opts = null) {
-    const locPath = path.join(rootDir, 'i18n-locales.js');
-    const setPath = path.join(rootDir, 'settings-panel.js');
+    const locPath = path.join(rootDir, 'src', 'frontend', 'i18n-locales.js');
+    const setPath = path.join(rootDir, 'src', 'frontend', 'settings-panel.js');
     if (!fs.existsSync(locPath) || !fs.existsSync(setPath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
-    const locTrPath = path.join(rootDir, 'src', 'runtime', 'i18n-tr-locale.js');
     const brandPath = path.join(rootDir, 'assets', 'brand-mark-svg.js');
     const atlasPath = path.join(rootDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
     const stageGlPath = path.join(rootDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
-    const i18nExtPath = path.join(rootDir, 'src', 'runtime', 'i18n-ext-beta4.js');
-    const setExtPath = path.join(rootDir, 'src', 'runtime', 'settings-ext-beta4.js');
-    const hasLocTr = fs.existsSync(locTrPath);
     const hasBrand = fs.existsSync(brandPath);
     const hasAtlas = fs.existsSync(atlasPath);
     const hasStageGl = fs.existsSync(stageGlPath);
-    const hasI18nExt = fs.existsSync(i18nExtPath);
-    const hasSetExt = fs.existsSync(setExtPath);
-    const sig = `${hasLocTr ? getFileSig(locTrPath) : '0'}|${getFileSig(locPath)}|${hasBrand ? getFileSig(brandPath) : '0'}|${hasAtlas ? getFileSig(atlasPath) : '0'}|${hasStageGl ? getFileSig(stageGlPath) : '0'}|${getFileSig(setPath)}|${hasI18nExt ? getFileSig(i18nExtPath) : '0'}|${hasSetExt ? getFileSig(setExtPath) : '0'}`;
+    const sig = `${getFileSig(locPath)}|${hasBrand ? getFileSig(brandPath) : '0'}|${hasAtlas ? getFileSig(atlasPath) : '0'}|${hasStageGl ? getFileSig(stageGlPath) : '0'}|${getFileSig(setPath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('settings');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
     const fileEntries = [];
-    if (hasLocTr) fileEntries.push({ rel: 'src/runtime/i18n-tr-locale.js', fullPath: locTrPath });
-    fileEntries.push({ rel: 'i18n-locales.js', fullPath: locPath });
+    fileEntries.push({ rel: 'src/frontend/i18n-locales.js', fullPath: locPath });
     if (hasBrand) fileEntries.push({ rel: 'assets/brand-mark-svg.js', fullPath: brandPath });
     if (hasAtlas) fileEntries.push({ rel: 'vendor/clawd-mascot/tavern-atlas-data.js', fullPath: atlasPath });
     if (hasStageGl) fileEntries.push({ rel: 'vendor/clawd-mascot/octopath-stage-webgl.js', fullPath: stageGlPath });
-    if (hasI18nExt) fileEntries.push({ rel: 'src/runtime/i18n-ext-beta4.js', fullPath: i18nExtPath });
-    fileEntries.push({ rel: 'settings-panel.js', fullPath: setPath });
-    if (hasSetExt) fileEntries.push({ rel: 'src/runtime/settings-ext-beta4.js', fullPath: setExtPath });
+    fileEntries.push({ rel: 'src/frontend/settings-panel.js', fullPath: setPath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'settings',
       sig,
@@ -237,26 +228,11 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       opts,
       compileFn: () => {
         const parts = [];
-        if (hasLocTr) {
-          try { delete require.cache[require.resolve(locTrPath)]; } catch {}
-          const trData = require(locTrPath);
-          const trJson = JSON.stringify(trData).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-          const packedTr = packTextJsExpr(trJson, 5600);
-          parts.push(`globalThis.__agPrismI18nTr=JSON.parse(${packedTr});if(typeof window!=="undefined")window.__agPrismI18nTr=globalThis.__agPrismI18nTr`);
-        }
         const jsUnits = [compactStaticStringArrayMap(fs.readFileSync(locPath, 'utf8'), 'UI_TABLE')];
         if (hasStageGl) jsUnits.push(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')));
         jsUnits.push(minifyEmbeddedCssTemplate(fs.readFileSync(setPath, 'utf8')));
-        if (hasSetExt) jsUnits.push(minifyEmbeddedCssTemplate(fs.readFileSync(setExtPath, 'utf8')));
         if (hasBrand) parts.push(minifySingleSource(fs.readFileSync(brandPath, 'utf8'), { allowMemberProps: false }));
         if (hasAtlas) parts.push(fs.readFileSync(atlasPath, 'utf8').trim());
-        if (hasI18nExt) {
-          try { delete require.cache[require.resolve(i18nExtPath)]; } catch {}
-          const extMod = require(i18nExtPath);
-          const extJson = JSON.stringify(extMod.TABLE).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-          const packedExt = packTextJsExpr(extJson, 5600);
-          parts.push(`(()=>{const L=['zh-CN','zh-TW','en','ja','ko','es','fr','de','tr'],I=Object.fromEntries(L.map((l,i)=>[l,i])),T=JSON.parse(${packedExt}),n=l=>{const r=typeof l==='string'?l.trim().toLowerCase().replace(/_/g,'-'):'';if(!r||r==='auto')return'en';if(r==='zh-tw'||r==='zh-hk'||r==='zh-mo'||r==='zh-hant'||r.startsWith('zh-hant-'))return'zh-TW';if(r==='zh'||r==='zh-cn'||r==='zh-hans'||r.startsWith('zh-')||r==='yue'||r.startsWith('yue-'))return'zh-CN';if(r==='tr'||r.startsWith('tr-')||r==='turkish'||r==='t\\u00fcrk\\u00e7e'||r==='turkce')return'tr';for(const c of['ja','ko','es','fr','de'])if(r===c||r.startsWith(c+'-'))return c;return'en'},g=l=>{const x=I[n(l)]??2,o={};for(const k of Object.keys(T))o[k]=T[k][x];return o},a={LOCALES:L,TABLE:T,normalizeLocale:n,getStrings:g,mergeIntoUiStrings:(b,l)=>Object.assign({},b||{},g(l))};globalThis.__agPrismI18nExtBeta4=a;if(typeof window!=='undefined')window.__agPrismI18nExtBeta4=a})()`);
-        }
         parts.push(minifySingleSource(jsUnits.join(';\n'), { allowMemberProps: false }));
         const minRuntime = parts.join(';\n');
         const codeHash = computeHash(minRuntime);
@@ -342,7 +318,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   function readCompiledMascotAssets(opts = null) {
     const hopPath = path.join(rootDir, 'src', 'runtime', 'mascot-hop-transition.js');
-    const mascotPath = path.join(rootDir, 'dual-mascot-rig.js');
+    const mascotPath = path.join(rootDir, 'src', 'frontend', 'dual-mascot-rig.js');
     if (!fs.existsSync(mascotPath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
@@ -355,7 +331,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     }
     const fileEntries = [];
     if (hasHop) fileEntries.push({ rel: 'src/runtime/mascot-hop-transition.js', fullPath: hopPath });
-    fileEntries.push({ rel: 'dual-mascot-rig.js', fullPath: mascotPath });
+    fileEntries.push({ rel: 'src/frontend/dual-mascot-rig.js', fullPath: mascotPath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'mascot',
       sig,
@@ -626,145 +602,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   })()`;
   }
 
-  function shouldEnableProjectPartitions(config = null) {
-    const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    return cfg.projectPartitions === 'on' || cfg.projectPartitions === true;
-  }
-
-  function readCompiledProjectPartitionsAssets(opts = null) {
-    const rels = [
-      'vendor/project-partitions/partitions-ui.js',
-      'vendor/project-partitions/partitions-host.js',
-      'vendor/project-partitions/partitions-client.js',
-    ];
-    const absPaths = rels.map((rel) => path.join(rootDir, ...rel.split('/')));
-    if (absPaths.some((p) => !fs.existsSync(p))) return { sig: '', minRuntime: '', codeHash: '' };
-    const sig = absPaths.map((p) => getFileSig(p)).join('|');
-    const cachePath = resolveBundleCachePathOption(opts);
-    const curMem = bundleCache.getChannelMemCache('projectPartitions');
-    if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) return curMem;
-    const fileEntries = rels.map((rel, i) => ({ rel, fullPath: absPaths[i] }));
-    return bundleCache.resolveChannelAssetsWithDiskCache({
-      channelName: 'projectPartitions',
-      sig,
-      fileEntries,
-      opts,
-      compileFn: () => {
-        const parts = absPaths.map((p) => minifySingleSource(fs.readFileSync(p, 'utf8'), { allowMemberProps: false }));
-        const minRuntime = parts.join(';\n');
-        return { minRuntime, codeHash: computeHash(minRuntime) };
-      },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minRuntime: assets.minRuntime,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({ minRuntime: entry.minRuntime, codeHash: entry.codeHash }),
-    });
-  }
-
-  // 第十七通道独立注入（侧边栏项目三级分区目录）：默认 off 态 0 B，零 Ch1 负担，支持热插拔与无损卸载
-  function buildProjectPartitionsExpression(config = null, opts = null) {
-    let resolvedCfg = config;
-    let resolvedOpts = opts;
-    if (
-      !resolvedOpts &&
-      config &&
-      typeof config === 'object' &&
-      ('cachePath' in config || 'noDiskCache' in config || 'deferCacheWrite' in config) &&
-      !('projectPartitions' in config)
-    ) {
-      resolvedOpts = config;
-      resolvedCfg = null;
-    }
-    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
-    if (!shouldEnableProjectPartitions(cfg)) return '';
-    const { minRuntime, codeHash } = readCompiledProjectPartitionsAssets(resolvedOpts);
-    if (!minRuntime || !codeHash) return '';
-
-    const bootCfgJson = serializeJsonForEval(cfg);
-    const hashJson = serializeJsonForEval(codeHash);
-    const persisted = typeof readProjectPartitionsData === 'function' ? readProjectPartitionsData() : { exists: false, data: null };
-    const bootPartitionsJson = serializeJsonForEval(persisted && persisted.exists ? persisted.data : null);
-    const bootPartitionsExists = Boolean(persisted && persisted.exists);
-    const persistBindingJson = serializeJsonForEval(PARTITIONS_BINDING);
-
-    return `(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupPartitions = () => {
-      try { (window.__agPrismProjectPartitions || globalThis.__agPrismProjectPartitions)?.destroy?.(); } catch {}
-      try { document.documentElement?.removeAttribute?.('data-ag-prism-project-partitions'); } catch {}
-      try { document.getElementById?.('ag-prism-project-partitions-css')?.remove?.(); } catch {}
-      try { document.getElementById?.('ag-prism-part-hide-css')?.remove?.(); } catch {}
-      for (const k of ['__agPrismProjectPartitions', '__agPrismProjectPartitionsFactory', '__agPrismProjectPartitionsUi', '__agPrismProjectPartitionsHost']) {
-        try { delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }
-    };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
-    const bootPartitions = ${bootPartitionsJson};
-    const bootPartitionsExists = ${bootPartitionsExists ? 'true' : 'false'};
-    const persistBinding = ${persistBindingJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      let liveCfg = null;
-      try {
-        const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.();
-        if (st && st.cfg && typeof st.cfg === 'object') liveCfg = st.cfg;
-      } catch {}
-      if (liveCfg && liveCfg.projectPartitions !== undefined && liveCfg.projectPartitions !== 'on' && liveCfg.projectPartitions !== true) {
-        cleanupPartitions();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const effectiveCfg = liveCfg || bootCfg;
-      const existing = window.__agPrismProjectPartitions || globalThis.__agPrismProjectPartitions;
-      if (existing && existing.__prismCodeHash === targetHash && existing.getStatus?.()?.status !== 'destroyed') {
-        try { existing.sync?.(effectiveCfg); } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupPartitions();
-      ;${minRuntime};
-
-      const factory = window.__agPrismProjectPartitionsFactory || globalThis.__agPrismProjectPartitionsFactory;
-      let mounted = null;
-      if (factory && typeof factory.mountProjectPartitions === 'function') {
-        mounted = factory.mountProjectPartitions({
-          root: window,
-          doc: document,
-          config: effectiveCfg,
-          initialState: bootPartitions,
-          hasPersistedState: bootPartitionsExists,
-          persistBinding,
-        });
-      }
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismProjectPartitions = mounted; } catch {}
-        try { globalThis.__agPrismProjectPartitions = mounted; } catch {}
-      }
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'projectPartitions', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
-  }
-
   return {
     shouldEnableThought,
     buildThoughtExpression,
@@ -772,8 +609,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     shouldEnableMascot,
     buildMascotChannelExpression,
     buildSuggesterExpression,
-    shouldEnableProjectPartitions,
-    buildProjectPartitionsExpression,
   };
 }
 

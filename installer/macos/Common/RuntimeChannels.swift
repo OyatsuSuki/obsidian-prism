@@ -1,13 +1,12 @@
 import Foundation
 
-/// Precompiled static Ch13-Ch16 runtime channel fallback loader for native macOS Watcher.
+/// Precompiled static Ch13-Ch15 runtime channel fallback loader for native macOS Watcher.
 /// Reads precompiled expressions from runtime-channels/<id>.js gated by config.json without concatenating JS.
 enum RuntimeChannelFallback {
     static let channelIds: [String] = [
         "telemetry",
         "effortSlider",
         "workbenchEnhancer",
-        "contextMenu",
     ]
 
     static let watchedRelPaths: [String] = channelIds.map { "runtime-channels/\($0).js" }
@@ -40,15 +39,11 @@ enum RuntimeChannelFallback {
         case "workbenchEnhancer":
             if isOffValue(reconciled["workbenchEnhancer"]) { return false }
             let restyleOff = isOffValue(reconciled["sidebarRestyle"])
-            let navFoldOff = isOffValue(reconciled["sidebarNavFold"])
             let scrollMode = lowerString(reconciled, "scrollBottomMotion")
             let motionMode = lowerString(reconciled, "motionLevel")
             let scrollOff = (scrollMode == "instant" || scrollMode == "off")
             let motionOff = (motionMode == "off" || motionMode == "minimal")
-            if restyleOff && navFoldOff && scrollOff && motionOff { return false }
-            return true
-        case "contextMenu":
-            if let v = reconciled["contextMenu"] { return !isOffValue(v) }
+            if restyleOff && scrollOff && motionOff { return false }
             return true
         default:
             return false
