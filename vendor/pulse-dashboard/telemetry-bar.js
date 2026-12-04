@@ -131,10 +131,14 @@
 
  function createTelemetryController(opts = {}) {
   const win = opts.win || (typeof window !== 'undefined' ? window : G), doc = opts.doc || (typeof document !== 'undefined' ? document : null);
+  const gen = (Number(win?.__agPrismTelGen || 0) || 0) + 1;
+  if (win) { try { win.__agPrismTelGen = gen; } catch {} }
   let cfg = { telemetryModule: 'auto', telemetryMetrics: 'auto', language: 'auto' };
   let latestSnap = null, destroyed = false, pollTm = 0, inflight = null, inflightCid = null, reqSeq = 0, lastCid = null;
   let unsubBus = null, mutObs = null, popQueued = false;
   const snapMap = new Map(), tuMap = new Map(), footMap = new Map(), trigMap = new Map();
+  const isStale = () => destroyed || Boolean(win && win.__agPrismTelGen && win.__agPrismTelGen !== gen);
+  const guardLive = () => { if (!isStale()) return true; if (!destroyed) destroy(); return false; };
   const mk = (t, c, x) => { const e = doc.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; };
   const capSet = (m, k, v, max) => { if (m.size >= max && !m.has(k)) m.delete(m.keys().next().value); m.set(k, v); };
   const bindEv = (el, add, ps) => { const fn = el && (add ? el.addEventListener : el.removeEventListener); if (typeof fn === 'function') for (const [e, h, c] of ps) { try { fn.call(el, e, h, c); } catch {} } };
@@ -180,7 +184,7 @@
    footMap.delete(f);
   };
   const mountFooters = () => {
-   if (destroyed || !doc || isOff() || isHome()) { for (const e of footMap.values()) if (e.host) e.host.hidden = true; return []; }
+   if (!guardLive() || !doc || isOff() || isHome()) { for (const e of footMap.values()) if (e.host) e.host.hidden = true; return []; }
    const live = doc.querySelector?.(FOOT_SEL) ? listEls(doc, FOOT_SEL).filter((f) => f && f.isConnected !== false && !f.closest?.('.agy-home') && f.hidden !== true && f.style?.display !== 'none') : [];
    const liveSet = new Set(live);
    for (const [f, e] of [...footMap.entries()]) if (!liveSet.has(f)) dropFooter(f, e);
@@ -198,7 +202,7 @@
      let ro = null;
      if (RO) {
       ro = new RO((es) => {
-       if (destroyed || isOff()) return;
+       if (!guardLive() || isOff()) return;
        const w = es?.[0]?.contentRect?.width || 0, tier = w > 0 && w < 390 ? '1 2' : w > 0 && w < 480 ? '1' : '';
        if (tier) { if (f.getAttribute?.('data-t') !== tier) f.setAttribute?.('data-t', tier); }
        else if (f.hasAttribute?.('data-t')) f.removeAttribute?.('data-t');
@@ -207,6 +211,7 @@
      }
      e = { host, btn, ro, evs }; footMap.set(f, e);
     }
+    for (const old of listEls(f, '[data-ag-prism-pulse-bar]')) if (old !== e.host) { try { old.remove(); } catch {} }
     if (f === primary) { if (e.host.id !== BAR_ID) e.host.id = BAR_ID; } else if (e.host.id === BAR_ID) e.host.removeAttribute?.('id');
     const right = Array.from(f.children || []).find((ch, i) => i > 0 && ch !== e.host && ch.id !== BAR_ID && !ch.hasAttribute?.('data-ag-prism-pulse-bar'));
     if (e.host.parentNode !== f) { if (right) f.insertBefore(e.host, right); else f.appendChild(e.host); }
@@ -279,7 +284,7 @@
   };
   const syncNativePopover = () => {
    popQueued = false;
-   if (destroyed || !doc || isOff()) return;
+   if (!guardLive() || !doc || isOff()) return;
    const found = findNativePopover(doc);
    if (!found?.popover) return;
    const { popover: pop, trigger } = found;
@@ -303,41 +308,41 @@
    if (typeof win?.requestAnimationFrame === 'function') win.requestAnimationFrame(run); else setTimeout(run, 16);
   };
   async function refresh(force = false, targetCid = null) {
-   if (destroyed || isOff()) return latestSnap;
+   if (!guardLive() || isOff()) return latestSnap;
    if (isHome() || (doc?.hidden && !force)) { schedPoll(); return latestSnap; }
    const cid = targetCid || activeConvId(win, doc);
    if (inflight && inflightCid === cid) return inflight;
    inflightCid = cid;
    const p = callRpc({ conversationId: cid, force: Boolean(force), quotaRefresh: false, includeQuota: false, selectLatest: true, includeConversations: false })
-    .then((snap) => { if (!destroyed && snap && typeof snap === 'object') { rememberSnap(cid, snap); renderBar(); schedPop(); } return latestSnap; })
-    .finally(() => { if (inflight === p) { inflight = null; inflightCid = null; } schedPoll(); });
+    .then((snap) => { if (guardLive() && snap && typeof snap === 'object') { rememberSnap(cid, snap); renderBar(); schedPop(); } return latestSnap; })
+    .finally(() => { if (inflight === p) { inflight = null; inflightCid = null; } if (!isStale()) schedPoll(); });
    inflight = p; return p;
   }
   const schedPoll = () => {
    pollTm = clrTm(pollTm);
-   if (destroyed || isOff()) return;
+   if (!guardLive() || isOff()) return;
    const fastBoot = !latestSnap && !isHome() && !doc?.hidden;
-   pollTm = setTimeout(() => { pollTm = 0; if (!destroyed && !isOff()) { if (doc?.hidden || isHome()) schedPoll(); else void refresh(false); } }, fastBoot ? 1500 : isStream() ? 3500 : 18000);
+   pollTm = setTimeout(() => { pollTm = 0; if (guardLive() && !isOff()) { if (doc?.hidden || isHome()) schedPoll(); else void refresh(false); } }, fastBoot ? 1500 : isStream() ? 3500 : 18000);
   };
   const syncTrigs = () => {
    const live = doc?.querySelector?.(TRIG_SEL) ? listEls(doc, TRIG_SEL).filter((t) => t && t.isConnected !== false) : [], liveSet = new Set(live);
    for (const [t, evs] of [...trigMap.entries()]) if (!liveSet.has(t)) { bindEv(t, false, evs); trigMap.delete(t); }
    for (const t of live) {
     if (trigMap.has(t)) continue;
-    const evs = [['click', () => { if (!destroyed && !isOff()) { resyncPop(); void refresh(false, convIdForEl(win, doc, t)); } }]];
+    const evs = [['click', () => { if (guardLive() && !isOff()) { resyncPop(); void refresh(false, convIdForEl(win, doc, t)); } }]];
     bindEv(t, true, evs); trigMap.set(t, evs);
    }
   };
   const onDom = () => {
-   if (destroyed || isOff()) return;
+   if (!guardLive() || isOff()) return;
    const cid = activeConvId(win, doc);
    if (!isHome() && ((cid && cid !== lastCid) || (!latestSnap && !inflight))) { if (cid) lastCid = cid; void refresh(false, cid); }
    renderBar(); syncTrigs();
    if (doc?.querySelector?.(`${TRIG_SEL}[aria-expanded="true"],${TRIG_SEL}[data-popup-open]`)) schedPop();
   };
-  const onVis = () => { if (!destroyed && !doc?.hidden && !isOff()) void refresh(false); };
+  const onVis = () => { if (guardLive() && !doc?.hidden && !isOff()) void refresh(false); };
   const onWinBar = (ev) => {
-   if (destroyed || isOff()) return;
+   if (!guardLive() || isOff()) return;
    const p = typeof ev?.composedPath === 'function' ? ev.composedPath() : [];
    for (const [f, e] of footMap.entries()) {
     if (e.host && (p.includes(e.host) || ev?.target === e.host || ev?.target === e.btn)) {
@@ -364,7 +369,7 @@
    clearLayAttrs(); pollTm = clrTm(pollTm);
   };
   const sync = (nextCfg) => {
-   if (destroyed) return;
+   if (!guardLive()) return;
    if (nextCfg && typeof nextCfg === 'object') cfg = { ...cfg, ...nextCfg };
    if (isOff()) { unmountUi(); return; }
    bindObs(); renderBar(); schedPop();
@@ -378,10 +383,12 @@
    bindEv(win, false, winBarEvs);
    for (const [t, evs] of [...trigMap.entries()]) bindEv(t, false, evs);
    trigMap.clear(); snapMap.clear(); tuMap.clear(); latestSnap = null;
+   if (G.__agPrismTelemetry?.destroy === destroy) { try { delete G.__agPrismTelemetry; } catch {} }
+   if (typeof window !== 'undefined' && window.__agPrismTelemetry?.destroy === destroy) { try { delete window.__agPrismTelemetry; } catch {} }
   };
 
   return {
-   sync, refresh, getLatestSnapshot: () => latestSnap, destroy,
+   sync, refresh, getLatestSnapshot: () => latestSnap, isDestroyed: () => destroyed, destroy,
    __test: { parseMetricsPref, formatCompactTokens, formatTtft, formatTps, formatPct, pickDisplayTps, pickDisplayPeakTps, readNativeContextPct, buildPopoverRows, syncNativePopover, renderBar },
   };
  }

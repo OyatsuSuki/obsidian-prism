@@ -2241,6 +2241,23 @@ test('v2.38 telemetry popover QoL: click-only toggle (zero hover popup), window-
     let interfered = false;
     trig.dispatchEvent({ type: 'click', preventDefault() { interfered = true; }, stopPropagation() { interfered = true; } });
     assert.equal(interfered, false, 'Native trigger click must never be intercepted');
+
+    // 4) Single-instance generation guard + DOM deduplication: mounting a 2nd controller without destroying the 1st self-terminates the 1st and never renders 2 bars
+    const staleEl = env.makeNode('div', { attrs: { 'data-ag-prism-pulse-bar': '1' } });
+    footer.appendChild(staleEl);
+    const ctl2 = telemetryBar.createTelemetryController({ win, doc: env.doc });
+    try {
+      ctl2.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+      await ctl2.refresh(true);
+      ctl.__test.renderBar();
+      assert.equal(ctl.isDestroyed(), true, 'Superseded older telemetry controller must auto-destroy on next tick');
+      assert.equal(footer.querySelectorAll('[data-ag-prism-pulse-bar="1"]').length, 1, 'Footer must strictly contain exactly 1 telemetry bar');
+    } finally {
+      ctl2.destroy();
+    }
+    assert.equal(ctl2.isDestroyed(), true);
+    const brSrc = fs.readFileSync(path.join(ROOT, 'src', 'channels', 'builders-runtime.cjs'), 'utf8');
+    assert.ok(brSrc.includes('!existing.isDestroyed?.()'), 'builders-runtime must never reuse a destroyed telemetry controller');
   } finally {
     ctl.destroy();
   }
