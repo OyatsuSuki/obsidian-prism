@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.1.0-oyatsu.2] - 2026-12-05
+
+> **Oyatsu 精选维护版 `v1.1.0-oyatsu.2`**：根治热重载与会话切换时底栏遥测条偶发重复渲染及已销毁实例被误复用的问题。
+
+### 修复内容
+- **根治底栏遥测条重复渲染**：在 `vendor/pulse-dashboard/telemetry-bar.js` 新增全局代际号自毁守卫（`window.__agPrismTelGen`），旧控制器实例在任意回调发现代际过期即自动清理自身监听、定时器与 DOM；同时在 `mountFooters()` 挂载时强制清除同一 `.agy-composer-footer` 中非当前实例持有的残留 `[data-ag-prism-pulse-bar]` 节点，严格保证单底栏唯一实例。
+- **杜绝热重载复用僵尸实例**：`destroy()` 主动清除自身 `window.__agPrismTelemetry` 引用并暴露 `isDestroyed()`，`src/channels/builders-runtime.cjs` 复用通道前增加 `!existing.isDestroyed?.()` 校验，避免守护进程重启交接后遥测条消失或残留。
+
 ## [1.1.0-oyatsu.1] - 2026-12-04
 
 > **Oyatsu 精选维护版 `v1.1.0-oyatsu.1`**：面向 Antigravity v2.38+ 的深度原生融合与全面瘦身版本。移除已被宿主覆盖的冗余模块与通道，重构多窗格底栏遥测条与原生双列上下文/用量弹窗，集中合入 18 个上游高价值 PR，并将前端目录与测试体系全面收敛。
