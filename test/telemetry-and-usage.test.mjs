@@ -2343,14 +2343,14 @@ test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, option
     await ctl.refresh(true);
     ctl.__test.syncNativePopover();
 
-    // 1) 3-column KPI grid + pills + cache warn tint
+    // 1) Upstream unified 3-column KPI strip (.pvl-kpis) + .pv-qtask pills + cache warn tint
     const sec = pop.querySelector('[data-ag-prism-native-telemetry="1"]');
     assert.ok(sec, 'Telemetry section mounted');
-    const kpiCards = sec.querySelectorAll('.ag-pt-kpi');
-    assert.equal(kpiCards.length, 3, 'Must render 3-column KPI cards (speed, ttft, cache)');
+    const kpiCards = sec.querySelectorAll('.pvl-kpi');
+    assert.equal(kpiCards.length, 3, 'Must render upstream 3-column KPI strip (speed, ttft, cache)');
     const cacheKpi = sec.querySelector('[data-kpi="cache"]');
     assert.equal(cacheKpi?.getAttribute('data-warn'), '2', 'Severe cache break must mark cache KPI with data-warn="2"');
-    assert.equal(sec.querySelectorAll('.ag-pt-pill').length, 2, 'Must render out/think & subagent pills');
+    assert.equal(sec.querySelectorAll('.pv-qtask').length, 2, 'Must render upstream rounded pills for out/think & subagent');
     assert.ok(env.doc.getElementById('ag-prism-tel-fusion-css'), 'Fusion style must be injected into doc');
 
     // 2) Zero-RPC quota pacing badges on native [data-testid="model-quota-panel"]
@@ -2359,16 +2359,26 @@ test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, option
     assert.ok(claudeBadge && claudeBadge.getAttribute('data-status') === 'exhaust', `Expected exhaust badge on fast-burning Claude row, got ${claudeBadge?.getAttribute('data-status')}`);
     assert.ok(claudeBadge.textContent.includes('提前耗尽'), `Expected zh-CN exhaust label, got ${claudeBadge.textContent}`);
 
-    // 3) Optional left 512K vial rail: off by default, toggles on & persists
-    assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'Vial rail must be off by default');
-    const vialTog = sec.querySelector('[data-ag-prism-vial-toggle="1"]');
-    assert.ok(vialTog && vialTog.getAttribute('aria-pressed') === 'false');
+    // 3) Upstream 512K optical glass vial rail: ON by default, toggle button stays DOM-stable across resyncs & toggles cleanly
+    const rail0 = pop.querySelector('[data-ag-prism-vial-rail="1"]');
+    assert.ok(rail0 && pop.getAttribute('data-ag-prism-vial-on') === '1', 'Vial rail must default ON matching upstream');
+    assert.ok(rail0.querySelector('canvas.pv-cv'), 'Must render optical glass vial canvas');
+    assert.equal(rail0.getAttribute('data-level'), 'warn', '72% context must show warn level');
+    assert.ok(rail0.textContent.includes('72%') && rail0.textContent.includes('368K / 512K'), `Vial must show pct & ratio, got ${rail0.textContent}`);
+
+    const vialTog = ctxPanel.querySelector('[data-ag-prism-vial-toggle="1"]');
+    assert.ok(vialTog && vialTog.getAttribute('aria-pressed') === 'true');
+    // Regression guard: repeated syncNativePopover() MUST NOT destroy/recreate toggle button!
+    ctl.__test.syncNativePopover();
+    assert.equal(ctxPanel.querySelector('[data-ag-prism-vial-toggle="1"]'), vialTog, 'Repeated syncNativePopover must preserve toggle button DOM identity');
+
+    // Click toggles off -> bar mode ('0'), click again restores vial mode ('1')
+    vialTog.click();
+    assert.equal(store.get('ag_prism_tel_vial'), '0');
+    assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'Clicking toggle must collapse vial rail');
     vialTog.click();
     assert.equal(store.get('ag_prism_tel_vial'), '1');
-    const rail = pop.querySelector('[data-ag-prism-vial-rail="1"]');
-    assert.ok(rail && pop.getAttribute('data-ag-prism-vial-on') === '1', 'Vial rail must mount on toggle');
-    assert.equal(rail.getAttribute('data-level'), 'warn', '72% context must show warn level');
-    assert.ok(rail.textContent.includes('72%') && rail.textContent.includes('368K/512K'), `Vial must show pct & ratio, got ${rail.textContent}`);
+    assert.ok(pop.querySelector('[data-ag-prism-vial-rail="1"]'), 'Clicking toggle again must reopen vial rail');
 
     // 4) >=85% /compact quick pill inside [data-testid="context-usage-panel"]
     assert.equal(ctxPanel.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'No /compact pill at 72%');
