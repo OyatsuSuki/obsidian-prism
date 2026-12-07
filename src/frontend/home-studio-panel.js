@@ -8,7 +8,7 @@
   const toNum = (v) => { const t = typeof v, n = t === 'number' || t === 'bigint' || t === 'string' ? Number(v) : 0; return isFin(n) ? n : 0; };
   const markNoTr = (e) => { if (e?.setAttribute) for (const s of 'translate=no,data-no-translate=true,data-ag-localization-skip=true,data-agy-no-translate=true,data-antigravity-zh-skip=1,data-ag-no-i18n='.split(',')) { const p = s.split('='); e.setAttribute(p[0], p[1]); } return e; };
 
-  const STUDIO_EXTRA_CSS = '.ag-cs-home-panel' + '-body{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;flex:auto;min-height:0;padding:14px;overflow:hidden auto}.' + 'ag-cs-home-panel' + '-head{flex-wrap:wrap;row-gap:8px}.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.78}.ag-cs-home-fun{cursor:pointer;user-select:none}html :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-d);}:is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-l);}';
+  const STUDIO_EXTRA_CSS = '.ag-cs-home-panel' + '-body{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;flex:auto;min-height:0;padding:14px;overflow:hidden auto}.' + 'ag-cs-home-panel' + '-head{flex-wrap:wrap;row-gap:8px}.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5)}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.78}.ag-cs-home-fun{cursor:pointer;user-select:none}html :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-d)}:is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-l)}';
 
   const pH = (s) => s.split(' ').map((p) => p.split('/').map((x) => '#' + x));
   const [P_GM, P_CL, P_GP, P_DS, P_OV] = '4F8BFF/2563EB 22D3EE/0891B2 818CF8/4F46E5 2DD4BF/0D9488 93C5FD/1E40AF|F59E0B/D97706 FB7185/E11D48 F97316/C2410C FBBF24/B45309 F43F5E/BE123C|34D399/059669 A3E635/65A30D 4ADE80/16A34A 5EEAD4/0F766E|A78BFA/7C3AED E879F9/C026D3 C084FC/9333EA F472B6/DB2777|38BDF8/0284C7 EC4899/BE185D 84CC16/4D7C0F FB923C/EA580C C4B5FD/6D28D9 FACC15/CA8A04 14B8A6/115E59 94A3B8/475569'.split('|').map(pH);
@@ -207,34 +207,32 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       return latestWs;
     };
     const inCooldown = (at, ms, now = Date.now()) => at > 0 && now >= at && now - at < ms;
-    const hasUsableQuotas = (snap) => Array.isArray(snap?.groups) && snap.groups.some((g) => g && (!usageCore?.quotaWindows || usageCore.quotaWindows(g).length > 0));
+    const hasUsableQuotas = (s) => Array.isArray(s?.groups) && s.groups.some((g) => g && (!usageCore?.quotaWindows || usageCore.quotaWindows(g).length > 0));
     const withTimeout = (fn, ms, onT) => new Promise((res) => {
-      let s = 0, t = sT(() => { try { onT?.(); } catch {} done(null); }, ms);
-      const done = (v) => { if (!s) { s = 1; cT(t); res(v); } };
-      Promise.resolve().then(fn).then((v) => done(v || null), () => done(null));
+      let s = 0, t = sT(() => { try { onT?.(); } catch {} d(null); }, ms), d = (v) => { if (!s) { s = 1; cT(t); res(v); } };
+      Promise.resolve().then(fn).then((v) => d(v || null), () => d(null));
     });
-    const callPrismMetricsBinding = (win, input) => {
-      const k = '__agPrismMetricsResolve', reqId = 8e8 + (++quotaBindingSeq), prev = win[k];
-      let cb, done;
-      const restore = () => { if (done) return; done = 1; if (win[k] === cb) { if (prev) win[k] = prev; else delete win[k]; } };
+    const callPrismMetricsBinding = (w, inp) => {
+      const k = '__agPrismMetricsResolve', id = 8e8 + (++quotaBindingSeq), prev = w[k];
+      let cb, done, rst = () => { if (!done) { done = 1; if (w[k] === cb) prev ? (w[k] = prev) : delete w[k]; } };
       return withTimeout(() => new Promise((res) => {
-        win[k] = cb = (id, p) => (id === reqId ? (restore(), res(p && typeof p === 'object' ? p : null)) : isFn(prev) && prev(id, p));
-        try { win.__agPrismMetricsCall(JSON.stringify({ id: reqId, input })); } catch { restore(); res(null); }
-      }), 10500, restore);
+        w[k] = cb = (r, p) => (r === id ? (rst(), res(p && typeof p === 'object' ? p : null)) : isFn(prev) && prev(r, p));
+        try { w.__agPrismMetricsCall(JSON.stringify({ id, input: inp })); } catch { rst(); res(null); }
+      }), 10500, rst);
     };
-
+    const isDegQ = (s) => !!(s && (s.quotaStale || s.quotaDegraded || s.degraded || s.stale));
     const refreshLiveTelemetrySnapshot = (force = false, opts = null) => {
       if (isDestroyed()) return liveQuotaSnap;
       const win = getWin(), qk = 'quotaContext', chk = (c) => (c && c !== qCtx ? clearQuota(c) : qGen);
       let gen = chk(win.__agPrismMetricsLast?.[qk]);
       if (quotaPending) return quotaPending;
-      const isLoc = curScope === 'local';
-      if (!force && ((liveQuotaSnap && inCooldown(lastQuotaFetchAt, 45000)) || (!opts?.ignoreFailCooldown && inCooldown(lastQuotaFailAt, 15000)))) return liveQuotaSnap;
+      const isLoc = curScope === 'local', isF = !!(force || opts?.forceRefresh || opts?.manual);
+      if (!isF && ((liveQuotaSnap && !isDegQ(liveQuotaSnap) && inCooldown(lastQuotaFetchAt, 45000)) || (!opts?.ignoreFailCooldown && inCooldown(lastQuotaFailAt, 15000)))) return liveQuotaSnap;
       const telOff = getDoc()?.documentElement?.getAttribute?.('data-ag-cs-telemetry') === 'off';
       const p = (async () => {
         let ok = 0;
         try {
-          const req = { conversationId: null, force: !!force, quotaRefresh: !!(opts?.quotaRefresh ?? force), selectLatest: false, includeQuota: true };
+          const req = { conversationId: null, force: isF, quotaRefresh: !!(opts?.quotaRefresh ?? isF), selectLatest: false, includeQuota: true };
           const host = win.agPulseHost, hm = isFn(host?.getMetrics) && host.getMetrics, isPH = !!host?.__prismFallback, br = isFn(win.__agPrismMetricsBridge?.getMetrics) && win.__agPrismMetricsBridge, mc = isFn(win.__agPrismMetricsCall) && win.__agPrismMetricsCall, tel = win.__agPrismTelemetry;
           let snap = null;
           const pick = (v) => { if (v?.[qk] || hasUsableQuotas(v)) snap = v; }, wt = (fn, ms) => withTimeout(fn, ms).then(pick), callHm = (ms) => wt(() => host.getMetrics(req), ms);
@@ -248,9 +246,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           }
           if (gen !== qGen || isDestroyed()) return liveQuotaSnap;
           gen = chk(snap?.[qk]);
-          if (hasUsableQuotas(snap)) { liveQuotaSnap = snap; lastQuotaFetchAt = Date.now(); lastQuotaFailAt = 0; quotaEpoch++; ok = 1; }
+          if (hasUsableQuotas(snap)) { liveQuotaSnap = snap; lastQuotaFailAt = 0; quotaEpoch++; ok = 1; lastQuotaFetchAt = isDegQ(snap) ? (lastManualRefreshAt = 0) : Date.now(); }
         } catch {}
-        finally { if (gen === qGen) { if (!ok) lastQuotaFailAt = Date.now(); quotaPending = null; if (!isDestroyed() && activeTab === 'quotas') renderHomePanel(); } }
+        finally { if (gen === qGen) { if (!ok) lastQuotaFailAt = Date.now(), lastManualRefreshAt = 0; quotaPending = null; if (!isDestroyed() && activeTab === 'quotas') renderHomePanel(); } }
         return liveQuotaSnap;
       })();
       quotaPending = p;

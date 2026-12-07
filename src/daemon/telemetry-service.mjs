@@ -1,14 +1,11 @@
 // Obsidian Prism 遥测账本汇总引擎（UsageService：轨迹摘要、子代理发现与批量增量 Rollup，无原型 Mixin，供 TelemetrySubsystem 调用）
 import path from 'node:path';
+import { lstat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
 import { discoverLocalConversations } from '../../vendor/pulse-dashboard/sidecars/panel/local-conversations.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
-import {
-  GUID_RE,
-  RPC_ROUTE_STORAGE,
-  USAGE_CACHE_MAX_SCOPES,
-  LOCAL_COLD_WAKEUP_CAP,
-} from './constants.mjs';
+import { GUID_RE, RPC_ROUTE_STORAGE, USAGE_CACHE_MAX_SCOPES, LOCAL_COLD_WAKEUP_CAP } from './constants.mjs';
 import {
   normalizeUsageScopeKey,
   resolveUsageScopeKey,
@@ -59,6 +56,33 @@ export async function fetchFullGeneratorMetadata(client, id) {
 
 export function discoverLocalAppConversations() {
   return discoverLocalConversations({ host: 'app' });
+}
+
+async function lstatSafe(targetPath, expectDir) {
+  try {
+    const stat = await lstat(targetPath);
+    return !stat.isSymbolicLink() && (expectDir ? stat.isDirectory() : stat.isFile());
+  } catch { return false; }
+}
+
+export async function hasAnyLocalConversationFile(ids, homeDir = homedir()) {
+  if (!homeDir || typeof homeDir !== 'string' || typeof ids === 'string' || typeof ids?.[Symbol.iterator] !== 'function') return false;
+  const candidates = [];
+  const seen = new Set();
+  for (const rawId of ids) {
+    const cid = typeof rawId === 'string' ? rawId.toLowerCase() : '';
+    if (!GUID_RE.test(cid) || seen.has(cid)) continue;
+    seen.add(cid);
+    candidates.push(cid);
+    if (candidates.length >= 16) break;
+  }
+  if (!candidates.length) return false;
+  const base = path.join(homeDir, '.gemini', 'antigravity');
+  const convDir = path.join(base, 'conversations');
+  if (!(await lstatSafe(base, true)) || !(await lstatSafe(convDir, true))) return false;
+  return (await Promise.all(
+    candidates.flatMap((cid) => [lstatSafe(path.join(convDir, `${cid}.pb`), false), lstatSafe(path.join(convDir, `${cid}.db`), false)])
+  )).some(Boolean);
 }
 
 export function getDiscoveredSubagents(tel, scopeKey = 'local') {
@@ -140,8 +164,43 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
       return hit.pack;
     }
   }
+  const sessions = typeof tel?._getSessions === 'function' ? tel._getSessions() : null;
+  let hasActiveBootOrHealSession = false;
+  if (
+    entry &&
+    !entry.session?.closed &&
+    (entry.sidebarHostVerified === false ||
+      entry._healing === true ||
+      entry._applyingChannels === true ||
+      Number(entry._coldBootUntilMs || 0) > now)
+  ) {
+    hasActiveBootOrHealSession = true;
+  } else if (sessions && typeof sessions.values === 'function') {
+    for (const s of sessions.values()) {
+      if (!s || s.session?.closed) continue;
+      if (
+        s.sidebarHostVerified === false ||
+        s._healing === true ||
+        s._applyingChannels === true ||
+        Number(s._coldBootUntilMs || 0) > now
+      ) {
+        hasActiveBootOrHealSession = true;
+        break;
+      }
+    }
+  }
+  if (!force && (ctx?.deferColdStart === true || hasActiveBootOrHealSession)) {
+    if (tel._backendSummariesCache instanceof Map) {
+      const staleHit = tel._backendSummariesCache.get(initialBucketKey);
+      if (staleHit && now - staleHit.at < 120000) {
+        return staleHit.pack;
+      }
+    }
+    return { list: [], byId: new Map(), rawMap: {}, deferred: true };
+  }
   try {
-    const raw = await client.call('GetAllCascadeTrajectories', {});
+    const listBody = client?.server?.mode === 'renderer-proxy' ? { maxEntries: 4096 } : {};
+    const raw = await client.call('GetAllCascadeTrajectories', listBody);
     const mapOrList = raw?.trajectorySummaries || {};
     const entries = Array.isArray(mapOrList)
       ? mapOrList.map((sum) => [sum?.cascadeId || sum?.id || '', sum])
@@ -263,6 +322,15 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
         );
         if (hasExplicitLocalHint || hasLocalFileWs) {
           entry._usageScopeVerified = true;
+        } else if (client?.server?.mode === 'renderer-proxy' && list.length > 0 && entry._usageScopeVerified !== true) {
+          // Workspace-less ("Outside of Project") local windows have no file:// URIs and strip data-ag-prism-scope;
+          // prove locality via targeted lstat of up to 16 UUIDs without enumerating local directories.
+          try {
+            const candidateIds = list.slice(0, 16).map((it) => it.id);
+            if (await hasAnyLocalConversationFile(candidateIds, tel._localConversationHomeDir || undefined)) {
+              entry._usageScopeVerified = true;
+            }
+          } catch {}
         }
       }
     } else if (entry && typeof entry === 'object') {
@@ -346,7 +414,9 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
               coldCandidates.push({ lid, mtimeSec, dbSize, knownSub });
             }
           }
-          coldCandidates.sort((a, b) => (b.mtimeSec || 0) - (a.mtimeSec || 0));
+          coldCandidates.sort(
+            (a, b) => Number(Boolean(a.knownSub)) - Number(Boolean(b.knownSub)) || (b.mtimeSec || 0) - (a.mtimeSec || 0)
+          );
           for (let i = 0; i < coldCandidates.length; i += 1) {
             const { lid, mtimeSec, dbSize, knownSub } = coldCandidates[i];
             const isDormant = i >= LOCAL_COLD_WAKEUP_CAP;

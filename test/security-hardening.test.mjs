@@ -1001,11 +1001,13 @@ test('Daemon Security 5: Privacy hardline (autoUpdate=off), quota >=60s non-bypa
     assert.equal(guard.prepare({ forceRefresh: 'true' }).body.forceRefresh, undefined);
     assert.equal(guard.prepare({ forceRefresh: true }).action, 'forward');
     qNow += 15_000;
-    assert.equal(guard.prepare({ forceRefresh: true, tag: 'x' }).downgraded, true);
+    guard.recordSuccess(null);
+    guard.recordSuccess({ response: { groups: [] } });
+    assert.equal(guard.prepare({ forceRefresh: true, tag: 'x' }).downgraded, false);
     guard.recordSuccess({ credits: 42 });
     qNow += 15_000;
     assert.deepEqual(guard.prepare({ forceRefresh: true }).result, { credits: 42 });
-    qNow += 31_000;
+    qNow += 46_000;
     assert.equal(guard.prepare({ forceRefresh: true }).body.forceRefresh, true);
 
     let dClock = 100_000;
@@ -1015,7 +1017,7 @@ test('Daemon Security 5: Privacy hardline (autoUpdate=off), quota >=60s non-bypa
       session: {
         evaluate: async (expr) => {
           sentBodies.push({ forceRefresh: /"forceRefresh"\s*:\s*true/.test(String(expr || '')) });
-          return { ok: true, data: { userStatus: { cascadeModelConfigData: { clientModelConfigs: [{ label: `q-${sentBodies.length}` }] } }, seq: sentBodies.length } };
+          return { ok: true, data: { response: { groups: [{ displayName: `q-${sentBodies.length}`, buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.9 }] }] }, seq: sentBodies.length } };
         },
       },
     }];
@@ -1038,7 +1040,7 @@ test('Daemon Security 5: Privacy hardline (autoUpdate=off), quota >=60s non-bypa
         evaluate: async (expr) => {
           if (expr.includes('"method":"GetUserStatus"')) return { ok: true, data: { userStatus: { email } } };
           sends.push(/"forceRefresh":true/.test(expr));
-          return { ok: true, data: { groups: [] } };
+          return { ok: true, data: { groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.9 }] }] } };
         },
       },
     });

@@ -3,6 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const {
   getFileSig,
   sha256Text,
@@ -11,8 +12,16 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
+const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
 const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
-const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
+const {
+  minifyJs,
+  minifySingleSource,
+  scanModulePoolCandidates,
+  applyModulePoolReplacements,
+} = require('../compiler/js-string-pool.cjs');
+const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
 function createStudioChannelBuilders({ rootDir, readConfig, bundleCache }) {
@@ -250,26 +259,38 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
             'const getStoreApi = () => G.__agPrismHomeStorage || null;'
           )
         );
-        const rawWrapped = `'use strict';return (() => {
-          const R = (ok, status, x) => ({ ok, status, ...x });
-          const W = window, G = globalThis, D = document, T = (f) => { try { f(); } catch {} }, K = '__agPrismHomeStudioPanel', L = '__agHomeStudioPanel';
-          let sf = 1;
-          try { sf = W.self !== W.top; } catch {}
-          if (sf) return R(false, 'skipped-subframe');
-          if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/i.test(String(W.location?.href || ''))) return R(false, 'skipped-non-host');
-          const a = W.__agPrism || W.__agClaudeStyle, getM = () => G[K] || W[K] || G[L] || W[L], syncA = () => T(() => (a?.syncHomeStudio || a?.sync)?.call(a)), lc = a?.getState?.()?.cfg;
-          if (lc && typeof lc === 'object' && (lc.homeLayout || lc.homeMode || 'studio') !== 'studio') {
-            T(() => { const p = '.ag-cs-home-'; a?.detachHomeStudio?.(); D.getElementById?.('ag-prism-studio-v101-css')?.remove?.(); D.querySelectorAll?.(p + 'panel-seat,' + p + 'panel')?.forEach?.((n) => n.remove()); D.documentElement?.removeAttribute?.('data-ag-prism-scope'); for (const o of [W, G]) { delete o[K]; delete o[L]; delete o.__agPrismHomeStorage; } });
-            return R(true, 'off', { skippedByLiveCfg: true });
+        const combinedParts = parts.join('\n;\n').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '\n');
+        let packedParts = '';
+        try {
+          const tokens = mangleSafeLocals(tokenizeJs(combinedParts));
+          const occurrences = scanModulePoolCandidates(tokens, true);
+          const selected = [];
+          for (const [strVal, list] of occurrences.entries()) {
+            const valBytes = Buffer.byteLength(strVal, 'utf8');
+            const totalOrig = list.reduce((s, x) => s + x.origBytes, 0);
+            const hasStrLit = list.some((x) => x.kind === 'str');
+            if ((list.length >= 2 && totalOrig > valBytes * 0.35 + 4 + list.length * 2) || (hasStrLit && valBytes >= 8)) {
+              selected.push({ strVal, list, totalOrig });
+            }
           }
-          if (getM()?.__prismCodeHash === targetHash) { syncA(); return { ok: true, reused: true, codeHash: targetHash }; }
-          T(() => a?.detachHomeStudio?.());
-          ${parts.join('\n;\n')};
-          T(() => { const m = getM(); if (m && typeof m === 'object') { m.__prismCodeHash = targetHash; W[K] = G[K] = W[L] = G[L] = m; } });
-          syncA();
-          return R(true, 'mounted', { codeHash: targetHash });
-        })()`;
-        const minRuntime = minifySingleSource(rawWrapped);
+          if (selected.length > 0) {
+            selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
+            const candidate = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
+              const varNames = activeItems.map((x) => x.varName);
+              const joined = activeItems.map((x) => x.strVal).join('\x7f');
+              const poolExpr = packDeflateBase91Expr(joined, { lzThreshold: 760, sharedGlobal: true });
+              return `{const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${bodyCode}}`;
+            });
+            if (candidate) {
+              new vm.Script(candidate, { filename: 'home-studio-bundle.js' });
+              packedParts = candidate;
+            }
+          }
+        } catch {}
+        const wrapRaw = (body) => `'use strict';return(()=>{const R=(ok,status,x)=>({ok,status,...x}),W=window,G=globalThis,D=document,T=f=>{try{f()}catch{}},K='__agPrismHomeStudioPanel',L='__agHomeStudioPanel';let sf=1;try{sf=W.self!==W.top}catch{}if(sf)return R(!1,'skipped-subframe');if(/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/i.test(String(W.location?.href||'')))return R(!1,'skipped-non-host');const a=W.__agPrism||W.__agClaudeStyle,M=()=>G[K]||W[K]||G[L]||W[L],S=()=>T(()=>(a?.syncHomeStudio||a?.sync)?.call(a)),lc=a?.getState?.()?.cfg;if(lc&&typeof lc==='object'&&(lc.homeLayout||lc.homeMode||'studio')!=='studio'){T(()=>{const p='.ag-cs-home-';a?.detachHomeStudio?.();D.getElementById?.('ag-prism-studio-v101-css')?.remove?.();D.querySelectorAll?.(p+'panel-seat,'+p+'panel')?.forEach?.(n=>n.remove());D.documentElement?.removeAttribute?.('data-ag-prism-scope');for(const o of[W,G]){delete o[K];delete o[L];delete o.__agPrismHomeStorage}});return R(!0,'off',{skippedByLiveCfg:!0})}if(M()?.__prismCodeHash===targetHash){S();return{ok:!0,reused:!0,codeHash:targetHash}}T(()=>a?.detachHomeStudio?.());${body};T(()=>{const m=M();if(m&&typeof m==='object'){m.__prismCodeHash=targetHash;W[K]=G[K]=W[L]=G[L]=m}});S();return R(!0,'mounted',{codeHash:targetHash})})()`;
+        const baseline = minifySingleSource(wrapRaw(combinedParts));
+        const pooledMin = packedParts ? minifyJs(wrapRaw(packedParts)) : '';
+        const minRuntime = pooledMin && Buffer.byteLength(pooledMin, 'utf8') < Buffer.byteLength(baseline, 'utf8') ? pooledMin : baseline;
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },

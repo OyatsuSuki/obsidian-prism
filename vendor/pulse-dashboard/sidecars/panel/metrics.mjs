@@ -1,8 +1,8 @@
 // Upstream: ATtacK030130/antigrative-dashboard v0.9.1 (MIT License — Copyright (c) 2026 AG Pulse contributors)
 // Integrated & adapted for Obsidian Prism under GPL-3.0-only compatibility terms.
 // Pure transforms. No credentials, prompts, or message text enter the public result.
-import { contextMetrics } from './context.mjs';
 import { classifyRates, RATE_VERSION, RATE_REASONS } from './rate-quality.mjs';
+import { firstValidIso, resolveContextMetrics, safeNonNegInt } from './context-resolver.mjs';
 export function seconds(value) {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
   if (typeof value === 'string' && /^\d+(?:\.\d+)?s$/.test(value)) {
@@ -36,7 +36,7 @@ export function canonicalModelBase(raw) {
     const idx = s.indexOf('--');
     if (idx > 0) s = s.slice(idx + 2);
   }
-  const suffixRe = /(?:\s*\[(?:1m|200k|512k|1m-context|200k-context)\]|\s*\((?:extra[\s_-]*high|x?high|medium|med|low|minimal|max)\)|[-_\s]+(?:extra[\s_-]*high|x?high|medium|med|low|minimal|max))$/i;
+  const suffixRe = /(?:\s*\[\s*\d+(?:\.\d+)?\s*[km](?:-context)?\s*\]|\s*\((?:extra[\s_-]*high|x?high|medium|med|low|minimal|max)\)|[-_\s]+(?:extra[\s_-]*high|x?high|medium|med|low|minimal|max))$/i;
   let prev;
   do {
     prev = s;
@@ -45,6 +45,8 @@ export function canonicalModelBase(raw) {
   return s.replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+// Single source of truth for proto3 JSON zero-input omission: when cacheRead/cacheWrite
+// is explicitly present and valid, an omitted inputTokens scalar means 0 uncached tokens.
 export function resolveInputTokens(usage) {
   if (!usage || typeof usage !== 'object') return null;
   if (usage.inputTokens !== undefined) return tokenCount(usage.inputTokens);
@@ -90,347 +92,13 @@ function unionSeconds(intervals) {
   return total / 1000;
 }
 
-function safeNonNegInt(value) {
-  if (value === undefined || value === null || value === '' || typeof value === 'boolean') return null;
-  const n = Number(value);
-  return Number.isSafeInteger(n) && n >= 0 ? n : null;
-}
-
-function firstValidIso(...values) {
-  for (const v of values) {
-    if (typeof v === 'string' && Number.isFinite(Date.parse(v))) {
-      return new Date(v).toISOString();
-    }
-  }
-  return null;
-}
-
-function estimateTextFieldTokens(val) {
-  if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
-  if (typeof val === 'bigint') {
-    const n = Number(val);
-    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
-  }
-  if (val && typeof val === 'object' && typeof val.tokens === 'number' && Number.isFinite(val.tokens) && val.tokens > 0) {
-    return Math.round(val.tokens);
-  }
-  if (typeof val !== 'string' || !val) return 0;
-  let nonAscii = 0;
-  for (let i = 0; i < val.length; i++) if (val.charCodeAt(i) > 127) nonAscii++;
-  return Math.ceil((val.length - nonAscii) / 4 + nonAscii / 1.5);
-}
-
-function isStepInProgress(status) {
-  if (status === undefined || status === null) return false;
-  if (typeof status === 'number' || typeof status === 'bigint') {
-    const n = Number(status);
-    return n === 1 || n === 2 || n === 8 || n === 9 || n === 11;
-  }
-  return /PENDING|RUNNING|GENERATING|WAITING|QUEUED/i.test(String(status));
-}
-
-function isStepFailedOrCanceled(status) {
-  if (status === undefined || status === null) return false;
-  if (typeof status === 'number' || typeof status === 'bigint') {
-    const n = Number(status);
-    return n === 4 || n === 5 || n === 6 || n === 7 || n === 12;
-  }
-  return /INVALID|CLEARED|CANCEL|ERROR|INTERRUPT/i.test(String(status));
-}
-
-function extractCheckpointPayload(step) {
-  if (!step || typeof step !== 'object') return null;
-  const typeStr = String(step.type || '');
-  const stepCase = step.stepCase || step.step?.case || '';
-  const hasCpObj = step.checkpoint && typeof step.checkpoint === 'object';
-  if (!/CHECKPOINT|COMPACT/i.test(typeStr) && stepCase !== 'checkpoint' && !hasCpObj) return null;
-  return (hasCpObj ? step.checkpoint : null) || (stepCase === 'checkpoint' && step.step?.value && typeof step.step.value === 'object' ? step.step.value : null) || {};
-}
-
-function findPostChatCompaction(response, trajectory, steps, lastChatInfo, lastActiveAt) {
-  const totalSteps = Number(steps?.length) || 0;
-  let latestCp = null;
-  if (totalSteps > 0) {
-    const lowerBound =
-      lastChatInfo?.anchorStepIndex !== null && lastChatInfo?.anchorStepIndex !== undefined
-        ? Math.max(0, lastChatInfo.anchorStepIndex)
-        : Math.max(0, totalSteps - 64);
-    for (let i = totalSteps - 1; i >= lowerBound; i--) {
-      const step = steps[i];
-      const cp = extractCheckpointPayload(step);
-      if (!cp) continue;
-      if (cp.intentOnly === true) continue;
-      if (cp.modelSummarizationFailed === true && cp.usedFallbackSummary !== true) continue;
-      if (isStepInProgress(step.status) || isStepFailedOrCanceled(step.status)) continue;
-      const cpTimeIso = firstValidIso(step.metadata?.completedAt, step.metadata?.startedAt, step.metadata?.createdAt);
-      const cpMs = cpTimeIso ? Date.parse(cpTimeIso) : NaN;
-      const cpIdx = safeNonNegInt(cp.checkpointIndex);
-      let isAfter = false;
-      const hasStrongAnchor = lastChatInfo && lastChatInfo.maxStepIndex !== null;
-      const hasBothTimes = Boolean(lastChatInfo && Number.isFinite(cpMs) && Number.isFinite(lastChatInfo.createdMs));
-      if (!lastChatInfo) {
-        isAfter = true;
-      } else if (hasStrongAnchor) {
-        if (i > lastChatInfo.maxStepIndex) isAfter = true;
-        else if (i === lastChatInfo.maxStepIndex) {
-          isAfter =
-            (cpIdx !== null && lastChatInfo.checkpointIndex !== null && lastChatInfo.checkpointIndex > 0 && cpIdx > lastChatInfo.checkpointIndex) ||
-            (hasBothTimes && cpMs > lastChatInfo.createdMs);
-        }
-      } else if (hasBothTimes && cpMs < lastChatInfo.createdMs) {
-        // 无强 stepIndices 锚点时，若 checkpoint 时间早于最新 chat 请求时间则严格否决，避免旧压缩误清高水位
-        isAfter = false;
-      } else if (lastChatInfo.anchorStepIndex !== null) {
-        if (i > lastChatInfo.anchorStepIndex) isAfter = true;
-        else if (i === lastChatInfo.anchorStepIndex) {
-          isAfter =
-            (cpIdx !== null && lastChatInfo.checkpointIndex !== null && lastChatInfo.checkpointIndex > 0 && cpIdx > lastChatInfo.checkpointIndex) ||
-            (hasBothTimes && cpMs > lastChatInfo.createdMs);
-        }
-      } else if (cpIdx !== null && lastChatInfo.checkpointIndex !== null && lastChatInfo.checkpointIndex > 0 && cpIdx > lastChatInfo.checkpointIndex) {
-        isAfter = true;
-      } else if (hasBothTimes) {
-        isAfter = cpMs > lastChatInfo.createdMs;
-      } else if (lastChatInfo.checkpointIndex !== null && lastChatInfo.checkpointIndex > 0 && cpIdx !== null && cpIdx <= lastChatInfo.checkpointIndex) {
-        isAfter = false;
-      } else if (i >= totalSteps - 3) {
-        isAfter = true;
-      }
-      if (isAfter) {
-        latestCp = { stepIndex: i, checkpoint: cp, timeIso: cpTimeIso, ms: cpMs };
-        break;
-      }
-    }
-  }
-
-  const rawIndices =
-    response?.compactedAtStepIndices ??
-    response?.compactionInfo?.compactedAtStepIndices ??
-    trajectory?.compactedAtStepIndices ??
-    trajectory?.compactionInfo?.compactedAtStepIndices;
-  let maxCompactedIdx = null;
-  if (Array.isArray(rawIndices)) {
-    for (const v of rawIndices) {
-      const n = safeNonNegInt(v);
-      if (n !== null && (maxCompactedIdx === null || n > maxCompactedIdx)) maxCompactedIdx = n;
-    }
-  }
-
-  if (maxCompactedIdx !== null) {
-    const stepAt = maxCompactedIdx < totalSteps ? steps[maxCompactedIdx] : null;
-    const stepTimeIso = firstValidIso(stepAt?.metadata?.completedAt, stepAt?.metadata?.startedAt, stepAt?.metadata?.createdAt, lastActiveAt);
-    const stepMs = stepTimeIso ? Date.parse(stepTimeIso) : NaN;
-    let idxAfter = false;
-    const hasStrongAnchor = lastChatInfo && lastChatInfo.maxStepIndex !== null;
-    const hasBothTimes = Boolean(lastChatInfo && Number.isFinite(stepMs) && Number.isFinite(lastChatInfo.createdMs));
-    if (!lastChatInfo) {
-      idxAfter = true;
-    } else if (hasStrongAnchor) {
-      idxAfter = maxCompactedIdx > lastChatInfo.maxStepIndex;
-    } else if (hasBothTimes && stepMs < lastChatInfo.createdMs) {
-      idxAfter = false;
-    } else if (lastChatInfo.anchorStepIndex !== null) {
-      idxAfter = maxCompactedIdx > lastChatInfo.anchorStepIndex;
-    } else if (hasBothTimes) {
-      idxAfter = stepMs > lastChatInfo.createdMs;
-    } else if (maxCompactedIdx >= Math.max(0, totalSteps - 3)) {
-      idxAfter = true;
-    }
-    if (idxAfter && (!latestCp || maxCompactedIdx > latestCp.stepIndex)) {
-      return {
-        stepIndex: maxCompactedIdx,
-        checkpoint: extractCheckpointPayload(stepAt),
-        timeIso: stepTimeIso,
-        ms: stepMs,
-        fromIndices: true,
-      };
-    }
-  }
-
-  return latestCp;
-}
-
-function estimatePostCompactionTokens(compaction, totalSteps, prevUsed, maxTokens) {
-  const cp = compaction?.checkpoint || {};
-  const explicitSum = safeNonNegInt(cp.summaryTokens);
-  const summaryTokens =
-    explicitSum !== null && explicitSum > 0
-      ? explicitSum
-      : estimateTextFieldTokens(cp.userIntent) +
-        estimateTextFieldTokens(cp.sessionSummary) +
-        estimateTextFieldTokens(cp.codeChangeSummary) +
-        estimateTextFieldTokens(cp.memorySummary);
-  const trailingSteps =
-    Number.isSafeInteger(compaction?.stepIndex) && totalSteps > compaction.stepIndex + 1
-      ? totalSteps - 1 - compaction.stepIndex
-      : 0;
-  const trailingTokens = Math.min(trailingSteps, 32) * 300;
-  const maxCap = maxTokens > 0 ? maxTokens : 512000;
-  let baseOverhead = Math.min(16000, Math.max(4000, Math.round(maxCap * 0.025)));
-  if (prevUsed !== null && prevUsed > 0) {
-    baseOverhead = Math.min(baseOverhead, Math.floor(prevUsed * 0.5));
-  }
-  let est =
-    summaryTokens > 0
-      ? baseOverhead + summaryTokens + trailingTokens
-      : Math.max(4000, Math.round(maxCap * 0.04)) + trailingTokens;
-  if (prevUsed !== null && prevUsed > 0) {
-    const ceiling = Math.min(Math.max(1000, Math.floor(prevUsed * 0.35)), Math.floor(maxCap * 0.35));
-    est = Math.min(est, ceiling);
-  }
-  if (maxTokens > 0) est = Math.min(est, maxTokens);
-  return Math.max(0, Math.round(est));
-}
-
-function chatUsageContextTokens(chat) {
-  const usage = chat?.usage;
-  if (!usage || typeof usage !== 'object') return null;
-  const input = tokenCount(usage.inputTokens);
-  const read = tokenCount(usage.cacheReadTokens);
-  const write = tokenCount(usage.cacheWriteTokens);
-  if (input === null && read === null && write === null) return null;
-  const output = tokenCount(usage.outputTokens);
-  const visible = tokenCount(usage.responseOutputTokens);
-  const thinking = tokenCount(usage.thinkingOutputTokens);
-  const nonThinkingOutput = visible ?? (output !== null && thinking !== null ? Math.max(0, output - thinking) : output);
-  const total = (input ?? 0) + (read ?? 0) + (write ?? 0) + (nonThinkingOutput ?? 0);
-  return Number.isSafeInteger(total) && total >= 0 ? total : null;
-}
-
-function resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastChatWithCw, lastActiveAt) {
-  const lastChat = lastChatInfo?.chat || null;
-  const lastChatCw = lastChat?.chatStartMetadata?.contextWindowMetadata || null;
-  const fallbackMax =
-    tokenCount(lastChatCw?.maxContextTokens) ||
-    tokenCount(lastChatWithCw?.chat?.chatStartMetadata?.contextWindowMetadata?.maxContextTokens) ||
-    null;
-  const model =
-    lastChat?.modelDisplayName ||
-    lastChat?.responseModel ||
-    String(lastChat?.model || '') ||
-    lastChatWithCw?.chat?.modelDisplayName ||
-    lastChatWithCw?.chat?.responseModel ||
-    '';
-
-  const latestCompaction = findPostChatCompaction(response, trajectory, steps, lastChatInfo, lastActiveAt);
-  // 防非主对话请求污染：仅采纳携带 contextWindowMetadata 且非纯 CHECKPOINT 的主请求 usage；
-  // 缺失 contextWindowMetadata 时仅回退至绑定 PLANNER_RESPONSE 的记录。
-  const usageChat =
-    lastChatInfo && !lastChatInfo.isCheckpointOnly && (lastChatInfo.hasCw || lastChatInfo.hasPlanner)
-      ? lastChatInfo.chat
-      : (lastChatWithCw && !lastChatWithCw.isCheckpointOnly ? lastChatWithCw.chat : null);
-  const rawUsageTokens = chatUsageContextTokens(usageChat);
-  const capUsage = (limit) => {
-    if (rawUsageTokens === null) return null;
-    return limit > 0 ? Math.min(rawUsageTokens, limit) : rawUsageTokens;
-  };
-
-  // 1) Host-reported live ContextWindowUsage (Antigravity v2.34+ AgentState.contextWindowUsage)
-  const rawCwu = response?.contextWindowUsage || trajectory?.contextWindowUsage || null;
-  const cwuUsed = rawCwu && typeof rawCwu === 'object' ? tokenCount(rawCwu.estimatedTokensUsed) : null;
-  if (cwuUsed !== null) {
-    const cwuMax = tokenCount(rawCwu.maxContextTokens) || fallbackMax;
-    const cwuGmIdx = safeNonNegInt(rawCwu.generatorMetadataIndex);
-    const cwuLastStepIdx = safeNonNegInt(rawCwu.lastStepIndex);
-    const cwuAfterCompact = rawCwu.estimatedAfterCompaction === true;
-    const chatNewerByGm = lastChatInfo && cwuGmIdx !== null && lastChatInfo.index !== null && lastChatInfo.index > cwuGmIdx;
-    const chatNewerByStep =
-      lastChatInfo &&
-      lastChatInfo.anchorStepIndex !== null &&
-      cwuLastStepIdx !== null &&
-      lastChatInfo.anchorStepIndex > cwuLastStepIdx;
-    const chatStrictlyNewer = Boolean(chatNewerByGm || chatNewerByStep);
-    const prevChatUsed = tokenCount(lastChatCw?.estimatedTokensUsed);
-    const lastChatHasCw = prevChatUsed !== null;
-    const cwuNewerStep =
-      lastChatInfo &&
-      lastChatInfo.anchorStepIndex !== null &&
-      cwuLastStepIdx !== null &&
-      cwuLastStepIdx > lastChatInfo.anchorStepIndex;
-    const cwuSharpDrop = Boolean(
-      prevChatUsed !== null &&
-      prevChatUsed >= 20000 &&
-      cwuUsed < prevChatUsed * 0.65 &&
-      prevChatUsed - cwuUsed >= 10000
-    );
-
-    if (!chatStrictlyNewer && (cwuAfterCompact || !lastChatHasCw || latestCompaction !== null || cwuNewerStep || cwuSharpDrop)) {
-      const isCompacted = cwuAfterCompact || Boolean(latestCompaction) || cwuSharpDrop;
-      const calibratedUsage = !isCompacted ? capUsage(cwuMax) : null;
-      const used = calibratedUsage !== null ? Math.max(cwuUsed, calibratedUsage) : cwuUsed;
-      return contextMetrics(
-        { estimatedTokensUsed: used, maxContextTokens: cwuMax },
-        {
-          model,
-          sampledAt: latestCompaction?.timeIso || lastActiveAt || lastChatInfo?.createdAt || null,
-          compacted: isCompacted,
-          estimatedAfterCompaction: isCompacted,
-          source: 'Antigravity context window usage',
-        }
-      );
-    }
-  }
-
-  // 2) Post-compaction fallback when a completed non-intentOnly checkpoint / compactedAtStepIndices is newer than lastChat
-  if (latestCompaction) {
-    const cpCw = latestCompaction.checkpoint?.contextWindowMetadata;
-    const cpCwUsed = cpCw && typeof cpCw === 'object' ? tokenCount(cpCw.estimatedTokensUsed) : null;
-    const cpCwMax = (cpCw && typeof cpCw === 'object' ? tokenCount(cpCw.maxContextTokens) : null) || fallbackMax;
-    if (cpCwUsed !== null) {
-      return contextMetrics(
-        { estimatedTokensUsed: cpCwUsed, maxContextTokens: cpCwMax },
-        {
-          model,
-          sampledAt: latestCompaction.timeIso || lastActiveAt || lastChatInfo?.createdAt || null,
-          compacted: true,
-          estimatedAfterCompaction: true,
-          source: 'Antigravity context window usage',
-        }
-      );
-    }
-    const prevUsed = tokenCount(lastChatCw?.estimatedTokensUsed);
-    if (prevUsed !== null || fallbackMax !== null) {
-      const est = estimatePostCompactionTokens(latestCompaction, Number(steps?.length) || 0, prevUsed, fallbackMax);
-      return contextMetrics(
-        { estimatedTokensUsed: est, maxContextTokens: fallbackMax },
-        {
-          model,
-          sampledAt: latestCompaction.timeIso || lastActiveAt || lastChatInfo?.createdAt || null,
-          compacted: true,
-          estimatedAfterCompaction: true,
-          source: 'Antigravity post-compaction estimate',
-        }
-      );
-    }
-  }
-
-  // 3) Default: latest chatModel's chatStartMetadata.contextWindowMetadata (calibrated with real multimodal usage)
-  const cwUsed = tokenCount(lastChatCw?.estimatedTokensUsed);
-  const cwMax = tokenCount(lastChatCw?.maxContextTokens) || fallbackMax;
-  const calibratedUsage = capUsage(cwMax);
-  if (cwUsed !== null || (calibratedUsage !== null && cwMax !== null)) {
-    const finalUsed =
-      cwUsed !== null && calibratedUsage !== null
-        ? Math.max(cwUsed, calibratedUsage)
-        : (cwUsed ?? calibratedUsage);
-    return contextMetrics(
-      { estimatedTokensUsed: finalUsed, maxContextTokens: cwMax },
-      { model, sampledAt: lastChatInfo?.createdAt || null }
-    );
-  }
-  return contextMetrics(lastChatCw, {
-    model,
-    sampledAt: lastChatInfo?.createdAt || null,
-  });
-}
-
 export function trajectoryMetrics(response, storage = null) {
   const trajectory = response.trajectory || {};
   const generators = trajectory.generatorMetadata || [];
   const samples = storage?.samples || [], ids = storage?.ids || new Map();
   const steps = trajectory.steps || [];
   const counts = { input: 0, output: 0, responseOutput: 0, thinkingOutput: 0, cacheRead: 0, cacheWrite: 0 };
-  let modelSeconds = 0, ttftSeconds = 0, ttftSamples = 0, latestTtftSeconds = null, missingTiming = 0;
+  let modelSeconds = 0, ttftSeconds = 0, ttftSamples = 0, missingTiming = 0;
   const cache = { inputTokens:0, cachedTokens:0, cacheWriteTokens:0, uncachedTokens:0, outputTokens:0, measuredRequests:0, missingRequests:0 };
   // Token availability is independent of cache-ratio availability. In particular,
   // a historical request may retain output usage but lack normalized input data.
@@ -438,7 +106,7 @@ export function trajectoryMetrics(response, storage = null) {
     measuredRequests:0, inputRequests:0, outputRequests:0, missingInputRequests:0, missingOutputRequests:0,
     uncachedRequests:0, cachedRequests:0, cacheWriteRequests:0 };
   let lastChatInfo = null, lastChatWithCw = null;
-  let activeModel = null, prevCache = null, latestCache = null, cacheBreakCount = 0;
+  let activeModel = null, latestTtftSeconds = null, prevCache = null, latestCache = null, cacheBreakCount = 0;
   for (const [index, generator] of generators.entries()) {
     const chat = generator?.chatModel;
     let isCheckpointOnly = false;
@@ -457,27 +125,34 @@ export function trajectoryMetrics(response, storage = null) {
             Boolean(s.checkpoint && typeof s.checkpoint === 'object')
         );
       const hasPlanner = genStepObjs.some(s => /PLANNER_RESPONSE/.test(String(s.type || '')));
-      const hasCw = Boolean(chat.chatStartMetadata?.contextWindowMetadata && typeof chat.chatStartMetadata.contextWindowMetadata === 'object');
-      const startStepIndex = safeNonNegInt(chat.chatStartMetadata?.startStepIndex);
-      const checkpointIndex = safeNonNegInt(chat.chatStartMetadata?.checkpointIndex);
-      const createdAt = firstValidIso(chat.chatStartMetadata?.createdAt);
-      const createdMs = createdAt ? Date.parse(createdAt) : NaN;
-      lastChatInfo = {
-        index,
-        chat,
-        maxStepIndex,
-        startStepIndex,
-        // proto3 未设置标量常序列化为 0，仅在 startStepIndex > 0 时作为弱回退锚点，避免将 0 误判为有效步序锚点
-        anchorStepIndex: maxStepIndex !== null ? maxStepIndex : (startStepIndex !== null && startStepIndex > 0 ? startStepIndex : null),
-        checkpointIndex,
-        createdAt,
-        createdMs,
-        isCheckpointOnly,
-        hasPlanner,
-        hasCw,
-      };
-      if (hasCw && !isCheckpointOnly) {
-        lastChatWithCw = lastChatInfo;
+      const rawCw = chat.chatStartMetadata?.contextWindowMetadata;
+      const hasCw = Boolean(
+        rawCw &&
+        typeof rawCw === 'object' &&
+        (tokenCount(rawCw.estimatedTokensUsed) !== null || (tokenCount(rawCw.maxContextTokens) ?? 0) > 0)
+      );
+      if (!isCheckpointOnly) {
+        const startStepIndex = safeNonNegInt(chat.chatStartMetadata?.startStepIndex);
+        const checkpointIndex = safeNonNegInt(chat.chatStartMetadata?.checkpointIndex);
+        const createdAt = firstValidIso(chat.chatStartMetadata?.createdAt);
+        const createdMs = createdAt ? Date.parse(createdAt) : NaN;
+        lastChatInfo = {
+          index,
+          chat,
+          maxStepIndex,
+          startStepIndex,
+          // proto3 未设置标量常序列化为 0，仅在 startStepIndex > 0 时作为弱回退锚点，避免将 0 误判为有效步序锚点
+          anchorStepIndex: maxStepIndex !== null ? maxStepIndex : (startStepIndex !== null && startStepIndex > 0 ? startStepIndex : null),
+          checkpointIndex,
+          createdAt,
+          createdMs,
+          isCheckpointOnly,
+          hasPlanner,
+          hasCw,
+        };
+        if (hasCw) {
+          lastChatWithCw = lastChatInfo;
+        }
       }
     }
     if (!chat?.usage) continue;
@@ -502,13 +177,21 @@ export function trajectoryMetrics(response, storage = null) {
       cache.measuredRequests++;
       if (cached.inputTokens > 0 && !isCheckpointOnly) {
         const stepHit = cached.cachedTokens / cached.inputTokens;
+        // Require actual prefix cache shrinkage on relative hit-rate drops so large
+        // uncached tool outputs / attachments with intact prefix cache never false-alarm.
         const isBreak = Boolean(
           prevCache &&
           ((prevCache.hitRate >= 0.5 && stepHit <= prevCache.hitRate - 0.25 && cached.cachedTokens < prevCache.cachedTokens * 0.9) ||
             (prevCache.cachedTokens >= 20000 && cached.cachedTokens === 0))
         );
         if (isBreak) cacheBreakCount++;
-        latestCache = { hitRate: stepHit, inputTokens: cached.inputTokens, cachedTokens: cached.cachedTokens, cacheWriteTokens: cached.cacheWriteTokens, isBreak };
+        latestCache = {
+          hitRate: stepHit,
+          inputTokens: cached.inputTokens,
+          cachedTokens: cached.cachedTokens,
+          cacheWriteTokens: cached.cacheWriteTokens,
+          isBreak,
+        };
         prevCache = latestCache;
       }
     } else cache.missingRequests++;
@@ -533,6 +216,7 @@ export function trajectoryMetrics(response, storage = null) {
     const thinking = tokenCount(usage.thinkingOutputTokens);
     // Antigravity streamingDuration spans both thinking and visible response
     // generation (TTFT ends at first streamed token, Corr(stream, output) > 0.98).
+    // Use total outputTokens for true decode TPS while retaining responseTokens separately.
     const responseTokens = visible ?? (output !== null && thinking !== null ? Math.max(0, output - thinking) : output);
     const decodeTokens = output ?? responseTokens;
     const duration = seconds(chat.streamingDuration);
@@ -543,7 +227,11 @@ export function trajectoryMetrics(response, storage = null) {
     counts.thinkingOutput += thinking ?? 0;
     counts.cacheRead += read ?? 0;
     counts.cacheWrite += write ?? 0;
-    if (ttft !== null) { ttftSeconds += ttft; ttftSamples++; if (!isCheckpointOnly) latestTtftSeconds = ttft; }
+    if (ttft !== null) {
+      ttftSeconds += ttft;
+      ttftSamples++;
+      if (!isCheckpointOnly) latestTtftSeconds = ttft;
+    }
     modelSeconds += (ttft ?? 0) + (duration ?? 0);
     const reasons = [];
     if (['outputTokens','responseOutputTokens','thinkingOutputTokens'].some(key=>usage[key] !== undefined && tokenCount(usage[key]) === null) ||
@@ -574,7 +262,7 @@ export function trajectoryMetrics(response, storage = null) {
   const timingReasons = Object.fromEntries(RATE_REASONS.map(reason=>[reason,0]));
   const pushRing = (ring, item) => { if (ring.length === 5) ring.shift(); ring.push(item); };
   const activeBase = canonicalModelBase(activeModel || lastChatInfo?.chat?.modelDisplayName || lastChatInfo?.chat?.responseModel || '');
-  const winModelRep = [], winModelAll = [], winAnyRep = [], winAnyAll = [], accepted = [];
+  const winModelRep = [], winModelAll = [], winAnyRep = [], winAnyAll = [];
   let acceptedCount = 0, excludedTiming = 0, rateWarnings = 0, streamingSeconds = 0, sampledTokens = 0;
   let responseStreamingSeconds = 0, sampledResponseTokens = 0, peakTps = null;
   let allSamplesCount = 0, accAllTotal = true, accAllResponse = true, allTotal = true, allResponse = true;
@@ -591,7 +279,6 @@ export function trajectoryMetrics(response, storage = null) {
     if (s.status === 'missing' && tok > 0) missingTiming++;
     else if (s.status === 'unreliable') excludedTiming++;
     else if (s.status === 'ok') {
-      accepted.push(s);
       acceptedCount++;
       if (s.duration < 1 || s.outlier) rateWarnings++;
       if (s.basis !== 'total-output') accAllTotal = false;
@@ -625,7 +312,7 @@ export function trajectoryMetrics(response, storage = null) {
   const responseTps = responseStreamingSeconds > 0 ? sampledResponseTokens / responseStreamingSeconds : null;
   const latestSample = latestNonComp || latest;
   const medOf = (a) => { const s = [...a].sort((x, y) => x - y), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  const sCand = accepted.filter((s) => !s.outlier && !s.isCompaction && s.duration >= 1 && (s.decodeTokens ?? s.responseTokens ?? 0) >= 30 && typeof s.tps === 'number' && Number.isFinite(s.tps) && s.tps > 0);
+  const sCand = samples.filter((s) => s.status === 'ok' && !s.outlier && !s.isCompaction && s.duration >= 1 && (s.decodeTokens ?? s.responseTokens ?? 0) >= 30 && typeof s.tps === 'number' && Number.isFinite(s.tps) && s.tps > 0);
   let sCap = 360;
   if (sCand.length >= 3) {
     const r = sCand.map((s) => s.tps), m = medOf(r), mad = medOf(r.map((v) => Math.abs(v - m)));
@@ -647,7 +334,7 @@ export function trajectoryMetrics(response, storage = null) {
   const recentSustainedTps = rSec > 0 ? rTail.reduce((a, s) => a + (s.decodeTokens ?? s.responseTokens ?? 0), 0) / rSec : null;
   if (lPeak !== null) sustainedPeakTps = lPeak;
   const tools = steps.filter(s => /SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i.test(String(s.type || '')) || s.metadata?.toolCall);
-  const toolSeconds = storage ? storage.toolSeconds() : unionSeconds(tools.map(s => [Date.parse(s.metadata.startedAt || s.metadata.createdAt), Date.parse(s.metadata.completedAt)]));
+  const toolSeconds = storage ? storage.toolSeconds() : unionSeconds(tools.map(s => [Date.parse(s.metadata?.startedAt || s.metadata?.createdAt), Date.parse(s.metadata?.completedAt)]));
   const lastChat = lastChatInfo?.chat || (storage ? storage.lastChat() : null);
   if (!lastChatInfo && lastChat && typeof lastChat === 'object') {
     const startStepIndex = safeNonNegInt(lastChat.chatStartMetadata?.startStepIndex);
@@ -702,7 +389,7 @@ export function trajectoryMetrics(response, storage = null) {
     ttftSeconds: latestTtftSeconds ?? (ttftSamples ? ttftSeconds / ttftSamples : null),
     sessionTtftSeconds: ttftSamples ? ttftSeconds / ttftSamples : null, latestTtftSeconds,
     latestShortSample: latestSample?.status === 'ok' && latestSample.duration < 1, model: activeModel || latestSample?.model || null,
-    context: resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastChatWithCw, lastActiveAt),
+    context: resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastChatWithCw, lastActiveAt, tokenCount),
     complete: Number(response.numTotalGeneratorMetadata ?? generators.length) === generators.length,
   };
 }
@@ -720,6 +407,7 @@ export function quotaMetrics(response, now = Date.now()) {
   const SUFFIX_RE=/[-_](5h|5hr|5[_-]?hours?|five[_-]?hours?|weekly|7[_-]?days?)$/i;
   const bucketFamily=bucket=>text(bucket?.bucketId).replace(SUFFIX_RE, '');
   const cadence=bucket=>{
+    // Do not reinterpret an explicitly different cadence from its name.
     if(Object.hasOwn(bucket,'window'))return normWindow(bucket.window);
     const m=text(bucket.bucketId).match(SUFFIX_RE);
     return m?normWindow(m[1]):null;
@@ -727,11 +415,15 @@ export function quotaMetrics(response, now = Date.now()) {
   const remainingValue=(bucket,field)=>Object.hasOwn(bucket,field)?bucket[field]
     :object(bucket.remaining)?bucket.remaining[field]:undefined;
   const fraction=value=>{
+    // Proto JSON uses a number. Also accept decimal text from legacy adapters,
+    // but never turn null, blanks, booleans or arrays into an exhausted quota.
     if(typeof value!=='number'&&!(typeof value==='string'&&/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)))return null;
     const result=Number(value);return Number.isFinite(result)&&result>=0&&result<=1?result:null;
   };
   let groups=Array.isArray(root.groups)?root.groups.filter(object):[];
   if(!groups.length&&Array.isArray(root.buckets)){
+    // Older summaries may return only a flat bucket list. Keep each bucket
+    // family distinct so Argon's weekly allowance cannot replace Gemini's.
     const families=new Map();
     for(const [index,bucket]of root.buckets.entries()){
       if(!object(bucket))continue;

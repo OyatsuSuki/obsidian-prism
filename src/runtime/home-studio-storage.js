@@ -32,8 +32,12 @@
     const maxR = Math.max(1, tn(opts.maxRecords) || 1200), hotMax = Math.max(1, tn(opts.hotMax) || 120), budget = Math.max(4096, tn(opts.charBudget) || LS_CHAR_BUDGET);
     const real = [], coldIn = [];
     for (const e of map instanceof Map ? map : O.entries(map || {})) if (ok(e[0]) && e[1]?.days) (isColdId(e[0], e[1]) ? coldIn : real).push(e);
-    real.sort((a, b) => tn(b[1].lastModifiedSec) - tn(a[1].lastModifiedSec));
-    const fullEntries = real.slice(0, maxR).map(([id, r]) => [id, compactRecord(id, r)]), evictedIds = real.slice(maxR).map((e) => e[0]);
+    const byRec = (a, b) => tn(b[1].lastModifiedSec) - tn(a[1].lastModifiedSec);
+    if (real.length > maxR) real.sort((a, b) => (a[1].subagent ? 1 : 0) - (b[1].subagent ? 1 : 0) || byRec(a, b));
+    else real.sort(byRec);
+    const kept = real.slice(0, maxR), over = real.slice(maxR);
+    if (over.length) kept.sort(byRec);
+    const fullEntries = kept.map(([id, r]) => [id, compactRecord(id, r)]), evictedIds = over.map((e) => e[0]);
     const now = Date.now(), cut = new Date(now - 185 * 864e5).toISOString().slice(0, 10), cut30 = new Date(now - 32 * 864e5).toISOString().slice(0, 10);
     let json = '{}', hotCount = 0, coldCount = 0;
     const addC = (cm, r, cCut, mWs, slimOld) => {
