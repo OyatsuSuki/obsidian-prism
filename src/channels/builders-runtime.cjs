@@ -41,7 +41,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
   }
 
   function readCompiledTelemetryAssets(opts = null) {
-    const rels = ['vendor/pulse-dashboard/telemetry-bar.js'];
+    const rels = ['vendor/pulse-dashboard/telemetry-popover-fusion.js', 'vendor/pulse-dashboard/telemetry-bar.js'];
     const absPaths = rels.map((rel) => path.join(rootDir, ...rel.split('/')));
     if (absPaths.some((p) => !fs.existsSync(p))) {
       return { sig: '', minRuntime: '', codeHash: '' };
@@ -59,8 +59,11 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       fileEntries,
       opts,
       compileFn: () => {
-        const rawSrc = minifyEmbeddedCssTemplate(fs.readFileSync(absPaths[0], 'utf8'));
-        const minRuntime = minifySingleSource(rawSrc, { allowMemberProps: false });
+        const minParts = absPaths.map((p) => {
+          const rawSrc = minifyEmbeddedCssTemplate(fs.readFileSync(p, 'utf8'));
+          return minifySingleSource(rawSrc, { allowMemberProps: false });
+        });
+        const minRuntime = minParts.join(';\n');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -86,9 +89,11 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const cleanupTelemetry = () => {
       try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
       try { (window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.destroy?.(); } catch {}
-      try { document.querySelectorAll?.('#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"]')?.forEach?.((n) => n.remove()); } catch {}
-      try { delete window.__agPrismTelemetry; } catch {}
-      try { delete globalThis.__agPrismTelemetry; } catch {}
+      try { document.querySelectorAll?.('#ag-prism-pulse-bar,#ag-prism-tel-fusion-css,[data-ag-prism-pulse-bar],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"],[data-ag-prism-compact-btn="1"],[data-ag-prism-vial-rail="1"],[data-ag-prism-quota-badge="1"],[data-ag-prism-quota-strip="1"]')?.forEach?.((n) => n.remove()); } catch {}
+      try { document.querySelectorAll?.('[data-ag-prism-ctx-host="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-ctx-host')); } catch {}
+      try { document.querySelectorAll?.('[data-ag-prism-vial-on="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-vial-on')); } catch {}
+      try { delete window.__agPrismTelemetry; delete window.__agPrismTelFusion; } catch {}
+      try { delete globalThis.__agPrismTelemetry; delete globalThis.__agPrismTelFusion; } catch {}
     };
     const getLiveCfg = () => {
       try {

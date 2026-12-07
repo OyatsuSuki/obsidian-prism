@@ -2103,8 +2103,8 @@ test('PR #249 telemetry accuracy: total-output decode TPS, per-model 5-step wind
     ctl.__test.syncNativePopover();
     const sec = pop.querySelector('[data-ag-prism-native-telemetry="1"]');
     assert.ok(sec, 'Telemetry section must mount inside popover');
-    const warn2 = sec.children.find((c) => c.getAttribute('data-warn') === '2');
-    assert.ok(warn2, `Cache break must mark popover cache row with data-warn="2", got rows: ${sec.children.map((c) => `${c.getAttribute('data-warn')}:${c.textContent}`).join(' | ')}`);
+    const warn2 = sec.querySelector('[data-warn="2"]');
+    assert.ok(warn2, `Cache break must mark popover cache KPI with data-warn="2", got: ${sec.textContent}`);
     assert.ok(warn2.textContent.includes('20%') && warn2.textContent.includes('60%'), `Expected 20% and 60% in ${warn2.textContent}`);
   }).finally(() => ctl.destroy());
 });
@@ -2262,4 +2262,138 @@ test('v2.38 telemetry popover QoL: click-only toggle (zero hover popup), window-
     ctl.destroy();
   }
   assert.equal(winListeners.length, 0, 'destroy() must unregister all window capture bar listeners');
+});
+
+test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, optional 512K vial rail, quota pacing badges & instant session-switch refresh', async () => {
+  const env = createFusionDom({ lang: 'zh-CN', withShadow: true });
+  const conv = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view', 'data-cascade-id': CID_1 } });
+  const inputBox = env.makeNode('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const editor = env.makeNode('div', { attrs: { contenteditable: 'true' } });
+  let editorFocused = false;
+  editor.focus = () => { editorFocused = true; };
+  inputBox.appendChild(editor);
+  const footer = env.makeNode('div', { className: 'agy-composer-footer' });
+  const trig = env.makeNode('button', {
+    attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'true', 'aria-controls': 'w5-pop', 'aria-label': 'Context 72%' },
+  });
+  let trigClicks = 0;
+  trig.click = () => {
+    trigClicks++;
+    trig.setAttribute('aria-expanded', trig.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+  };
+  footer.appendChild(trig);
+  conv.appendChild(inputBox);
+  conv.appendChild(footer);
+  env.body.appendChild(conv);
+
+  const pop = env.makeNode('div', { id: 'w5-pop', attrs: { id: 'w5-pop', role: 'dialog' }, text: 'Context window 72% used' });
+  const inner = env.makeNode('div');
+  const ctxPanel = env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' } });
+  const uCol = env.makeNode('div');
+  const qPanel = env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } });
+  const qRowClaude = env.makeNode('div', { text: 'Claude 18% left · resets in 3h 20m' });
+  const qRowGemini = env.makeNode('div', { text: 'Gemini 92% left · resets in 4h 10m' });
+  qPanel.appendChild(qRowClaude);
+  qPanel.appendChild(qRowGemini);
+  uCol.appendChild(qPanel);
+  inner.appendChild(ctxPanel);
+  inner.appendChild(uCol);
+  pop.appendChild(inner);
+  env.body.appendChild(pop);
+
+  const store = new Map();
+  let insertedText = '';
+  env.doc.execCommand = (cmd, _ui, val) => {
+    if (cmd === 'insertText') { insertedText = val; editor.textContent = val; return true; }
+    return false;
+  };
+  const rpcCalls = [];
+  let onDomBus = null;
+  const win = {
+    location: { href: `https://127.0.0.1:41621/c/${CID_1}`, pathname: `/c/${CID_1}` },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+    },
+    __agPrismDomBus: { subscribe(_id, fn) { onDomBus = fn; return () => { onDomBus = null; }; } },
+    __agPrismMetricsBridge: {
+      async getMetrics(inp) {
+        rpcCalls.push(inp);
+        return {
+          connection: 'live',
+          speed: {
+            conversationId: inp.conversationId || CID_1,
+            recentSustainedTps: 94.5,
+            sustainedPeakTps: 142.0,
+            latestTtftSeconds: 1.4,
+            sessionTtftSeconds: 2.3,
+            cache: { latestHitRate: 0.35, hitRate: 0.88, latestBreak: true },
+            counts: { responseOutput: 18000, thinkingOutput: 6500 },
+            context: { usedTokens: 368000, maxTokens: 512000, usedPercent: 72 },
+            taskUsage: { subagents: 2, ownTokens: 30000, subagentTokens: 10000, tokens: { totalTokens: 40000 } },
+          },
+        };
+      },
+    },
+  };
+
+  const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
+  try {
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    await ctl.refresh(true);
+    ctl.__test.syncNativePopover();
+
+    // 1) 3-column KPI grid + pills + cache warn tint
+    const sec = pop.querySelector('[data-ag-prism-native-telemetry="1"]');
+    assert.ok(sec, 'Telemetry section mounted');
+    const kpiCards = sec.querySelectorAll('.ag-pt-kpi');
+    assert.equal(kpiCards.length, 3, 'Must render 3-column KPI cards (speed, ttft, cache)');
+    const cacheKpi = sec.querySelector('[data-kpi="cache"]');
+    assert.equal(cacheKpi?.getAttribute('data-warn'), '2', 'Severe cache break must mark cache KPI with data-warn="2"');
+    assert.equal(sec.querySelectorAll('.ag-pt-pill').length, 2, 'Must render out/think & subagent pills');
+    assert.ok(env.doc.getElementById('ag-prism-tel-fusion-css'), 'Fusion style must be injected into doc');
+
+    // 2) Zero-RPC quota pacing badges on native [data-testid="model-quota-panel"]
+    assert.ok(rpcCalls.every((c) => c.includeQuota === false), 'Must maintain zero extra quota RPCs');
+    const claudeBadge = qRowClaude.querySelector('[data-ag-prism-quota-badge="1"]');
+    assert.ok(claudeBadge && claudeBadge.getAttribute('data-status') === 'exhaust', `Expected exhaust badge on fast-burning Claude row, got ${claudeBadge?.getAttribute('data-status')}`);
+    assert.ok(claudeBadge.textContent.includes('提前耗尽'), `Expected zh-CN exhaust label, got ${claudeBadge.textContent}`);
+
+    // 3) Optional left 512K vial rail: off by default, toggles on & persists
+    assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'Vial rail must be off by default');
+    const vialTog = sec.querySelector('[data-ag-prism-vial-toggle="1"]');
+    assert.ok(vialTog && vialTog.getAttribute('aria-pressed') === 'false');
+    vialTog.click();
+    assert.equal(store.get('ag_prism_tel_vial'), '1');
+    const rail = pop.querySelector('[data-ag-prism-vial-rail="1"]');
+    assert.ok(rail && pop.getAttribute('data-ag-prism-vial-on') === '1', 'Vial rail must mount on toggle');
+    assert.equal(rail.getAttribute('data-level'), 'warn', '72% context must show warn level');
+    assert.ok(rail.textContent.includes('72%') && rail.textContent.includes('368K/512K'), `Vial must show pct & ratio, got ${rail.textContent}`);
+
+    // 4) >=85% /compact quick pill inside [data-testid="context-usage-panel"]
+    assert.equal(ctxPanel.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'No /compact pill at 72%');
+    trig.setAttribute('aria-label', 'Context 88%');
+    ctl.__test.syncNativePopover();
+    const compactBtn = ctxPanel.querySelector('[data-ag-prism-compact-btn="1"]');
+    assert.ok(compactBtn && compactBtn.textContent === '/compact', 'Must mount /compact pill inside context-usage-panel at >=85%');
+    assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]')?.getAttribute('data-level'), 'crit', '88% context must shift vial to crit level');
+    compactBtn.click();
+    assert.equal(editorFocused, true, 'Clicking /compact must focus composer editor');
+    assert.equal(insertedText, '/compact', 'Clicking /compact must insert /compact');
+    assert.equal(trigClicks, 1, 'Clicking /compact must close expanded native popover');
+
+    // 5) Instant session-switch refresh passes freshContext: true
+    win.location.href = `https://127.0.0.1:41621/c/${CID_2}`;
+    win.location.pathname = `/c/${CID_2}`;
+    onDomBus();
+    await sleep(10);
+    const switchCall = rpcCalls.find((c) => c.conversationId === CID_2);
+    assert.ok(switchCall && switchCall.freshContext === true && switchCall.force === true && switchCall.includeQuota === false, 'Session switch must trigger immediate freshContext refresh with includeQuota:false');
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(env.doc.getElementById('ag-prism-tel-fusion-css'), null, 'destroy() must remove fusion style');
+  assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'destroy() must remove vial rail');
+  assert.equal(ctxPanel.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'destroy() must remove /compact pill');
+  assert.equal(qPanel.querySelector('[data-ag-prism-quota-badge="1"]'), null, 'destroy() must remove quota pacing badges');
 });

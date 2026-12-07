@@ -264,23 +264,30 @@
    if (cached && Number(cached.subagents) > 0 && Number(cached.subagentTokens) > 0 && (!raw || Number(raw.subagents) > 0 || (sp?.delegatedConversations?.length || 0) > 0)) return { ...cached, subagents: Math.max(Number(raw?.subagents || 0), Number(cached.subagents)) };
    return raw || null;
   };
+  const getFusion = () => win?.__agPrismTelFusion || G.__agPrismTelFusion || (typeof require === 'function' ? (() => { try { return require('./telemetry-popover-fusion.js'); } catch { return null; } })() : null);
   const buildPopoverRows = (sp, str, cid = null) => {
-   const rows = [], lt = formatTtft(sp?.latestTtftSeconds ?? sp?.ttftSeconds), at = formatTtft(sp?.sessionTtftSeconds ?? sp?.ttftSeconds);
-   if (lt && at && lt !== at) rows.push([str.ttft, `${lt} · ${str.avg} ${at}`]); else if (lt || at) rows.push([str.ttft, lt || at]);
+   const rows = [], kpis = [], pills = [];
    const cur = formatTps(pickDisplayTps(sp)), pk = formatTps(pickDisplayPeakTps(sp)), avg = formatTps(posNum(sp?.sustainedTps) ?? posNum(sp?.sessionTps) ?? posNum(sp?.tps));
-   if (cur) rows.push([str.speed, `${cur}${pk && pk !== cur ? ` · ${str.peak} ${pk.replace(' tok/s', '')}` : avg && avg !== cur ? ` · ${str.avg} ${avg.replace(' tok/s', '')}` : ''}`]);
+   const spSub = pk && pk !== cur ? `${str.peak} ${pk.replace(' tok/s', '')}` : avg && avg !== cur ? `${str.avg} ${avg.replace(' tok/s', '')}` : '';
+   if (cur) { rows.push([str.speed, `${cur}${spSub ? ` · ${spSub}` : ''}`]); kpis.push({ id: 'speed', label: str.speed, val: cur, sub: spSub }); }
+   const lt = formatTtft(sp?.latestTtftSeconds ?? sp?.ttftSeconds), at = formatTtft(sp?.sessionTtftSeconds ?? sp?.ttftSeconds);
+   const ttSub = lt && at && lt !== at ? `${str.avg} ${at}` : '';
+   if (lt || at) { rows.push([str.ttft, `${lt || at}${ttSub ? ` · ${ttSub}` : ''}`]); kpis.push({ id: 'ttft', label: str.ttft, val: lt || at, sub: ttSub }); }
    const lc = sp?.cache?.latestHitRate, cc = sp?.cache?.hitRate, lcStr = formatPct(lc), ccStr = formatPct(cc), cw = cacheWarnLevel(sp?.cache);
-   if (lcStr && ccStr && Math.abs(Number(lc) - Number(cc)) >= 0.005) rows.push([str.cache, `${lcStr} (${str.cum} ${ccStr})`, cw]); else if (lcStr || ccStr) rows.push([str.cache, lcStr || ccStr, cw]);
+   const cSub = lcStr && ccStr && Math.abs(Number(lc) - Number(cc)) >= 0.005 ? `${str.cum} ${ccStr}` : '';
+   if (lcStr || ccStr) { rows.push([str.cache, cSub ? `${lcStr} (${cSub})` : (lcStr || ccStr), cw]); kpis.push({ id: 'cache', label: str.cache, val: lcStr || ccStr, sub: cSub, warn: cw }); }
    const outT = Number(sp?.counts?.responseOutput || 0), thkT = Number(sp?.counts?.thinkingOutput || 0);
-   if (outT > 0 && thkT > 0) rows.push([str.outThink, `${formatCompactTokens(outT)} / ${formatCompactTokens(thkT)}`]);
+   if (outT > 0 && thkT > 0) { const v = `${formatCompactTokens(outT)} / ${formatCompactTokens(thkT)}`; rows.push([str.outThink, v]); pills.push({ id: 'outThink', label: str.outThink, val: v }); }
    const tu = stableTaskUsage(sp, cid);
    if (tu && Number(tu.subagents) > 0) {
+    let v = `${tu.subagents} · …`;
     if (Number(tu.subagentTokens) > 0) {
      const tot = tu.tokens?.totalTokens || (Number(tu.ownTokens || 0) + Number(tu.subagentTokens || 0)), pct = tot > 0 ? Math.round((tu.subagentTokens / tot) * 100) : 0;
-     rows.push([str.subagents, `${tu.subagents} · ${formatCompactTokens(tu.subagentTokens)}/${formatCompactTokens(tot)}${pct > 0 ? ` (${pct}%)` : ''}`]);
-    } else rows.push([str.subagents, `${tu.subagents} · …`]);
+     v = `${tu.subagents} · ${formatCompactTokens(tu.subagentTokens)}/${formatCompactTokens(tot)}${pct > 0 ? ` (${pct}%)` : ''}`;
+    }
+    rows.push([str.subagents, v]); pills.push({ id: 'subagents', label: str.subagents, val: v });
    }
-   return { rows };
+   return { rows, kpis, pills };
   };
   const syncNativePopover = () => {
    popQueued = false;
@@ -293,7 +300,12 @@
    if (ctxP && qP && wrap?.parentElement === pop && uCol?.parentElement === wrap) {
     for (const [el, a] of [[pop, LAY_ATTRS[0]], [wrap, LAY_ATTRS[1]], [uCol, LAY_ATTRS[2]]]) if (el.getAttribute?.(a) !== '1') el.setAttribute?.(a, '1');
    }
-   const str = getStrings(cfg.language), { rows } = buildPopoverRows(snapFor(trigger)?.speed, str, convIdForEl(win, doc, trigger));
+   const snap = snapFor(trigger), str = getStrings(cfg.language), { rows, kpis, pills } = buildPopoverRows(snap?.speed, str, convIdForEl(win, doc, trigger));
+   const fusion = getFusion();
+   if (fusion?.renderFusion) {
+    fusion.renderFusion({ win, doc, pop, trigger, snap, lang: cfg.language, str, kpis, pills, pct: readNativeContextPct(doc, snap, trigger), fmtCompact: formatCompactTokens, onToggleVial: syncNativePopover });
+    return;
+   }
    let sec = pop.querySelector?.(`[${NATIVE_ATTR}="1"]`);
    if (!rows.length) { sec?.remove?.(); return; }
    if (!sec) { sec = markNoTr(mk('div')); sec.setAttribute(NATIVE_ATTR, '1'); pop.appendChild(sec); }
@@ -307,13 +319,18 @@
    const run = () => { if (!destroyed) syncNativePopover(); };
    if (typeof win?.requestAnimationFrame === 'function') win.requestAnimationFrame(run); else setTimeout(run, 16);
   };
-  async function refresh(force = false, targetCid = null) {
+  async function refresh(arg1 = false, targetCid = null) {
+   const isObj = arg1 && typeof arg1 === 'object';
+   const force = isObj ? Boolean(arg1.force || arg1.immediate) : Boolean(arg1);
+   const freshContext = isObj ? Boolean(arg1.freshContext || arg1.immediate) : false;
+   const cidArg = isObj ? (arg1.cascadeId || arg1.conversationId || targetCid) : targetCid;
    if (!guardLive() || isOff()) return latestSnap;
    if (isHome() || (doc?.hidden && !force)) { schedPoll(); return latestSnap; }
-   const cid = targetCid || activeConvId(win, doc);
-   if (inflight && inflightCid === cid) return inflight;
+   const cid = cidArg || activeConvId(win, doc);
+   if (cid && !cidArg) lastCid = cid;
+   if (inflight && inflightCid === cid && !freshContext) return inflight;
    inflightCid = cid;
-   const p = callRpc({ conversationId: cid, force: Boolean(force), quotaRefresh: false, includeQuota: false, selectLatest: true, includeConversations: false })
+   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh: false, includeQuota: false, selectLatest: true, includeConversations: false })
     .then((snap) => { if (guardLive() && snap && typeof snap === 'object') { rememberSnap(cid, snap); renderBar(); schedPop(); } return latestSnap; })
     .finally(() => { if (inflight === p) { inflight = null; inflightCid = null; } if (!isStale()) schedPoll(); });
    inflight = p; return p;
@@ -336,7 +353,11 @@
   const onDom = () => {
    if (!guardLive() || isOff()) return;
    const cid = activeConvId(win, doc);
-   if (!isHome() && ((cid && cid !== lastCid) || (!latestSnap && !inflight))) { if (cid) lastCid = cid; void refresh(false, cid); }
+   if (!isHome() && ((cid && cid !== lastCid) || (!latestSnap && !inflight))) {
+    const switched = Boolean(cid && lastCid && cid !== lastCid);
+    if (cid) lastCid = cid;
+    void refresh(switched ? { immediate: true, freshContext: true, cascadeId: cid } : false, cid);
+   }
    renderBar(); syncTrigs();
    if (doc?.querySelector?.(`${TRIG_SEL}[aria-expanded="true"],${TRIG_SEL}[data-popup-open]`)) schedPop();
   };
@@ -366,6 +387,7 @@
    for (const [f, e] of [...footMap.entries()]) dropFooter(f, e);
    footMap.clear();
    doc?.querySelectorAll?.(`[${NATIVE_ATTR}="1"]`)?.forEach?.((n) => { n.remove(); });
+   try { getFusion()?.cleanup?.(doc); } catch {}
    clearLayAttrs(); pollTm = clrTm(pollTm);
   };
   const sync = (nextCfg) => {
