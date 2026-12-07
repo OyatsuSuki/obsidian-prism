@@ -265,6 +265,18 @@ function createCh1Templates({
       const T = (x) => { try { return x(); } catch {} }, p = (s) => s.split(','), j = (s, h) => p(s).map(h);
       const g = (i) => D.getElementById?.(i), Q = (s) => D.querySelectorAll?.(s) || [], q = (s) => T(() => D.querySelector(s));
       const V = ${JSON.stringify(pluginVersion)}, I = ${JSON.stringify(STYLE_ID)}, L = ${JSON.stringify(LEGACY_STYLE_ID)}, U = 'Sidecar daemon offline';
+      if (!G.__agStGfm && T(() => W.top == W)) {
+        const k = 'remark-gfm', Z = Object, d = T(() => Z.getOwnPropertyDescriptor(G, k)), w = (v) => {
+          const o = O(v) && f(v.default) && !v.default.__agSt && v.default;
+          if (!o) return v;
+          const n = function (x, ...r) { return o.call(this, x?.singleTilde != null ? x : { ...x, singleTilde: !1 }, ...r); };
+          n.__agSt = 1;
+          return { ...v, __esModule: !0, default: n };
+        };
+        let c = d ? w(d.get ? T(() => d.get.call(G)) : d.value) : void 0;
+        if (!d || d.configurable) T(() => Z.defineProperty(G, k, { configurable: !0, enumerable: !0, get: () => c, set: (v) => { const b = !c && !d; c = w(v); if (b && c?.default?.__agSt) G.__agStGfm = 2; } }));
+        G.__agStGfm = 1;
+      }
       const X = (s) => {
         if (!S(s) || !s.includes(':is(')) return s;
         try {
@@ -435,7 +447,7 @@ function createCh1Templates({
       };
       const m = (e) => {
         T(() => W.__agPrismRippleWorker?.disposeAll?.());
-        j('__agPrismTelemetry,__agPrismEffortSlider,__agPrismThought,__agPrismOmni,__agPrismContextMenu' + (e ? ',' + e : ''), (k) => T(() => W[k]?.destroy?.()));
+        j('__agPrismTelemetry,__agPrismEffortSlider,__agPrismThought,__agPrismOmni,__agPrismContextMenu,__agPrismStGuard' + (e ? ',' + e : ''), (k) => T(() => W[k]?.destroy?.()));
       };
       const s = () => {
         m('__agPrism,__agPrismInlineDiff,__agPrismHostI18n,__agPrismPeriodicStub,__agPrismPeriodicPicker,__agPrismProjectPartitions,__agPrismCssMgr');
@@ -446,8 +458,8 @@ function createCh1Templates({
           Q('[data-testid="prism-thought-ai-config"],[data-testid="prism-thought-general-config"],.ag-cs-ctx-menu,.ag-cs-ctx-toast,.ag-cs-inline-diff-box,.ag-cs-diff-ctx-menu,.ag-pp-hold-ring,.ag-pp-mini-keycap').forEach((n) => n.remove());
         });
         j('Repo,Thought,Usage,Omni', (x) => T(() => W['__agPrism' + x + 'Bridge']?.dispose?.()));
-        [I, L, ...j('settings-v101,studio-v101,omni,inline-diff,periodic-stub,periodic-picker', (x) => 'ag-prism-' + x + '-css')].map((i) => T(() => g(i)?.remove()));
-        [...j('CssMgr,PeriodicStub,PeriodicStubFactory,Thought,ThoughtSettingsUi,InlineDiff,InlineDiffFactory,InlineDiffResolve,Omni,ContextMenu', (x) => '__agPrism' + x), ...j('PeriodicPendingOpen,PeriodicFullLoaded,PeriodicStubHash,Prism,ClaudeStyle,B91', (x) => '__ag' + x)].map((k) => { delete W[k]; delete G[k]; });
+        [I, L, ...j('st,settings-v101,studio-v101,omni,inline-diff,periodic-stub,periodic-picker', (x) => 'ag-prism-' + x + '-css')].map((i) => T(() => g(i)?.remove()));
+        [...j('CssMgr,StGuard,PeriodicStub,PeriodicStubFactory,Thought,ThoughtSettingsUi,InlineDiff,InlineDiffFactory,InlineDiffResolve,Omni,ContextMenu', (x) => '__agPrism' + x), ...j('PeriodicPendingOpen,PeriodicFullLoaded,PeriodicStubHash,Prism,ClaudeStyle,B91', (x) => '__ag' + x)].map((k) => { delete W[k]; delete G[k]; });
         j(',Factory,Ui,Host', (x) => { const k = '__agPrismProjectPartitions' + x; delete W[k]; delete G[k]; });
       };
       const r = () => String(D.readyState || '');
@@ -492,6 +504,7 @@ function createCh1Templates({
           J(z);
           const c = (f(z?.getState) ? z.getState()?.cfg : null) || b;
           T(() => M()?.sync?.());
+          T(() => G.__agPrismStGuard?.start?.(D));
           const x = W.__agPrismOmni;
           T(() => (c?.omniModule == 'off' ? x?.destroy?.() : x?.sync?.(c, W.__agPrismOmniServerMeta || null)));
           a.hasAttribute('data-ag-prism') || a.setAttribute('data-ag-prism', V);
