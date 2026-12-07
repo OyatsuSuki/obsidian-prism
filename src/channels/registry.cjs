@@ -177,7 +177,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'settings', channelNumber: 9, order: 90, tier: 'addon', injectMode: 'on-demand-rpc', precompileOnBoot: false,
     label: 'Settings Panel & Full Locales',
-    configKeys: ['language', 'performanceMode', 'ignoreReducedMotion', 'chatFont', 'chatFontCustom', 'codeFont', 'codeFontCustom', 'telemetryMetrics', 'homeGlow', 'convAura', 'storageGuard'],
+    configKeys: ['language', 'performanceMode', 'ignoreReducedMotion', 'chatFont', 'chatFontCustom', 'codeFont', 'codeFontCustom', 'telemetryMetrics', 'telemetryPopoverStyle', 'homeGlow', 'convAura', 'storageGuard'],
     files: [
       'src/frontend/i18n-locales.js', 'assets/brand-mark-svg.js', 'vendor/clawd-mascot/tavern-atlas-data.js',
       'vendor/clawd-mascot/octopath-stage-webgl.js', 'src/frontend/settings-panel.js',
@@ -250,7 +250,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'telemetry', channelNumber: 13, order: 130, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,
-    label: 'Telemetry Bar & Native Popover Fusion', configKeys: ['telemetryModule', 'telemetryMetrics', 'language'],
+    label: 'Telemetry Bar & Native Popover Fusion', configKeys: ['telemetryModule', 'telemetryMetrics', 'telemetryPopoverStyle', 'language'],
     files: ['vendor/pulse-dashboard/telemetry-popover-fusion.js', 'vendor/pulse-dashboard/telemetry-bar.js'],
     mountGlobal: '__agPrismTelemetry', respectSkippedByLiveCfg: true, budgetBytes: 48 * 1024,
     probeLines: [

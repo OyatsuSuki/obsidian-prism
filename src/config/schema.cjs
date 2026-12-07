@@ -63,6 +63,7 @@ const CONFIG_SCHEMA = Object.freeze({
   targetFps: Object.freeze({ type: 'enum', values: Object.freeze(['60', '120', '180', 'native']), default: '180' }),
   telemetryModule: Object.freeze({ type: 'enum', values: AUTO_ON_OFF_VALUES, default: 'auto', coerceBoolToOnOff: true }),
   telemetryMetrics: Object.freeze({ type: 'string', default: '', maxLength: 160 }),
+  telemetryPopoverStyle: Object.freeze({ type: 'enum', values: Object.freeze(['classic', 'native']), default: 'classic' }),
   effortSliderModule: Object.freeze({ type: 'enum', values: AUTO_ON_OFF_VALUES, default: 'auto', coerceBoolToOnOff: true }),
   effortMemory: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true }),
   thoughtTranslate: Object.freeze({ type: 'enum', values: Object.freeze(['off', 'machine', 'ai']), default: 'off' }),

@@ -602,7 +602,7 @@ test('Settings panel mounts all 40 rows, syncs presets & modules, async export/i
       ]) {
         assert.equal(sec.getAttribute(k), v);
       }
-      assert.equal(sec.querySelectorAll('[data-ag-cs-row]').length, 40, 'Must render all 40 setting rows');
+      assert.equal(sec.querySelectorAll('[data-ag-cs-row]').length, 41, 'Must render all 41 setting rows');
       const interactionKeys = sec
         .querySelector('[data-ag-cs-group="interaction"]')
         .querySelectorAll('[data-ag-cs-row]')
@@ -614,7 +614,7 @@ test('Settings panel mounts all 40 rows, syncs presets & modules, async export/i
           .querySelector('[data-ag-cs-group="modules"]')
           .querySelectorAll('[data-ag-cs-row]')
           .map((r) => r.getAttribute('data-ag-cs-row')),
-        ['telemetryModule', 'telemetryMetrics', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget']
+        ['telemetryModule', 'telemetryMetrics', 'telemetryPopoverStyle', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget']
       );
       assert.deepEqual(
         sec.querySelector('[data-ag-cs-group="beta"]').querySelectorAll('[data-ag-cs-row]'),
@@ -652,7 +652,7 @@ test('Settings panel mounts all 40 rows, syncs presets & modules, async export/i
       await new Promise((r) => setTimeout(r, 20));
       assert.equal(env.clipboardWrites.length, 1);
       const exportedObj = JSON.parse(env.clipboardWrites[0]);
-      assert.equal(Object.keys(exportedObj.settings).length, 44);
+      assert.equal(Object.keys(exportedObj.settings).length, 45);
       assert.equal(exportedObj.settings.homeGlow, true);
       assert.equal(exportedObj.settings.darkAura, 'balanced');
       assert.equal(exportedObj.settings.darkAuraStyle, 'prism');
@@ -779,6 +779,16 @@ test('Settings multi-card layout splits Appearance (4) & Workspace (3), hides th
     assert.equal(daRow.getAttribute('data-ag-cs-dimmed'), '1');
     assert.equal(sec.querySelector('[data-ag-cs-row="targetFps"]').getAttribute('data-ag-cs-dimmed'), '1');
     assert.equal(sec.querySelector('[data-ag-cs-row="sidebarCompact"]').getAttribute('data-ag-cs-dimmed'), '1');
+    assert.equal(sec.querySelector('[data-ag-cs-row="telemetryPopoverStyle"]').getAttribute('data-ag-cs-dimmed'), null);
+
+    // Telemetry off dims telemetryMetrics and telemetryPopoverStyle
+    state.telemetryModule = 'off';
+    syncPanel();
+    assert.equal(sec.querySelector('[data-ag-cs-row="telemetryMetrics"]').getAttribute('data-ag-cs-dimmed'), '1');
+    assert.equal(sec.querySelector('[data-ag-cs-row="telemetryPopoverStyle"]').getAttribute('data-ag-cs-dimmed'), '1');
+    state.telemetryModule = 'auto';
+    syncPanel();
+    assert.equal(sec.querySelector('[data-ag-cs-row="telemetryPopoverStyle"]').getAttribute('data-ag-cs-dimmed'), null);
 
     // Light theme flips visibility
     env.html.setAttribute('data-ag-cs-theme', 'light');
@@ -824,11 +834,11 @@ test('Lazy foldBody deferral, memoized syncRootState, Channel 9 CSS/hot-reload &
     assert.equal(summaryEl.textContent, 'auto:warm:ultra');
     assert.equal(matchCalls, 0);
 
-    // First expand builds 40 rows / 6 groups & injects Channel 9 CSS
+    // First expand builds 41 rows / 6 groups & injects Channel 9 CSS
     foldHead.click();
     assert.equal(sec.getAttribute('data-open'), '1');
     assert.equal(sec.getAttribute('data-body-built'), '1');
-    assert.equal(sec.querySelectorAll('[data-ag-cs-row]').length, 40);
+    assert.equal(sec.querySelectorAll('[data-ag-cs-row]').length, 41);
     assert.equal(sec.querySelectorAll('.ag-cs-settings-group').length, 6);
     assert.equal(sec.querySelector('button[data-ag-cs-repo-sync]')?.getAttribute('data-tone'), 'secondary');
     assert.equal(sec.querySelector('button[data-ag-cs-update-check]')?.getAttribute('data-tone'), null);
@@ -1082,9 +1092,10 @@ test('Settings schema, export/import sanitization, prototype-pollution defense, 
   const { PRISM_SETTINGS_SCHEMA, SCENE_PRESETS, buildSanitizedConfigExport, validateImportedConfigJson, getDefaultSettingsPatch } =
     settingsPanel;
 
-  assert.equal(Object.keys(PRISM_SETTINGS_SCHEMA).length, 44);
+  assert.equal(Object.keys(PRISM_SETTINGS_SCHEMA).length, 45);
   const defaults = getDefaultSettingsPatch();
-  assert.equal(Object.keys(defaults).length, 44);
+  assert.equal(Object.keys(defaults).length, 45);
+  assert.equal(defaults.telemetryPopoverStyle, 'classic');
   assert.equal(defaults.telemetryQuotaMode, undefined);
   assert.equal(defaults.projectPartitions, undefined);
   assert.equal(defaults.periodicModelPicker, undefined);

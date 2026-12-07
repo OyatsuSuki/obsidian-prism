@@ -1,33 +1,28 @@
-// Channel 13 Companion: Upstream-Style Native Popover Fusion UI
-// Upgrades v2.38 native popover in place with:
-//  1) Left 108px 512K Optical Glass Liquid Vial Canvas (upstream .pv-rail/.pv-well, toggleable vial/bar mode)
-//  2) Upstream unified 3-column horizontal KPI strip (.pvl-kpis: speed | ttft | cache w/ break tint) + .pv-qtask pills
-//  3) Native [data-testid="context-usage-panel"] header controls (vial toggle .pv-btn + >=85% /compact .pv-cmp) & stratified track styling
-//  4) Per-model-group quota burn-rate pacing badges (.pv-pace) on [data-testid="model-quota-panel"] (zero extra RPCs)
-//  5) In-place DOM patching (zero button teardown between pointerdown & click!)
+// Channel 13 Companion: Classic Standalone 512K Optical Glass Vial Card (cd2519a faithful)
+// Renders a top-level Shadow DOM floating Obsidian glass card anchored above #ag-prism-pulse-bar:
+//  1) Left 102px 512K optical glass cylindrical liquid vial (2D Canvas stratified layers + wave + 85% line)
+//  2) Right context hero (big %, used/free, active model, stratified composition bar + 3-dot legend)
+//  3) Unified 3-column horizontal KPI strip (Speed | TTFT | Cache) + Output/Think & Subagent pills
+//  4) Bottom 5h & Weekly model quota bars with group switcher, pacing status & reset ETA
+//  5) Header >=85% /compact quick button & manual refresh button; hover-bridge + click-to-pin + Esc close
 (function (root) {
  'use strict';
  const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
  if (!G) return;
 
- const STYLE_ID = 'ag-prism-tel-fusion-css';
- const VIAL_KEY = 'ag_prism_tel_vial';
+ const PORTAL_ID = 'ag-prism-pulse-card-portal';
+ const CARD_ATTR = 'data-ag-prism-classic-card';
  const COMPACT_ATTR = 'data-ag-prism-compact-btn';
- const VIAL_ATTR = 'data-ag-prism-vial-rail';
- const VIAL_TOG_ATTR = 'data-ag-prism-vial-toggle';
- const ACTS_ATTR = 'data-ag-prism-ctx-acts';
- const Q_BADGE_ATTR = 'data-ag-prism-quota-badge';
- const Q_STRIP_ATTR = 'data-ag-prism-quota-strip';
- const NATIVE_ATTR = 'data-ag-prism-native-telemetry';
  const NO_TR = [['translate', 'no'], ['data-ag-no-i18n', ''], ['data-ag-owned', '1'], ['data-ag-localization-skip', 'true'], ['data-no-translate', 'true'], ['data-agy-no-translate', 'true'], ['data-antigravity-zh-skip', '1']];
+ const SVG_NS = 'http://www.w3.org/2000/svg';
 
- const KEYS = ['vial', 'bar', 'vialTip', 'compactTip', 'ok', 'tight', 'exhaust', 'idle', 'emptyIn', 'ctxLabel', 'spK', 'ttK', 'caK'];
+ const KEYS = ['ctxTitle', 'used', 'free', 'sys', 'msg', 'tool', 'spK', 'ttK', 'caK', 'quotaTitle', 'fiveH', 'weekly', 'left', 'ok', 'tight', 'exhaust', 'idle', 'emptyIn', 'resetIn', 'compactTip', 'refreshTip', 'quotaLoading', 'quotaEmpty'];
  const pack = (v) => Object.fromEntries(KEYS.map((k, i) => [k, v[i]]));
  const L10N = {
-  'zh-CN': pack(['液瓶', '精简条', '切换左侧 512K 光学玻璃液瓶 / 精简双栏', '上下文已达 {p}%，点击填入 /compact', '配额充裕', '配速偏紧', '提前耗尽', '待命', '{e}耗尽', '上下文', '速率', '首字', '缓存']),
-  en: pack(['Vial', 'Bar', 'Toggle left 512K optical glass vial / compact bar', 'Context at {p}% — click to insert /compact', 'On track', 'Burning fast', 'Depleting early', 'Standby', 'empty {e}', 'Context', 'Speed', 'TTFT', 'Cache']),
-  ja: pack(['液瓶', 'スリム', '左側の 512K 光学ガラス液瓶を切替', 'コンテキスト {p}% — クリックで /compact を入力', 'ペース良好', '消費速め', '早期枯渇', '待機中', '{e}で枯渇', 'コンテキスト', '速度', '初回', 'キャッシュ']),
-  de: pack(['Glas', 'Kompakt', 'Linkes 512K-Optikglas umschalten', 'Kontext bei {p}% — klicken für /compact', 'Im Plan', 'Hoher Verbrauch', 'Bald erschöpft', 'Bereit', 'leer {e}', 'Kontext', 'Tempo', 'TTFT', 'Cache']),
+  'zh-CN': pack(['上下文窗口', '已用', '剩余', '系统', '消息', '工具', '速率', '首字', '缓存', '模型配额', '5h 配额', '周配额', '剩余', '充裕', '偏紧', '提前耗尽', '待命', '{e}耗尽', '{e}重置', '上下文已达 {p}%，点击填入 /compact', '刷新遥测与配额', '配额加载中…', '暂无配额数据']),
+  en: pack(['Context Window', 'used', 'free', 'System', 'Messages', 'Tools', 'Speed', 'TTFT', 'Cache', 'Model Quota', '5h Quota', 'Weekly', 'left', 'On track', 'Fast', 'Depleting', 'Standby', 'empty {e}', 'resets {e}', 'Context at {p}% — click to insert /compact', 'Refresh telemetry & quota', 'Loading quota…', 'No quota data']),
+  ja: pack(['コンテキスト', '使用', '残り', 'システム', '会話', 'ツール', '速度', '初回', 'キャッシュ', 'モデル枠', '5h 枠', '週間枠', '残り', '良好', '速め', '枯渇予測', '待機', '{e}で枯渇', '{e}後リセット', 'コンテキスト {p}% — /compact を入力', '計測と枠を更新', '枠を読込中…', '枠データなし']),
+  de: pack(['Kontextfenster', 'belegt', 'frei', 'System', 'Nachr.', 'Tools', 'Tempo', 'TTFT', 'Cache', 'Modellkontingent', '5h-Limit', 'Woche', 'übrig', 'Im Plan', 'Hoch', 'Erschöpft', 'Bereit', 'leer {e}', 'Reset {e}', 'Kontext {p}% — /compact einfügen', 'Telemetrie & Kontingent aktualisieren', 'Kontingent lädt…', 'Keine Kontingentdaten']),
  };
  const ETA_U = { 'zh-CN': ['天', '时', '分', ''], en: ['d', 'h', 'm', ' '], ja: ['日', '時間', '分', ''], de: ['T', 'Std', 'm', ' '] };
  const COLS_NORM = ['#3186ff', '#5cc6fc', '#a78bfa'];
@@ -54,83 +49,92 @@
   return /\b(?:theme-light|light-theme|light)\b/.test(cls);
  };
 
- // Upstream Obsidian Prism popover visual tokens + native v2.38 2-col/3-col fusion layout
- const FUSION_CSS = `
-[data-ag-prism-popover-2col="1"]{--p-bg:rgba(18,21,31,.96);--p-bg2:rgba(11,13,19,.98);--p-bd:rgba(255,255,255,.11);--p-sp:rgba(255,255,255,.08);--p-div:rgba(255,255,255,.07);--p-trk:rgba(255,255,255,.08);--p-ct:rgba(255,255,255,.042);--p-fg:#eef1f7;--p-ch:rgba(218,226,240,.88);--p-lb:rgba(184,194,212,.86);--p-mu:rgba(148,160,182,.76);--p-ac:#3186ff;--p-em:#5cc6fc;--p-g0:#1b49b2;--p-ok:#34d399;--p-wn:#f59e0b;--p-er:#f87171;--p-well:rgba(255,255,255,.026);background:linear-gradient(160deg,var(--p-bg),var(--p-bg2))!important;border:1px solid var(--p-bd)!important;box-shadow:inset 0 1px 0 var(--p-sp),0 18px 46px rgba(0,0,0,.46)!important;border-radius:10px!important;width:min(580px,calc(100vw - 24px))!important;grid-template-columns:minmax(272px,1.06fr) minmax(252px,1fr)!important;transition:width .2s cubic-bezier(.22,1,.36,1)}
-:is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) [data-ag-prism-popover-2col="1"]{--p-bg:rgba(255,255,255,.97);--p-bg2:rgba(244,247,251,.98);--p-bd:rgba(15,23,42,.13);--p-sp:rgba(255,255,255,.88);--p-div:rgba(15,23,42,.08);--p-trk:rgba(15,23,42,.075);--p-ct:rgba(15,23,42,.032);--p-fg:#0f172a;--p-ch:#1e293b;--p-lb:#334155;--p-mu:#475569;--p-ac:#2563eb;--p-em:#0284c7;--p-g0:#1d4ed8;--p-ok:#059669;--p-wn:#d97706;--p-er:#dc2626;--p-well:rgba(15,23,42,.025);box-shadow:inset 0 1px 0 var(--p-sp),0 2px 6px rgba(15,23,42,.07),0 14px 36px rgba(30,58,138,.13)!important}
-[data-ag-prism-popover-2col="1"][data-ag-prism-vial-on="1"]{width:min(688px,calc(100vw - 24px))!important;grid-template-columns:108px minmax(276px,1.06fr) minmax(256px,1fr)!important}
-[data-ag-prism-popover-2col="1"][data-ag-prism-vial-on="1"] [data-testid="context-usage-panel"]{grid-area:1/2!important}
-[data-ag-prism-popover-2col="1"][data-ag-prism-vial-on="1"]>[data-ag-prism-native-telemetry="1"]{grid-area:2/2!important}
-[data-ag-prism-popover-2col="1"][data-ag-prism-vial-on="1"] [data-ag-prism-usage-col="1"]{grid-area:1/3/span 2!important}
-[data-ag-prism-popover-2col="1"] [data-ag-prism-usage-col="1"]{border-left:1px solid var(--p-div)!important;padding:12px 10px!important}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"]{padding:12px 14px 10px!important;gap:7px!important}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"]>div:first-child{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:6px!important;padding-bottom:7px;border-bottom:1px solid var(--p-div);font-size:11.5px!important;font-weight:600!important;color:var(--p-lb)!important}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"]>div:nth-child(3){position:relative;height:6.5px!important;padding:1px;gap:1.5px;background:var(--p-trk)!important;box-shadow:inset 0 1px 2px rgba(0,0,0,.28),inset 0 0 0 .5px var(--p-bd)}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"]>div:nth-child(3)::after{content:"";position:absolute;left:85%;top:1px;bottom:1px;width:1px;background:rgba(245,158,11,.65);pointer-events:none}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"]>div:nth-child(3)>div:nth-child(1){border-radius:999px;background:linear-gradient(rgba(255,255,255,.28),transparent 78%) #3186ff!important}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"]>div:nth-child(3)>div:nth-child(2){border-radius:999px;background:linear-gradient(rgba(255,255,255,.28),transparent 78%) #5cc6fc!important}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"] dl>span:nth-of-type(1){background:#3186ff!important}
-[data-ag-prism-popover-2col="1"] [data-testid="context-usage-panel"] dl>span:nth-of-type(2){background:#5cc6fc!important}
-[data-ag-prism-ctx-acts="1"]{display:inline-flex;align-items:center;gap:4px;margin-left:auto;flex:none}
-[data-ag-prism-compact-btn="1"]{height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.14);color:var(--p-wn,#f59e0b);font:600 10px/1 var(--ag-cs-mono-stack,ui-monospace,monospace);cursor:pointer;display:inline-flex;align-items:center;transition:background-color .14s}
-[data-ag-prism-compact-btn="1"]:hover{background:rgba(245,158,11,.26)}
-.pv-btn{height:20px;padding:0 8px 0 6.5px;gap:5px;border-radius:999px;border:1px solid var(--p-bd,rgba(255,255,255,.14));background:var(--p-ct,rgba(255,255,255,.05));box-shadow:inset 0 1px 0 var(--p-sp,rgba(255,255,255,.08));color:var(--p-fg,var(--foreground));font:500 10px/1 var(--font-sans,system-ui,sans-serif);display:inline-flex;align-items:center;cursor:pointer;white-space:nowrap;transition:border-color .14s,background-color .14s}
-.pv-btn::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--p-em,#5cc6fc);box-shadow:0 0 6px rgba(92,198,252,.72);flex:none}
-.pv-btn[aria-pressed="false"]::before{background:var(--p-ac,#3186ff);box-shadow:0 0 5px rgba(49,134,255,.55);opacity:.72}
-.pv-btn:hover{border-color:rgba(92,198,252,.42);background:rgba(49,134,255,.16)}
-[data-ag-prism-vial-rail="1"]{grid-area:1/1/span 2!important;padding:10px 6px 10px 10px;border-right:1px solid var(--p-div,rgba(255,255,255,.07));display:flex;align-items:center;justify-content:center;user-select:none}
-.pv-well{width:100%;padding:6px 2px;border-radius:8px;border:1px solid var(--p-div,rgba(255,255,255,.07));background:var(--p-well,rgba(255,255,255,.025));display:flex;flex-direction:column;align-items:center;gap:3px}
-.pv-hd{width:100%;padding:0 5px;display:flex;align-items:baseline;justify-content:space-between;font-variant-numeric:tabular-nums}
-.pv-hd span{font-size:9px;font-weight:600;letter-spacing:.06em;color:var(--p-mu,var(--muted-foreground))}
-.pv-hd strong{font-size:11px;font-weight:600;color:var(--p-fg,var(--foreground))}
-[data-ag-prism-vial-rail="1"][data-level="warn"] .pv-hd strong{color:var(--p-wn,#f59e0b)}
-[data-ag-prism-vial-rail="1"][data-level="crit"] .pv-hd strong{color:var(--p-er,#f87171)}
-.pv-cv{width:88px;height:186px;display:block;cursor:pointer}
-.pv-ft{font-size:9.5px;color:var(--p-mu,var(--muted-foreground));font-variant-numeric:tabular-nums;line-height:1.2;text-align:center}
-[data-ag-prism-native-telemetry="1"]{padding:8px 14px 12px!important;border-top:1px solid var(--p-div,rgba(255,255,255,.07))!important;display:flex!important;flex-direction:column!important;gap:7px!important;font-variant-numeric:tabular-nums}
-.pvl-kpis{display:flex;border-radius:8px;border:1px solid var(--p-bd,rgba(255,255,255,.11));background:var(--p-ct,rgba(255,255,255,.042));overflow:hidden}
-.pvl-kpi{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px;padding:7px 8px;transition:background-color .15s}
-.pvl-kpi+.pvl-kpi{border-left:1px solid var(--p-div,rgba(255,255,255,.07))}
-.pvl-kpi[data-warn="1"]{background:rgba(245,158,11,.10)}
-.pvl-kpi[data-warn="2"]{background:rgba(248,113,113,.13)}
-.pvl-kl{font-size:10px;font-weight:500;color:var(--p-mu,var(--muted-foreground));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pvl-kv{display:inline-flex;align-items:baseline;gap:3px;font-family:var(--ag-cs-mono-stack,ui-monospace,monospace);font-size:12.5px;font-weight:600;color:var(--p-fg,var(--foreground));white-space:nowrap;overflow:hidden}
-.pvl-kpi[data-warn="1"] .pvl-kv>span{color:var(--p-wn,#f59e0b)}
-.pvl-kpi[data-warn="2"] .pvl-kv>span{color:var(--p-er,#f87171)}
-.pvl-kv small{font-size:9.5px;font-weight:400;color:var(--p-mu,var(--muted-foreground));overflow:hidden;text-overflow:ellipsis}
-.pvl-subline{font-family:var(--ag-cs-mono-stack,ui-monospace,monospace);font-size:9.5px;color:var(--p-mu,var(--muted-foreground));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pv-qtasks{display:flex;flex-wrap:wrap;gap:5px}
-.pv-qtask{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:var(--p-ct,rgba(255,255,255,.045));border:1px solid var(--p-div,rgba(255,255,255,.07));color:var(--p-mu,var(--muted-foreground));font-size:9.5px;line-height:1.4;font-variant-numeric:tabular-nums;max-width:100%}
-.pv-qtask strong{font-family:var(--ag-cs-mono-stack,ui-monospace,monospace);font-weight:500;color:var(--p-ch,var(--foreground))}
-[data-ag-prism-quota-badge="1"]{display:inline-flex;align-items:center;gap:3px;margin-left:6px;padding:1.5px 6.5px;border-radius:999px;font:600 9.5px/1.3 var(--font-sans,system-ui,sans-serif);font-variant-numeric:tabular-nums;vertical-align:middle;white-space:nowrap;border:1px solid rgba(52,211,153,.3);background:rgba(52,211,153,.11);color:var(--p-ok,#34d399)}
-[data-ag-prism-quota-badge="1"][data-status="tight"]{color:var(--p-wn,#f59e0b);border-color:rgba(245,158,11,.38);background:rgba(245,158,11,.12)}
-[data-ag-prism-quota-badge="1"][data-status="exhaust"]{color:var(--p-er,#f87171);border-color:rgba(248,113,113,.44);background:rgba(248,113,113,.15)}
-[data-ag-prism-quota-strip="1"]{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid var(--p-div,rgba(255,255,255,.07))}
-@media (max-width:620px){[data-ag-prism-popover-2col="1"][data-ag-prism-vial-on="1"]{width:min(320px,calc(100vw - 24px))!important;display:block!important}[data-ag-prism-vial-rail="1"]{display:none!important}}
+ const CARD_CSS = `
+:host{position:fixed;z-index:2147483000;pointer-events:none;left:0;top:0}
+:host([hidden]){display:none!important}
+.card{--bg:rgba(17,20,30,.96);--bg2:rgba(10,12,18,.98);--bd:rgba(255,255,255,.12);--sp:rgba(255,255,255,.08);--div:rgba(255,255,255,.075);--trk:rgba(255,255,255,.085);--ct:rgba(255,255,255,.04);--fg:#eef1f7;--ch:rgba(220,228,242,.9);--lb:rgba(186,196,214,.86);--mu:rgba(148,160,182,.76);--ac:#3186ff;--em:#5cc6fc;--ir:#a78bfa;--ok:#34d399;--wn:#f59e0b;--er:#f87171;--well:rgba(255,255,255,.026);--mono:var(--ag-cs-mono-stack,ui-monospace,SFMono-Regular,Menlo,monospace);--sans:var(--font-sans,system-ui,-apple-system,sans-serif);pointer-events:auto;width:min(416px,calc(100vw - 24px));box-sizing:border-box;padding:12px 13px 11px;border-radius:12px;border:1px solid var(--bd);background:linear-gradient(160deg,var(--bg),var(--bg2));box-shadow:inset 0 1px 0 var(--sp),0 20px 48px rgba(0,0,0,.5);color:var(--fg);font:12px/1.4 var(--sans);font-variant-numeric:tabular-nums;user-select:none;opacity:0;transform:translate3d(0,6px,0) scale(.985);transform-origin:bottom right;transition:opacity .17s cubic-bezier(.22,1,.36,1),transform .17s cubic-bezier(.22,1,.36,1);position:relative}
+.card[data-open="1"]{opacity:1;transform:none}
+.card[data-theme="light"]{--bg:rgba(255,255,255,.97);--bg2:rgba(244,247,251,.98);--bd:rgba(15,23,42,.13);--sp:rgba(255,255,255,.9);--div:rgba(15,23,42,.08);--trk:rgba(15,23,42,.075);--ct:rgba(15,23,42,.032);--fg:#0f172a;--ch:#1e293b;--lb:#334155;--mu:#475569;--ac:#2563eb;--em:#0284c7;--ir:#7c3aed;--ok:#059669;--wn:#d97706;--er:#dc2626;--well:rgba(15,23,42,.028);box-shadow:inset 0 1px 0 var(--sp),0 2px 6px rgba(15,23,42,.07),0 16px 38px rgba(30,58,138,.14)}
+.card::after{content:"";position:absolute;left:0;right:0;top:100%;height:14px}
+.top{display:grid;grid-template-columns:102px minmax(0,1fr);gap:13px;align-items:stretch}
+.rail{display:flex;align-items:stretch}
+.well{width:100%;padding:6px 4px;border-radius:9px;border:1px solid var(--div);background:var(--well);display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:2px}
+.vhd{width:100%;padding:0 4px;display:flex;align-items:baseline;justify-content:space-between}
+.vhd span{font-size:9px;font-weight:600;letter-spacing:.06em;color:var(--mu)}
+.vhd strong{font-size:11px;font-weight:600;color:var(--fg)}
+.rail[data-level="warn"] .vhd strong{color:var(--wn)}
+.rail[data-level="crit"] .vhd strong{color:var(--er)}
+.vcv{width:88px;height:178px;display:block}
+.vft{font:500 9.5px/1.2 var(--mono);color:var(--mu);text-align:center;white-space:nowrap}
+.main{display:flex;flex-direction:column;min-width:0;gap:8px}
+.mhd{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--div)}
+.mtitle{font-size:11.5px;font-weight:600;color:var(--lb);white-space:nowrap}
+.acts{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
+.cmp{height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.14);color:var(--wn);font:600 10px/1 var(--mono);cursor:pointer;display:inline-flex;align-items:center;transition:background-color .14s}
+.cmp:hover{background:rgba(245,158,11,.26)}
+.cmp[hidden]{display:none!important}
+.rbtn{appearance:none;width:22px;height:22px;padding:0;border-radius:6px;border:1px solid var(--div);background:var(--ct);color:var(--mu);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:color .14s,background-color .14s,border-color .14s}
+.rbtn:hover{color:var(--fg);border-color:var(--bd);background:rgba(92,198,252,.12)}
+.rbtn[data-spin="1"] svg{animation:ag-spin .75s linear infinite}
+@keyframes ag-spin{to{transform:rotate(360deg)}}
+.hero{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hero-l{display:inline-flex;align-items:baseline;gap:7px;min-width:0}
+.pct{font-size:24px;font-weight:650;line-height:1.05;letter-spacing:-.03em;color:var(--fg)}
+.pct[data-warn="1"]{color:var(--wn)}
+.pct[data-warn="2"]{color:var(--er)}
+.sub{font-size:11px;color:var(--mu);white-space:nowrap}
+.tok{font:500 11px/1.2 var(--mono);color:var(--lb);white-space:nowrap}
+.model{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:500;color:var(--ch);min-width:0}
+.model[hidden]{display:none!important}
+.mdot{width:6px;height:6px;border-radius:50%;background:var(--ac);box-shadow:0 0 7px rgba(49,134,255,.65);flex:none}
+.mtxt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.comp{display:flex;flex-direction:column;gap:5px}
+.ctrk{position:relative;height:6px;padding:1px;border-radius:999px;background:var(--trk);display:flex;gap:1.5px;overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.22)}
+.ctrk::after{content:"";position:absolute;left:85%;top:1px;bottom:1px;width:1px;background:rgba(245,158,11,.68);pointer-events:none}
+.cseg{height:100%;border-radius:999px;min-width:0;transition:width .24s ease}
+.leg{display:flex;align-items:center;gap:10px;font-size:10.5px;color:var(--mu)}
+.ld{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.ld i{display:inline-block;width:6px;height:6px;border-radius:50%}
+.kpis{display:flex;border-radius:8px;border:1px solid var(--bd);background:var(--ct);overflow:hidden}
+.kpi{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1.5px;padding:6px 8px}
+.kpi+.kpi{border-left:1px solid var(--div)}
+.kpi[data-warn="1"]{background:rgba(245,158,11,.10)}
+.kpi[data-warn="2"]{background:rgba(248,113,113,.13)}
+.kl{font-size:10px;font-weight:500;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv{display:inline-flex;align-items:baseline;gap:2.5px;font:600 12.5px/1.2 var(--mono);color:var(--fg);white-space:nowrap}
+.kpi[data-warn="1"] .kv>span{color:var(--wn)}
+.kpi[data-warn="2"] .kv>span{color:var(--er)}
+.kv small{font-size:9.5px;font-weight:400;color:var(--mu)}
+.ksub{font:400 9.5px/1.2 var(--mono);color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pills{display:flex;flex-wrap:wrap;gap:5px}
+.pills[hidden]{display:none!important}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:var(--ct);border:1px solid var(--div);color:var(--mu);font-size:10px;line-height:1.4}
+.pill strong{font:500 10px/1.4 var(--mono);color:var(--ch)}
+.qsec{margin-top:10px;padding-top:9px;border-top:1px solid var(--div);display:flex;flex-direction:column;gap:7px}
+.qhd{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.qtitle{font-size:11px;font-weight:600;color:var(--lb);white-space:nowrap}
+.qtabs{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.qtab{appearance:none;height:19px;padding:0 7px;border-radius:999px;border:1px solid var(--div);background:var(--ct);color:var(--mu);font:500 10px/1 var(--sans);cursor:pointer;transition:all .14s}
+.qtab:hover{color:var(--fg);border-color:var(--bd)}
+.qtab[aria-pressed="true"]{color:var(--fg);border-color:rgba(92,198,252,.45);background:rgba(49,134,255,.16)}
+.qrows{display:flex;flex-direction:column;gap:7px}
+.qrow{display:flex;flex-direction:column;gap:4px}
+.qmeta{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px}
+.qmeta-l{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.qlbl{color:var(--ch);font-weight:500;white-space:nowrap}
+.qbadge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font:600 9.5px/1.3 var(--sans);white-space:nowrap;border:1px solid rgba(52,211,153,.3);background:rgba(52,211,153,.11);color:var(--ok)}
+.qbadge[data-status="tight"]{color:var(--wn);border-color:rgba(245,158,11,.38);background:rgba(245,158,11,.12)}
+.qbadge[data-status="exhaust"]{color:var(--er);border-color:rgba(248,113,113,.44);background:rgba(248,113,113,.15)}
+.qbadge[data-status="idle"]{color:var(--mu);border-color:var(--div);background:var(--ct)}
+.qmeta-r{display:inline-flex;align-items:baseline;gap:6px;font:500 11px/1.2 var(--mono);color:var(--fg);white-space:nowrap}
+.qeta{font-size:10px;font-weight:400;color:var(--mu)}
+.qtrk{height:5px;border-radius:999px;background:var(--trk);overflow:hidden}
+.qfill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--ac),var(--em));transition:width .24s ease}
+.qrow[data-warn="1"] .qfill{background:linear-gradient(90deg,#d97706,#f59e0b)}
+.qrow[data-warn="2"] .qfill{background:linear-gradient(90deg,#dc2626,#f87171)}
+.qempty{font-size:11px;color:var(--mu);padding:2px 0}
+@media (max-width:440px){.top{grid-template-columns:86px minmax(0,1fr);gap:10px}.vcv{width:74px;height:160px}}
 `.trim();
-
- // Active canvas animation state per popover (auto-stops when popover disconnects or cleanup runs)
- const vialAnims = new WeakMap(), activeVialRecs = new Set();
-
- const ensureStyle = (doc) => {
-  if (!doc || typeof doc.createElement !== 'function') return;
-  const old = doc.getElementById?.(STYLE_ID);
-  if (old) { if (old.textContent !== FUSION_CSS) old.textContent = FUSION_CSS; return; }
-  const host = doc.head || doc.documentElement;
-  if (!host?.appendChild) return;
-  const st = doc.createElement('style');
-  st.id = STYLE_ID;
-  st.textContent = FUSION_CSS;
-  host.appendChild(st);
- };
-
- // Default ON (matching upstream vial mode); '0' explicitly switches to compact bar mode
- const isVialEnabled = (win) => {
-  try { return win?.localStorage?.getItem?.(VIAL_KEY) !== '0'; } catch { return true; }
- };
- const setVialEnabled = (win, on) => {
-  try { win?.localStorage?.setItem?.(VIAL_KEY, on ? '1' : '0'); } catch {}
- };
 
  const fmtEta = (ms, lang) => {
   const n = Number(ms);
@@ -139,44 +143,6 @@
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   const u = ETA_U[lang] || ETA_U.en;
   return d > 0 ? `${d}${u[0]}${u[3]}${h}${u[1]}` : h > 0 ? `${h}${u[1]}${u[3]}${m}${u[2]}` : `${Math.max(1, m)}${u[2]}`;
- };
-
- const parseTokStr = (s) => {
-  const m = String(s || '').match(/(\d+(?:\.\d+)?)\s*([kmb])?\b/i);
-  if (!m) return 0;
-  const v = Number(m[1]);
-  if (!Number.isFinite(v)) return 0;
-  const u = (m[2] || '').toLowerCase();
-  return u === 'b' ? v * 1e9 : u === 'm' ? v * 1e6 : u === 'k' ? v * 1e3 : v;
- };
-
- const readNativeBreakdown = (ctxPanel, snap, pct) => {
-  const ctx = snap?.speed?.context || {};
-  let used = Number(ctx.usedTokens ?? ctx.used ?? 0);
-  let max = Number(ctx.maxTokens ?? ctx.limit ?? ctx.windowSize ?? 0);
-  const ratios = [];
-  if (ctxPanel) {
-   const txt = String(ctxPanel.textContent || '');
-   const om = txt.match(/(\d+(?:\.\d+)?\s*[kmb]?)\s*(?:of|\/)\s*(\d+(?:\.\d+)?\s*[kmb]?)\s*tok/i);
-   if (om) {
-    if (!used) used = parseTokStr(om[1]);
-    if (!max) max = parseTokStr(om[2]);
-   }
-   const dds = Array.from(ctxPanel.querySelectorAll?.('dl dd') || []);
-   if (dds.length >= 2 && max > 0) {
-    const r0 = Math.max(0, Math.min(1, parseTokStr(dds[0].textContent) / max));
-    const r1 = Math.max(0, Math.min(1 - r0, parseTokStr(dds[1].textContent) / max));
-    if (r0 + r1 > 0.005) ratios.push(r0, r1);
-   }
-  }
-  if (!max) max = 512000;
-  const frac = pct !== null && Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : (used > 0 && max > 0 ? Math.min(1, used / max) : 0);
-  if (!used && frac > 0) used = Math.round(frac * max);
-  if (!ratios.length && frac > 0) {
-   const r0 = Math.min(frac * 0.22, 0.14), r1 = Math.max(0, frac - r0);
-   ratios.push(r0, r1);
-  }
-  return { used, max, frac, ratios };
  };
 
  const computeForecast = (bucket, windowKey, nowMs, win) => {
@@ -210,63 +176,34 @@
   return { window: windowKey, remaining: rem, willExhaust: exh, exhaustInMs: Number.isFinite(toZero) && exh ? Math.max(0, Math.round(toZero)) : null, paceRatio: +pace.toFixed(2), status, resetInMs: leftMs };
  };
 
- const parseDurationMs = (txt) => {
-  if (!txt) return 0;
-  let ms = 0;
-  const dm = txt.match(/(\d+)\s*(?:d\b|days?\b|天|日|T\b)/i);
-  const hm = txt.match(/(\d+)\s*(?:h\b|hrs?\b|hours?\b|小时|時|時間|Std)/i);
-  const mm = txt.match(/(\d+)\s*(?:m\b|mins?\b|minutes?\b|分|分钟)/i);
-  if (dm) ms += Number(dm[1]) * 86400000;
-  if (hm) ms += Number(hm[1]) * 3600000;
-  if (mm) ms += Number(mm[1]) * 60000;
-  return ms;
+ const qWin = (b) => {
+  if (!b || typeof b !== 'object' || b.available === false || b.disabled === true) return null;
+  if (b.expired === true) return { r: 1, t: b.resetAt ?? b.resetTime, raw: b };
+  const n = Number(b.remaining ?? b.remainingFraction);
+  return Number.isFinite(n) ? { r: Math.max(0, Math.min(1, n)), t: b.resetAt ?? b.resetTime, raw: b } : null;
  };
-
- const parseNativeQuotaRow = (txt, nowMs = Date.now()) => {
-  const s = String(txt || '');
-  const pm = s.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
-  if (!pm) return null;
-  const pct = Number(pm[1]);
-  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
-  const isUsed = /used|已用|使用済み|verbraucht/i.test(s) && !/left|remaining|剩余|残り|übrig/i.test(s);
-  const rem = isUsed ? Math.max(0, Math.min(1, 1 - pct / 100)) : Math.max(0, Math.min(1, pct / 100));
-  const leftMs = parseDurationMs(s);
-  if (leftMs <= 0) return null;
-  const isWeekly = /week|7\s*d|周|週|Woche/i.test(s) || leftMs > 18e6;
-  return { windowKey: isWeekly ? 'weekly' : '5h', bucket: { remaining: rem, resetAt: nowMs + leftMs } };
- };
-
- const groupKind = (s) => {
-  const str = String(s || '');
-  if (/argon|wtu/i.test(str)) return 'gemini-argon';
-  if (/claude|anthropic|gpt|openai|opus|sonnet/i.test(str)) return 'claude';
-  if (/gemini|google/i.test(str)) return 'gemini';
+ const hasQuotaWin = (g) => Boolean(qWin(g?.windows?.['5h'] || g?.fiveHour) || qWin(g?.windows?.weekly || g?.weekly));
+ const groupKind = (g) => {
+  const s = typeof g === 'string' ? g : [g?.id, g?.groupId, g?.name, g?.label, g?.displayName].filter(Boolean).join(' ');
+  if (/argon|wtu/i.test(s)) return 'argon';
+  if (/claude|anthropic|gpt|openai|opus|sonnet|haiku/i.test(s)) return 'claude';
+  if (/gemini|google|neon|carbon|hydrogen/i.test(s)) return 'gemini';
   return 'other';
  };
-
- const pickWorstForecast = (group, nowMs, win) => {
-  const wins = [['5h', group?.windows?.['5h'] || group?.fiveHour], ['weekly', group?.windows?.weekly || group?.weekly]];
-  const rank = { exhaust: 3, tight: 2, ok: 1, idle: 0 };
-  let best = null;
-  for (const [wk, b] of wins) {
-   if (!b) continue;
-   const fc = computeForecast(b, wk, nowMs, win);
-   if (!fc) continue;
-   if (!best || (rank[fc.status] || 0) > (rank[best.status] || 0)) best = fc;
+ const chooseQuotaGroup = (groups, model, win) => {
+  const list = Array.isArray(groups) ? groups.filter((g) => g && typeof g === 'object' && hasQuotaWin(g)) : [];
+  if (!list.length) return null;
+  const uc = win?.__agCsUsageCore || G.__agCsUsageCore;
+  if (typeof uc?.chooseQuotaGroup === 'function') {
+   try { const hit = uc.chooseQuotaGroup(list, model); if (hit && hasQuotaWin(hit)) return hit; } catch {}
   }
-  return best;
+  const byK = (k) => list.find((g) => groupKind(g) === k);
+  const ms = String(model || '').toLowerCase();
+  const pick = /argon/.test(ms) ? byK('argon') || byK('gemini') : /claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b/.test(ms) ? byK('claude') : /gemini|carbon|hydrogen|neon|pro|flash/.test(ms) ? byK('gemini') || byK('argon') : null;
+  return pick || byK('gemini') || list[0];
  };
 
- const formatBadgeText = (fc, lang, t) => {
-  if (!fc) return '';
-  if (fc.status === 'exhaust' && fc.exhaustInMs > 0) {
-   const eta = fmtEta(fc.exhaustInMs, lang);
-   return eta ? `${t.exhaust} · ${t.emptyIn.replace('{e}', eta)}` : t.exhaust;
-  }
-  return t[fc.status] || t.ok;
- };
-
- const triggerCompactInsert = (win, doc, trigger) => {
+ const triggerCompactInsert = (win, doc, onDone) => {
   const ed = doc?.querySelector?.('[data-testid="agent-input-box"] [contenteditable="true"],[data-testid="agent-input-box"] textarea,[data-testid="agent-input-box"] input');
   if (ed) {
    try { (win?.__agPrismStrictInputFocus || G.__agPrismStrictInputFocus)?.allowReturnFocus?.(doc, ed, 200); } catch {}
@@ -284,33 +221,23 @@
     } catch {}
    }
   }
-  if (trigger && (trigger.getAttribute?.('aria-expanded') === 'true' || trigger.hasAttribute?.('data-popup-open'))) {
-   try { trigger.click?.(); } catch {}
-  }
+  try { onDone?.(); } catch {}
  };
 
- const stopEv = (ev) => { ev?.preventDefault?.(); ev?.stopPropagation?.(); };
- const bindBtnStable = (btn, handler) => {
-  btn.addEventListener?.('pointerdown', (ev) => { ev?.stopPropagation?.(); });
-  btn.addEventListener?.('mousedown', (ev) => { ev?.stopPropagation?.(); });
-  btn.addEventListener?.('click', (ev) => { stopEv(ev); handler(ev); });
- };
-
- // Draw upstream-style 512K optical glass cylindrical vial on 2D Canvas
  const paintVialCanvas = (cv, st) => {
-  if (!cv || typeof cv.getContext !== 'function') return;
+  if (!cv || typeof cv.getContext !== 'function') return false;
   let c;
-  try { c = cv.getContext('2d'); } catch { return; }
-  if (!c) return;
-  const w = cv.width || 176, h = cv.height || 372;
-  const x = 22, y = 24, bw = w - 44, bh = h - 40, r = 22;
+  try { c = cv.getContext('2d'); } catch { return false; }
+  if (!c) return false;
+  const w = cv.width || 176, h = cv.height || 356;
+  const x = 22, y = 22, bw = w - 44, bh = h - 38, r = 22;
   const rr = (cx, cy, cw, ch, cr) => {
    if (typeof c.roundRect === 'function') { c.beginPath(); c.roundRect(cx, cy, cw, ch, cr); return; }
    c.beginPath(); c.moveTo(cx + cr, cy); c.arcTo(cx + cw, cy, cx + cw, cy + ch, cr); c.arcTo(cx + cw, cy + ch, cx, cy + ch, cr); c.arcTo(cx, cy + ch, cx, cy, cr); c.arcTo(cx, cy, cx + cw, cy, cr); c.closePath();
   };
   c.clearRect(0, 0, w, h);
   c.fillStyle = st.light ? 'rgba(100,116,139,.22)' : 'rgba(200,220,255,.15)';
-  rr(w / 2 - 24, 7, 48, 14, 5); c.fill();
+  rr(w / 2 - 24, 6, 48, 13, 5); c.fill();
 
   c.save();
   rr(x, y, bw, bh, r);
@@ -350,13 +277,11 @@
    c.strokeStyle = 'rgba(255,255,255,.58)'; c.lineWidth = 2; c.stroke();
   }
 
-  // 85% amber threshold dashed line
   const thY = y + bh * 0.15;
   c.setLineDash?.([4, 4]); c.strokeStyle = 'rgba(245,158,11,.74)'; c.lineWidth = 1.5;
   c.beginPath(); c.moveTo(x + 6, thY); c.lineTo(x + bw - 6, thY); c.stroke();
   c.setLineDash?.([]);
 
-  // Optical glass specular streaks
   const spec = c.createLinearGradient(x, y, x + bw, y);
   spec.addColorStop(0, 'rgba(255,255,255,.24)'); spec.addColorStop(0.18, 'rgba(255,255,255,.03)');
   spec.addColorStop(0.84, 'rgba(255,255,255,0)'); spec.addColorStop(1, 'rgba(255,255,255,.15)');
@@ -369,268 +294,457 @@
   return true;
  };
 
- const stopVialRec = (rec) => {
-  if (!rec) return;
-  rec.dead = true;
-  if (rec.raf) try { (rec.win?.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout))(rec.raf); } catch {}
-  rec.raf = 0;
-  activeVialRecs.delete(rec);
-  if (rec.pop) vialAnims.delete(rec.pop);
+ const mkRefreshSvg = (doc) => {
+  const s = (t, a) => {
+   const n = typeof doc.createElementNS === 'function' ? doc.createElementNS(SVG_NS, t) : doc.createElement(t);
+   for (const [k, v] of Object.entries(a)) n.setAttribute(k, String(v));
+   return n;
+  };
+  const svg = s('svg', { viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  svg.appendChild(s('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.35-3.6' }));
+  svg.appendChild(s('polyline', { points: '13.5 2.5 13.5 5.5 10.5 5.5' }));
+  return svg;
  };
- const stopVialAnim = (pop) => { stopVialRec(vialAnims.get(pop)); };
 
- // Header actions inside [data-testid="context-usage-panel"]: >=85% /compact + stable vial mode pill
- const syncCtxHeaderActs = (win, doc, ctxPanel, trigger, pct, t, onToggleVial) => {
-  if (!ctxPanel) return;
-  const headEl = ctxPanel.children?.[0] || ctxPanel;
-  let acts = ctxPanel.querySelector?.(`[${ACTS_ATTR}="1"]`);
-  if (!acts) {
-   acts = markNoTr(mk(doc, 'span'));
-   acts.setAttribute(ACTS_ATTR, '1');
-   headEl.appendChild(acts);
-  }
-  // 1) >=85% /compact quick pill
-  let cmp = acts.querySelector?.(`[${COMPACT_ATTR}="1"]`);
-  if (pct !== null && pct >= 85) {
-   const tip = t.compactTip.replace('{p}', String(Math.round(pct)));
-   if (!cmp) {
-    cmp = markNoTr(mk(doc, 'button', 'pv-cmp', '/compact'));
-    cmp.type = 'button';
-    cmp.setAttribute(COMPACT_ATTR, '1');
-    bindBtnStable(cmp, () => triggerCompactInsert(win, doc, trigger));
-    if (acts.firstChild && typeof acts.insertBefore === 'function') acts.insertBefore(cmp, acts.firstChild); else acts.appendChild(cmp);
+ const activeCards = new Set();
+
+ function createClassicCard(opts = {}) {
+  const win = opts.win || (typeof window !== 'undefined' ? window : G);
+  const doc = opts.doc || (typeof document !== 'undefined' ? document : null);
+  const onRefresh = typeof opts.onRefresh === 'function' ? opts.onRefresh : null;
+  let portal = null, sr = null, card = null, refs = null;
+  let openState = false, pinned = false, hovering = false, closeTm = 0, animRaf = 0, dead = false;
+  let anchorEl = null, selectedGroupId = null, lastPayload = null;
+  const animSt = { frac: 0, ratios: [], crit: false, light: false, phase: 0 };
+
+  const clrClose = () => { if (closeTm) { clearTimeout(closeTm); closeTm = 0; } };
+  const stopAnim = () => {
+   if (animRaf) {
+    try { (win?.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout))(animRaf); } catch {}
+    animRaf = 0;
    }
-   cmp.title = tip;
-   cmp.setAttribute('aria-label', tip);
-  } else {
-   cmp?.remove?.();
-  }
-  // 2) Upstream .pv-btn vial/bar toggle (persistent DOM node — never destroyed across syncs!)
-  const vialOn = isVialEnabled(win);
-  let tog = acts.querySelector?.(`[${VIAL_TOG_ATTR}="1"]`);
-  if (!tog) {
-   tog = markNoTr(mk(doc, 'button', 'pv-btn'));
-   tog.type = 'button';
-   tog.setAttribute(VIAL_TOG_ATTR, '1');
-   bindBtnStable(tog, () => {
-    setVialEnabled(win, !isVialEnabled(win));
-    onToggleVial?.();
-   });
-   acts.appendChild(tog);
-  }
-  tog.setAttribute('aria-pressed', vialOn ? 'true' : 'false');
-  tog.setAttribute('data-mode', vialOn ? 'vial' : 'bar');
-  tog.title = t.vialTip;
-  setTx(tog, vialOn ? t.vial : t.bar);
- };
-
- const syncVialRail = (win, doc, pop, ctxPanel, snap, pct, t, fmtCompact, onToggleVial) => {
-  const enabled = isVialEnabled(win);
-  const existing = pop.querySelector?.(`[${VIAL_ATTR}="1"]`);
-  if (!enabled) {
-   stopVialAnim(pop);
-   existing?.remove?.();
-   pop.removeAttribute?.('data-ag-prism-vial-on');
-   return;
-  }
-  pop.setAttribute?.('data-ag-prism-vial-on', '1');
-  const bd = readNativeBreakdown(ctxPanel, snap, pct);
-  const clamped = Math.round(bd.frac * 100);
-  const level = clamped >= 85 ? 'crit' : clamped >= 65 ? 'warn' : 'ok';
-  const maxStr = fmtCompact(bd.max || 512000).toUpperCase();
-  const ratioStr = `${fmtCompact(bd.used)} / ${fmtCompact(bd.max || 512000)}`;
-
-  let rail = existing;
-  if (!rail) {
-   rail = markNoTr(mk(doc, 'div'));
-   rail.setAttribute(VIAL_ATTR, '1');
-   const well = mk(doc, 'div', 'pv-well');
-   const hd = mk(doc, 'div', 'pv-hd');
-   hd.appendChild(mk(doc, 'span', 'pv-cap-lbl', maxStr));
-   hd.appendChild(mk(doc, 'strong', 'pv-pct-val', `${clamped}%`));
-   const cv = mk(doc, 'canvas', 'pv-cv');
-   cv.width = 176; cv.height = 372;
-   bindBtnStable(cv, () => { setVialEnabled(win, false); onToggleVial?.(); });
-   const ft = mk(doc, 'div', 'pv-ft', ratioStr);
-   well.appendChild(hd); well.appendChild(cv); well.appendChild(ft);
-   rail.appendChild(well);
-   if (pop.firstChild && typeof pop.insertBefore === 'function') pop.insertBefore(rail, pop.firstChild); else pop.appendChild(rail);
-  }
-  rail.setAttribute('data-level', level);
-  rail.title = `${t.ctxLabel}: ${clamped}% (${ratioStr})`;
-  setTx(rail.querySelector?.('.pv-cap-lbl'), maxStr);
-  setTx(rail.querySelector?.('.pv-pct-val'), pct !== null || bd.frac > 0 ? `${clamped}%` : '—');
-  setTx(rail.querySelector?.('.pv-ft'), ratioStr);
-
-  const cv = rail.querySelector?.('canvas.pv-cv');
-  const light = isLightDoc(doc), crit = clamped >= 85;
-  let rec = vialAnims.get(pop);
-  if (!rec) {
-   rec = { win, doc, pop, cv, phase: 0, frac: bd.frac, ratios: bd.ratios, light, crit, raf: 0, dead: false };
-   vialAnims.set(pop, rec);
-   activeVialRecs.add(rec);
-   const painted = paintVialCanvas(cv, rec);
+  };
+  const startAnim = () => {
+   if (!refs?.vcv || animRaf || dead || !openState) return;
+   paintVialCanvas(refs.vcv, animSt);
+   const rAF = win?.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+   if (!rAF) return;
    const motionOff = doc?.documentElement?.getAttribute?.('data-ag-cs-motion') === 'off';
-   if (painted && !motionOff && typeof win?.requestAnimationFrame === 'function') {
-    const step = () => {
-     if (rec.dead || rail.isConnected === false || pop.isConnected === false || pop.hasAttribute?.('data-ending-style') || pop.hasAttribute?.('data-closed')) {
-      stopVialRec(rec);
-      return;
-     }
-     rec.phase += 0.032;
-     paintVialCanvas(rec.cv, rec);
-     rec.raf = win.requestAnimationFrame(step);
-    };
-    rec.raf = win.requestAnimationFrame(step);
-   }
-  } else {
-   rec.cv = cv; rec.frac = bd.frac; rec.ratios = bd.ratios; rec.light = light; rec.crit = crit;
-   if (!rec.raf) paintVialCanvas(cv, rec);
-  }
- };
-
- // Per-model-group quota pacing badges on real Antigravity v2.38 [data-testid="model-quota-panel"]
- const syncQuotaBadges = (win, doc, qPanel, snap, lang, t) => {
-  if (!qPanel) return;
-  const nowMs = Date.now();
-  const rank = { exhaust: 3, tight: 2, ok: 1, idle: 0 };
-  const putBadge = (host, fc) => {
-   const txt = formatBadgeText(fc, lang, t);
-   let b = host.querySelector?.(`[${Q_BADGE_ATTR}="1"]`);
-   if (!b) { b = markNoTr(mk(doc, 'span', '', txt)); b.setAttribute(Q_BADGE_ATTR, '1'); host.appendChild(b); }
-   else setTx(b, txt);
-   if (b.getAttribute?.('data-status') !== fc.status) b.setAttribute('data-status', fc.status);
+   if (motionOff) return;
+   let lastTs = 0;
+   const step = (ts) => {
+    animRaf = 0;
+    if (dead || !openState || !portal || portal.isConnected === false || doc?.hidden) return;
+    if (!lastTs || ts - lastTs >= 32) {
+     lastTs = ts || 0;
+     animSt.phase = (animSt.phase + 0.085) % (Math.PI * 2);
+     paintVialCanvas(refs.vcv, animSt);
+    }
+    animRaf = rAF(step);
+   };
+   animRaf = rAF(step);
   };
 
-  // Detect v2.38 nested group cards inside qPanel.children[1] (scrollable container) vs flat rows (tests)
-  const listWrap = qPanel.children?.[1];
-  const nestedGroups = listWrap && (listWrap.children?.length || 0) >= 1 && Array.from(listWrap.children).some((c) => (c.children?.length || 0) >= 2)
-   ? Array.from(listWrap.children).filter((c) => c && c.nodeType !== 3 && !c.hasAttribute?.(Q_STRIP_ATTR) && !c.hasAttribute?.(Q_BADGE_ATTR))
-   : [];
-  const targets = nestedGroups.length ? nestedGroups : Array.from(qPanel.children || []).filter((c) => c && c.nodeType !== 3 && !c.hasAttribute?.(Q_STRIP_ATTR) && !c.hasAttribute?.(Q_BADGE_ATTR));
+  const positionToAnchor = () => {
+   if (!portal || !anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') return;
+   const r = anchorEl.getBoundingClientRect();
+   if (!r || (!r.width && !r.height)) return;
+   const vw = Number(win?.innerWidth || doc?.documentElement?.clientWidth || 1280);
+   const vh = Number(win?.innerHeight || doc?.documentElement?.clientHeight || 800);
+   const cw = Math.min(416, Math.max(260, vw - 24));
+   const ch = Math.max(220, card?.getBoundingClientRect?.().height || 310);
+   const left = Math.max(12, Math.min(vw - cw - 12, Math.round(r.right - cw)));
+   const top = Math.max(12, Math.round(r.top - ch - 10));
+   portal.style.left = `${left}px`;
+   portal.style.top = `${Math.min(vh - ch - 12, top)}px`;
+  };
 
-  const groups = Array.isArray(snap?.groups) ? snap.groups : [];
-  const entries = [];
-  for (const g of groups) {
-   const fc = pickWorstForecast(g, nowMs, win);
-   if (!fc || fc.status === 'idle') continue;
-   entries.push({ kind: groupKind([g.id, g.name, g.label, g.displayName].join(' ')), label: String(g.label || g.displayName || g.name || g.id || ''), fc });
-  }
+  const ensureDom = () => {
+   if (portal && portal.isConnected !== false) return;
+   if (!doc?.body) return;
+   const old = doc.getElementById?.(PORTAL_ID);
+   if (old) { try { old.remove(); } catch {} }
+   portal = markNoTr(mk(doc, 'div'));
+   portal.id = PORTAL_ID;
+   portal.setAttribute(CARD_ATTR, '1');
+   portal.hidden = true;
+   const rootHost = typeof portal.attachShadow === 'function' ? (sr = portal.attachShadow({ mode: 'open' })) : portal;
+   rootHost.appendChild(mk(doc, 'style', '', CARD_CSS));
 
-  if (entries.length) {
-   const matched = new Set();
-   for (const grpEl of targets) {
-    const rk = groupKind(grpEl.textContent || '');
-    const hitIdx = entries.findIndex((e, i) => !matched.has(i) && (e.kind === rk || (e.label && String(grpEl.textContent || '').toLowerCase().includes(e.label.toLowerCase()))));
-    if (hitIdx < 0) continue;
-    matched.add(hitIdx);
-    const titleHost = nestedGroups.length ? (grpEl.children?.[0] || grpEl) : grpEl;
-    putBadge(titleHost, entries[hitIdx].fc);
+   card = mk(doc, 'section', 'card');
+   card.setAttribute('role', 'dialog');
+   card.setAttribute('aria-label', 'Telemetry');
+
+   // Top 2-col: Left vial rail + Right main
+   const top = mk(doc, 'div', 'top');
+   const rail = mk(doc, 'div', 'rail');
+   const well = mk(doc, 'div', 'well');
+   const vhd = mk(doc, 'div', 'vhd');
+   const vCap = mk(doc, 'span', '', '512K');
+   const vPct = mk(doc, 'strong', '', '0%');
+   vhd.appendChild(vCap); vhd.appendChild(vPct);
+   const vcv = mk(doc, 'canvas', 'vcv');
+   vcv.width = 176; vcv.height = 356;
+   const vft = mk(doc, 'div', 'vft', '0 / 512K');
+   well.appendChild(vhd); well.appendChild(vcv); well.appendChild(vft);
+   rail.appendChild(well);
+
+   const main = mk(doc, 'div', 'main');
+   const mhd = mk(doc, 'div', 'mhd');
+   const mtitle = mk(doc, 'span', 'mtitle', 'Context Window');
+   const acts = mk(doc, 'span', 'acts');
+   const cmpBtn = mk(doc, 'button', 'cmp', '/compact');
+   cmpBtn.type = 'button'; cmpBtn.setAttribute(COMPACT_ATTR, '1'); cmpBtn.hidden = true;
+   cmpBtn.addEventListener('click', (ev) => {
+    ev?.preventDefault?.(); ev?.stopPropagation?.();
+    triggerCompactInsert(win, doc, () => close(true));
+   });
+   const refBtn = mk(doc, 'button', 'rbtn');
+   refBtn.type = 'button'; refBtn.appendChild(mkRefreshSvg(doc));
+   refBtn.addEventListener('click', (ev) => {
+    ev?.preventDefault?.(); ev?.stopPropagation?.();
+    refBtn.setAttribute('data-spin', '1');
+    Promise.resolve(onRefresh?.(anchorEl)).finally(() => { setTimeout(() => { refBtn.removeAttribute('data-spin'); }, 320); });
+   });
+   acts.appendChild(cmpBtn); acts.appendChild(refBtn);
+   mhd.appendChild(mtitle); mhd.appendChild(acts);
+
+   const hero = mk(doc, 'div', 'hero');
+   const heroL = mk(doc, 'div', 'hero-l');
+   const pctEl = mk(doc, 'span', 'pct', '0%');
+   const subEl = mk(doc, 'span', 'sub', '');
+   heroL.appendChild(pctEl); heroL.appendChild(subEl);
+   const tokEl = mk(doc, 'span', 'tok', '0 / 512K');
+   hero.appendChild(heroL); hero.appendChild(tokEl);
+
+   const modelRow = mk(doc, 'div', 'model'); modelRow.hidden = true;
+   const mdot = mk(doc, 'span', 'mdot');
+   const mtxt = mk(doc, 'span', 'mtxt', '');
+   modelRow.appendChild(mdot); modelRow.appendChild(mtxt);
+
+   const comp = mk(doc, 'div', 'comp');
+   const ctrk = mk(doc, 'div', 'ctrk');
+   const segs = [0, 1, 2].map(() => { const s = mk(doc, 'div', 'cseg'); ctrk.appendChild(s); return s; });
+   const leg = mk(doc, 'div', 'leg');
+   const legItems = [0, 1, 2].map(() => {
+    const it = mk(doc, 'span', 'ld');
+    const dot = mk(doc, 'i');
+    const lb = mk(doc, 'span', '');
+    it.appendChild(dot); it.appendChild(lb); leg.appendChild(it);
+    return { dot, lb };
+   });
+   comp.appendChild(ctrk); comp.appendChild(leg);
+
+   const kpisEl = mk(doc, 'div', 'kpis');
+   const kpiCells = ['speed', 'ttft', 'cache'].map((id) => {
+    const cell = mk(doc, 'div', 'kpi'); cell.setAttribute('data-kpi', id);
+    const kl = mk(doc, 'span', 'kl', '');
+    const kv = mk(doc, 'span', 'kv');
+    const num = mk(doc, 'span', '', '—');
+    const unit = mk(doc, 'small', '', '');
+    kv.appendChild(num); kv.appendChild(unit);
+    const sub = mk(doc, 'span', 'ksub', '');
+    cell.appendChild(kl); cell.appendChild(kv); cell.appendChild(sub);
+    kpisEl.appendChild(cell);
+    return { id, cell, kl, num, unit, sub };
+   });
+
+   const pillsEl = mk(doc, 'div', 'pills'); pillsEl.hidden = true;
+
+   main.appendChild(mhd); main.appendChild(hero); main.appendChild(modelRow); main.appendChild(comp); main.appendChild(kpisEl); main.appendChild(pillsEl);
+   top.appendChild(rail); top.appendChild(main);
+
+   // Bottom Quota Section
+   const qsec = mk(doc, 'div', 'qsec');
+   const qhd = mk(doc, 'div', 'qhd');
+   const qtitle = mk(doc, 'span', 'qtitle', 'Model Quota');
+   const qtabs = mk(doc, 'div', 'qtabs');
+   qhd.appendChild(qtitle); qhd.appendChild(qtabs);
+   const qrows = mk(doc, 'div', 'qrows');
+   qsec.appendChild(qhd); qsec.appendChild(qrows);
+
+   card.appendChild(top); card.appendChild(qsec);
+   rootHost.appendChild(card);
+   doc.body.appendChild(portal);
+
+   card.addEventListener('pointerenter', () => { hovering = true; clrClose(); });
+   card.addEventListener('pointerleave', () => { hovering = false; if (!pinned) scheduleClose(180); });
+   card.addEventListener('pointerdown', (ev) => { ev?.stopPropagation?.(); });
+
+   refs = { rail, vCap, vPct, vcv, vft, mtitle, cmpBtn, refBtn, pctEl, subEl, tokEl, modelRow, mtxt, segs, legItems, kpiCells, pillsEl, qsec, qtitle, qtabs, qrows };
+  };
+
+  const splitValUnit = (raw) => {
+   const s = String(raw || '').trim();
+   const m = s.match(/^([0-9.,]+)\s*(.*)$/);
+   return m ? [m[1], m[2]] : [s || '—', ''];
+  };
+
+  const renderQuota = (snap, lang, t) => {
+   if (!refs) return;
+   setTx(refs.qtitle, t.quotaTitle);
+   const groups = Array.isArray(snap?.groups) ? snap.groups.filter((g) => g && typeof g === 'object' && hasQuotaWin(g)) : [];
+   while (refs.qtabs.firstChild) refs.qtabs.removeChild(refs.qtabs.firstChild);
+   while (refs.qrows.firstChild) refs.qrows.removeChild(refs.qrows.firstChild);
+
+   if (!groups.length) {
+    refs.qrows.appendChild(mk(doc, 'div', 'qempty', snap && Array.isArray(snap.groups) ? t.quotaEmpty : t.quotaLoading));
+    return;
    }
-   return;
-  }
 
-  // Zero-RPC DOM parsing: scan each group's window rows (Weekly limit / 5h limit)
-  for (const grpEl of targets) {
-   const subRows = nestedGroups.length ? Array.from(grpEl.children || []).slice(1) : [grpEl];
-   let worst = null;
-   for (const sr of subRows) {
-    const parsed = parseNativeQuotaRow(sr.textContent || '', nowMs);
-    if (!parsed) continue;
-    const fc = computeForecast(parsed.bucket, parsed.windowKey, nowMs, win);
-    if (!fc || fc.status === 'idle') continue;
-    if (!worst || (rank[fc.status] || 0) > (rank[worst.status] || 0)) worst = fc;
-   }
-   const titleHost = nestedGroups.length ? (grpEl.children?.[0] || grpEl) : grpEl;
-   if (worst) putBadge(titleHost, worst);
-   else titleHost.querySelector?.(`[${Q_BADGE_ATTR}="1"]`)?.remove?.();
-  }
- };
-
- // Stable in-place patching for [data-ag-prism-native-telemetry="1"] (zero DOM churn!)
- function renderFusion(ctx) {
-  const { win, doc, pop, trigger, snap, lang, kpis, pills, pct, fmtCompact, onToggleVial } = ctx || {};
-  if (!doc || !pop) return;
-  ensureStyle(doc);
-  const resLang = resolveLang(lang, doc);
-  const t = getT(resLang, doc);
-  const ctxP = pop.querySelector?.('[data-testid="context-usage-panel"]');
-  const qP = pop.querySelector?.('[data-testid="model-quota-panel"]');
-  const fmtC = fmtCompact || ((n) => String(Math.round(Number(n) || 0)));
-
-  syncCtxHeaderActs(win, doc, ctxP, trigger, pct, t, onToggleVial);
-  syncVialRail(win, doc, pop, ctxP, snap, pct, t, fmtC, onToggleVial);
-  syncQuotaBadges(win, doc, qP, snap, resLang, t);
-
-  let sec = pop.querySelector?.(`[${NATIVE_ATTR}="1"]`);
-  if (!kpis?.length && !pills?.length) { sec?.remove?.(); return; }
-  if (!sec) { sec = markNoTr(mk(doc, 'div')); sec.setAttribute(NATIVE_ATTR, '1'); pop.appendChild(sec); }
-
-  const shortLbl = { speed: t.spK, ttft: t.ttK, cache: t.caK };
-  let grid = sec.querySelector?.('.pvl-kpis');
-  if (kpis?.length) {
-   if (!grid) { grid = mk(doc, 'div', 'pvl-kpis'); sec.appendChild(grid); }
-   const wanted = new Set(kpis.map((k) => k.id));
-   for (const ch of Array.from(grid.children || [])) if (!wanted.has(ch.getAttribute?.('data-kpi'))) ch.remove();
-   for (const k of kpis) {
-    let card = grid.querySelector?.(`[data-kpi="${k.id}"]`);
-    if (!card) {
-     card = mk(doc, 'div', 'pvl-kpi');
-     card.setAttribute('data-kpi', k.id);
-     card.appendChild(mk(doc, 'span', 'pvl-kl'));
-     const kv = mk(doc, 'span', 'pvl-kv');
-     kv.appendChild(mk(doc, 'span', 'pvl-v'));
-     kv.appendChild(mk(doc, 'small', 'pvl-u'));
-     card.appendChild(kv);
-     card.appendChild(mk(doc, 'span', 'pvl-subline'));
-     grid.appendChild(card);
+   const activeModel = snap?.speed?.model || snap?.speed?.modelLabel || '';
+   let cur = (selectedGroupId && groups.find((g) => String(g.id || g.groupId || g.name) === selectedGroupId)) || chooseQuotaGroup(groups, activeModel, win) || groups[0];
+   if (groups.length > 1) {
+    for (const g of groups) {
+     const gid = String(g.id || g.groupId || g.name || '');
+     const lbl = String(g.label || g.displayName || g.name || gid).replace(/\s*\([^)]*\)\s*/g, '').replace(/\s+models?\b/i, '').trim().slice(0, 22);
+     const tb = mk(doc, 'button', 'qtab', lbl);
+     tb.type = 'button';
+     tb.setAttribute('aria-pressed', g === cur ? 'true' : 'false');
+     tb.addEventListener('click', (ev) => {
+      ev?.preventDefault?.(); ev?.stopPropagation?.();
+      selectedGroupId = gid;
+      if (lastPayload) update(lastPayload);
+     });
+     refs.qtabs.appendChild(tb);
     }
-    if (k.warn) card.setAttribute('data-warn', k.warn); else card.removeAttribute?.('data-warn');
-    setTx(card.querySelector?.('.pvl-kl'), shortLbl[k.id] || k.label);
-    let mainV = k.val, unit = '';
-    if (k.id === 'speed' && mainV.endsWith(' tok/s')) { mainV = mainV.slice(0, -6); unit = ' tok/s'; }
-    setTx(card.querySelector?.('.pvl-v'), mainV);
-    setTx(card.querySelector?.('.pvl-u'), unit);
-    const subEl = card.querySelector?.('.pvl-subline');
-    if (subEl) { setTx(subEl, k.sub || ''); subEl.hidden = !k.sub; }
    }
-  } else {
-   grid?.remove?.();
-  }
 
-  let pRow = sec.querySelector?.('.pv-qtasks');
-  if (pills?.length) {
-   if (!pRow) { pRow = mk(doc, 'div', 'pv-qtasks'); sec.appendChild(pRow); }
-   const wanted = new Set(pills.map((p) => p.id));
-   for (const ch of Array.from(pRow.children || [])) if (!wanted.has(ch.getAttribute?.('data-pill'))) ch.remove();
+   const nowMs = Date.now();
+   const winDefs = [
+    ['5h', t.fiveH, cur?.windows?.['5h'] || cur?.fiveHour],
+    ['weekly', t.weekly, cur?.windows?.weekly || cur?.weekly],
+   ];
+   let rendered = 0;
+   for (const [wk, label, rawB] of winDefs) {
+    const w = qWin(rawB);
+    if (!w) continue;
+    rendered++;
+    const pct = Math.round(w.r * 100);
+    const fc = computeForecast(w.raw, wk, nowMs, win);
+    const row = mk(doc, 'div', 'qrow');
+    if (pct <= 15) row.setAttribute('data-warn', '2');
+    else if (pct <= 35) row.setAttribute('data-warn', '1');
+
+    const meta = mk(doc, 'div', 'qmeta');
+    const ml = mk(doc, 'span', 'qmeta-l');
+    ml.appendChild(mk(doc, 'span', 'qlbl', label));
+    if (fc) {
+     const badgeTxt = fc.status === 'exhaust' && fc.exhaustInMs > 0
+      ? (() => { const eta = fmtEta(fc.exhaustInMs, lang); return eta ? `${t.exhaust} · ${t.emptyIn.replace('{e}', eta)}` : t.exhaust; })()
+      : (t[fc.status] || t.ok);
+     const b = mk(doc, 'span', 'qbadge', badgeTxt);
+     b.setAttribute('data-status', fc.status);
+     ml.appendChild(b);
+    }
+    const mr = mk(doc, 'span', 'qmeta-r');
+    mr.appendChild(mk(doc, 'span', '', `${pct}% ${t.left}`));
+    const rMs = fc?.resetInMs ?? (w.t ? ((typeof w.t === 'number' ? (w.t > 1e11 ? w.t : w.t * 1000) : Date.parse(String(w.t))) - nowMs) : 0);
+    const eta = fmtEta(rMs, lang);
+    if (eta) mr.appendChild(mk(doc, 'span', 'qeta', t.resetIn.replace('{e}', eta)));
+    meta.appendChild(ml); meta.appendChild(mr);
+
+    const trk = mk(doc, 'div', 'qtrk');
+    const fill = mk(doc, 'div', 'qfill');
+    fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    trk.appendChild(fill);
+    row.appendChild(meta); row.appendChild(trk);
+    refs.qrows.appendChild(row);
+   }
+   if (!rendered) refs.qrows.appendChild(mk(doc, 'div', 'qempty', t.quotaEmpty));
+  };
+
+  const update = (payload) => {
+   if (dead || !payload) return;
+   lastPayload = payload;
+   if (!openState) return;
+   ensureDom();
+   if (!refs || !card) return;
+   const { snap, lang, kpis = [], pills = [], pct: fallbackPct, fmtCompact } = payload;
+   const fmt = typeof fmtCompact === 'function' ? fmtCompact : (n) => (n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(Math.round(n || 0)));
+   const rLang = resolveLang(lang, doc);
+   const t = getT(rLang, doc);
+   const light = isLightDoc(doc);
+   card.setAttribute('data-theme', light ? 'light' : 'dark');
+   setTx(refs.mtitle, t.ctxTitle);
+   refs.refBtn.title = t.refreshTip;
+   refs.refBtn.setAttribute('aria-label', t.refreshTip);
+
+   // Context stats
+   const ctx = snap?.speed?.context || {};
+   let max = Number(ctx.maxTokens ?? ctx.limit ?? ctx.windowSize ?? 0);
+   if (!Number.isFinite(max) || max <= 0) max = 512000;
+   let used = Number(ctx.usedTokens ?? ctx.used ?? 0);
+   let frac = Number.isFinite(Number(ctx.usedFraction)) ? Number(ctx.usedFraction) : (used > 0 && max > 0 ? used / max : (fallbackPct !== null && Number.isFinite(fallbackPct) ? fallbackPct / 100 : 0));
+   frac = Math.max(0, Math.min(1, frac));
+   if (!used && frac > 0) used = Math.round(frac * max);
+   const pct = Math.round(frac * 100);
+   const warnLv = pct >= 85 ? '2' : pct >= 65 ? '1' : '';
+   const maxStr = fmt(max).toUpperCase();
+   const ratioStr = `${fmt(used)} / ${maxStr}`;
+
+   // Stratified 3-segment breakdown (System / Messages / Tools)
+   const bSys = Math.min(frac * 0.2, 0.12);
+   const bTool = frac > 0.04 ? Math.min(frac * 0.24, Math.max(0, frac - bSys) * 0.4) : 0;
+   const bMsg = Math.max(0, frac - bSys - bTool);
+   const ratios = frac > 0.002 ? [bSys, bMsg, bTool].filter((v) => v > 0.0005) : [];
+
+   // Update vial state & readout
+   refs.rail.setAttribute('data-level', pct >= 85 ? 'crit' : pct >= 65 ? 'warn' : 'ok');
+   setTx(refs.vCap, maxStr);
+   setTx(refs.vPct, `${pct}%`);
+   setTx(refs.vft, ratioStr);
+   animSt.frac = frac; animSt.ratios = ratios; animSt.crit = pct >= 85; animSt.light = light;
+   paintVialCanvas(refs.vcv, animSt);
+
+   // Update hero & /compact
+   setTx(refs.pctEl, `${pct}%`);
+   if (warnLv) refs.pctEl.setAttribute('data-warn', warnLv); else refs.pctEl.removeAttribute('data-warn');
+   setTx(refs.subEl, `${t.used} · ${Math.max(0, 100 - pct)}% ${t.free}`);
+   setTx(refs.tokEl, `${ratioStr} tok`);
+   if (pct >= 85) {
+    refs.cmpBtn.hidden = false;
+    const tip = t.compactTip.replace('{p}', String(pct));
+    refs.cmpBtn.title = tip; refs.cmpBtn.setAttribute('aria-label', tip);
+   } else {
+    refs.cmpBtn.hidden = true;
+   }
+
+   // Active model
+   const model = String(snap?.speed?.model || snap?.speed?.modelLabel || '').trim();
+   refs.modelRow.hidden = !model;
+   if (model) setTx(refs.mtxt, model);
+
+   // Composition bar + legend
+   const cols = pct >= 85 ? COLS_CRIT : COLS_NORM;
+   const segVals = [bSys, bMsg, bTool];
+   const legNames = [t.sys, t.msg, t.tool];
+   for (let i = 0; i < 3; i++) {
+    refs.segs[i].style.width = `${(segVals[i] * 100).toFixed(2)}%`;
+    refs.segs[i].style.background = cols[i];
+    refs.legItems[i].dot.style.background = cols[i];
+    setTx(refs.legItems[i].lb, legNames[i]);
+   }
+
+   // 3-col KPI strip
+   const kMap = new Map(kpis.map((k) => [k.id, k]));
+   const kLbls = { speed: t.spK, ttft: t.ttK, cache: t.caK };
+   for (const cell of refs.kpiCells) {
+    const it = kMap.get(cell.id);
+    setTx(cell.kl, kLbls[cell.id]);
+    const [num, unit] = it ? splitValUnit(it.val) : ['—', ''];
+    setTx(cell.num, num);
+    setTx(cell.unit, unit);
+    setTx(cell.sub, it?.sub || '');
+    cell.sub.hidden = !it?.sub;
+    if (it?.warn) cell.cell.setAttribute('data-warn', it.warn); else cell.cell.removeAttribute('data-warn');
+   }
+
+   // Output/Think & Subagent pills
+   while (refs.pillsEl.firstChild) refs.pillsEl.removeChild(refs.pillsEl.firstChild);
+   refs.pillsEl.hidden = !pills.length;
    for (const p of pills) {
-    let pill = pRow.querySelector?.(`[data-pill="${p.id}"]`);
-    if (!pill) {
-     pill = mk(doc, 'span', 'pv-qtask');
-     pill.setAttribute('data-pill', p.id);
-     pill.appendChild(mk(doc, 'span', 'pv-ql'));
-     pill.appendChild(mk(doc, 'strong', 'pv-qv'));
-     pRow.appendChild(pill);
-    }
-    setTx(pill.querySelector?.('.pv-ql'), p.label);
-    setTx(pill.querySelector?.('.pv-qv'), p.val);
+    const pl = mk(doc, 'span', 'pill');
+    pl.appendChild(mk(doc, 'span', '', p.label));
+    pl.appendChild(mk(doc, 'strong', '', p.val));
+    refs.pillsEl.appendChild(pl);
    }
-  } else {
-   pRow?.remove?.();
-  }
+
+   renderQuota(snap, rLang, t);
+   positionToAnchor();
+  };
+
+  const onDocDown = (ev) => {
+   if (!openState) return;
+   const path = typeof ev?.composedPath === 'function' ? ev.composedPath() : [];
+   if ((portal && (path.includes(portal) || ev?.target === portal)) || (anchorEl && (path.includes(anchorEl) || anchorEl.contains?.(ev?.target)))) return;
+   close(true);
+  };
+  const onDocKey = (ev) => { if (openState && ev?.key === 'Escape') close(true); };
+  const onWinResize = () => { if (openState) positionToAnchor(); };
+
+  let docBound = false;
+  const bindDoc = (on) => {
+   if (on === docBound) return;
+   docBound = on;
+   const m = on ? 'addEventListener' : 'removeEventListener';
+   try { doc?.[m]?.('pointerdown', onDocDown, true); } catch {}
+   try { win?.[m]?.('keydown', onDocKey, true); } catch {}
+   try { win?.[m]?.('resize', onWinResize, on ? { passive: true } : undefined); } catch {}
+  };
+
+  const open = (anchor, payload, pin = false) => {
+   if (dead || !doc?.body) return;
+   clrClose();
+   anchorEl = anchor || anchorEl;
+   if (pin) pinned = true;
+   ensureDom();
+   if (!portal || !card) return;
+   const wasOpen = openState;
+   openState = true;
+   portal.hidden = false;
+   update(payload || lastPayload);
+   positionToAnchor();
+   card.setAttribute('data-open', '1');
+   bindDoc(true);
+   if (!wasOpen) startAnim();
+  };
+
+  const close = (immediate = false) => {
+   clrClose();
+   pinned = false; hovering = false;
+   if (!openState && (!portal || portal.hidden)) return;
+   openState = false;
+   stopAnim();
+   bindDoc(false);
+   if (card) card.removeAttribute('data-open');
+   if (portal) {
+    if (immediate) portal.hidden = true;
+    else closeTm = setTimeout(() => { closeTm = 0; if (!openState && portal) portal.hidden = true; }, 170);
+   }
+  };
+
+  const scheduleClose = (ms = 180) => {
+   if (!openState || pinned || hovering) return;
+   clrClose();
+   closeTm = setTimeout(() => { closeTm = 0; if (!pinned && !hovering) close(false); }, ms);
+  };
+
+  const togglePin = (anchor, payload) => {
+   if (openState && pinned && (!anchor || anchor === anchorEl)) { close(true); return false; }
+   open(anchor, payload, true);
+   return true;
+  };
+
+  const destroy = () => {
+   if (dead) return;
+   dead = true;
+   close(true);
+   try { portal?.remove?.(); } catch {}
+   portal = sr = card = refs = anchorEl = lastPayload = null;
+   activeCards.delete(api);
+  };
+
+  const api = {
+   open, update, close, scheduleClose, cancelClose: clrClose, togglePin,
+   isOpen: () => openState, isPinned: () => pinned, getPortal: () => portal, destroy,
+  };
+  activeCards.add(api);
+  return api;
  }
 
  const cleanup = (doc) => {
-  for (const rec of [...activeVialRecs]) if (!doc || rec.doc === doc) stopVialRec(rec);
-  if (!doc) return;
-  try { doc.querySelectorAll?.('[data-ag-prism-vial-on="1"]')?.forEach?.((n) => { stopVialAnim(n); n.removeAttribute('data-ag-prism-vial-on'); }); } catch {}
-  try { doc.getElementById?.(STYLE_ID)?.remove?.(); } catch {}
-  try { doc.querySelectorAll?.(`[${ACTS_ATTR}="1"],[${COMPACT_ATTR}="1"],[${VIAL_ATTR}="1"],[${Q_BADGE_ATTR}="1"],[${Q_STRIP_ATTR}="1"]`)?.forEach?.((n) => n.remove()); } catch {}
-  try { doc.querySelectorAll?.('[data-ag-prism-ctx-host="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-ctx-host')); } catch {}
+  for (const c of [...activeCards]) { try { c.destroy(); } catch {} }
+  activeCards.clear();
+  try { doc?.getElementById?.(PORTAL_ID)?.remove?.(); } catch {}
+  try { doc?.querySelectorAll?.(`[${CARD_ATTR}="1"],#ag-prism-tel-fusion-css,[data-ag-prism-ctx-acts="1"],[data-ag-prism-compact-btn="1"],[data-ag-prism-vial-rail="1"],[data-ag-prism-quota-badge="1"],[data-ag-prism-quota-strip="1"]`)?.forEach?.((n) => n.remove()); } catch {}
  };
 
- const api = { STYLE_ID, VIAL_KEY, ensureStyle, isVialEnabled, setVialEnabled, computeForecast, parseNativeQuotaRow, renderFusion, cleanup };
+ const api = {
+  PORTAL_ID, CARD_ATTR, CARD_CSS,
+  createClassicCard, computeForecast, chooseQuotaGroup, paintVialCanvas, triggerCompactInsert, cleanup,
+ };
+ if (typeof module === 'object' && module.exports) { module.exports = api; return; }
  G.__agPrismTelFusion = api;
- if (typeof window !== 'undefined' && window && window !== G) window.__agPrismTelFusion = api;
- if (typeof module === 'object' && module.exports) module.exports = api;
+ if (typeof window !== 'undefined') window.__agPrismTelFusion = api;
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);

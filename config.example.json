@@ -10,6 +10,7 @@
   "targetFps": "180",
   "telemetryModule": "auto",
   "telemetryMetrics": "",
+  "telemetryPopoverStyle": "classic",
   "effortSliderModule": "auto",
   "effortMemory": "on",
   "thoughtTranslate": "off",

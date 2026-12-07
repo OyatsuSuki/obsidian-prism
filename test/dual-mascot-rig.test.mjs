@@ -1294,13 +1294,16 @@ test('Red-team regressions: wide rebound (reducedMotion=false), narrower restore
       removeEventListener() {},
     };
     const ctl = tbMod.createTelemetryController({ win: pWin, doc: pDoc });
-    ctl.sync({ telemetryModule: 'auto', language: 'en' });
-    await ctl.refresh(true);
-    ctl.__test.syncNativePopover();
-    const sec = popover.querySelector('[data-ag-prism-native-telemetry="1"]');
-    assert.ok(sec, 'telemetry-bar must fuse Prism Live Telemetry section into native context popover');
-    assert.equal(sec.querySelector('[data-ag-prism-compact-btn="1"]'), null, '/compact button removed from telemetry popover');
-    ctl.destroy();
+    try {
+      ctl.sync({ telemetryModule: 'auto', telemetryPopoverStyle: 'native', language: 'en' });
+      await ctl.refresh(true);
+      ctl.__test.syncNativePopover();
+      const sec = popover.querySelector('[data-ag-prism-native-telemetry="1"]');
+      assert.ok(sec, 'telemetry-bar must fuse Prism Live Telemetry section into native context popover');
+      assert.equal(sec.querySelector('[data-ag-prism-compact-btn="1"]'), null, '/compact button removed from telemetry popover');
+    } finally {
+      ctl.destroy();
+    }
     assert.equal(popover.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'destroy() must clean up injected native popover section');
   }
 });
@@ -2307,8 +2310,8 @@ test('Octopath HD-2D 16:9 Mascot Casting Stage sub-panel: Ch9 fallback when masc
   const sp = require('../src/frontend/settings-panel.js');
   const i18nLocales = require('../src/frontend/i18n-locales.js');
 
-  // 1. Strict 44 schema keys (aligned with user-facing CONFIG_SCHEMA after v2.38 pruning) & 5 mascot presets aligned with src/config/schema.cjs
-  assert.equal(Object.keys(sp.PRISM_SETTINGS_SCHEMA).length, 44, 'PRISM_SETTINGS_SCHEMA must remain strictly 44 keys');
+  // 1. Strict 45 schema keys (aligned with user-facing CONFIG_SCHEMA incl. telemetryPopoverStyle) & 5 mascot presets aligned with src/config/schema.cjs
+  assert.equal(Object.keys(sp.PRISM_SETTINGS_SCHEMA).length, 45, 'PRISM_SETTINGS_SCHEMA must remain strictly 45 keys');
   assert.deepEqual([...sp.PRISM_SETTINGS_SCHEMA.mascot.allowed], ['crab', 'minis', 'quad', 'quad-minis', 'off']);
 
   // 2. 4-language coverage (including all stage keys), /4 cap copy, zero CJK in en/de, and 0 new keys leaked into RUNTIME_UI_KEYS

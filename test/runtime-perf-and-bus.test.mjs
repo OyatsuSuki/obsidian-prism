@@ -1088,7 +1088,7 @@ describe("perf-optimizations", () => {
     assert.equal(fs.existsSync(path.join(ROOT, 'vendor', 'sidebar-studio')), false, 'Retired vendor/sidebar-studio directory must remain removed');
 
     const tbSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'pulse-dashboard', 'telemetry-bar.js'), 'utf8');
-    assert.ok(tbSrc.includes('includeQuota: false'), 'telemetry-bar must never poll quota during conversation telemetry');
+    assert.ok(tbSrc.includes('includeQuota') && tbSrc.includes('isClassicStyle() && classicCard?.isOpen?.()'), 'telemetry-bar must only fetch quota on-demand when classic card is open (0 background quota polling)');
     assert.ok(tbSrc.includes('includeConversations: false'), 'telemetry-bar must skip full conversation listing');
     assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(tbSrc), false, 'telemetry-bar must use 0 HTML sinks');
     assert.ok(tbSrc.includes("bus.subscribe('telemetry-bar'") && tbSrc.includes('throttleMs: 250'), 'telemetry-bar must reuse dom-bus with 250ms throttling');

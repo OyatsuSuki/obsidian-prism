@@ -177,6 +177,7 @@
     thoughtView: mkSp(['immersive', 'bilingual']),
     telemetryModule: S_AUTO,
     telemetryMetrics: S_STR,
+    telemetryPopoverStyle: mkSp(['classic', 'native']),
     effortSliderModule: S_AUTO,
     effortMemory: S_ON,
     omniModule: S_ON,
@@ -2339,6 +2340,7 @@
         ['homeRipple', isMotionOff || effVal('homeLayout', l) === 'off'],
         ['convRipple', isMotionOff],
         ['linkTarget', effVal('omniModule', l) === 'off'],
+        ['telemetryPopoverStyle', effVal('telemetryModule', l) === 'off'],
         ['darkAura', effVal('ambientIntensity', l) === '0'],
         ['darkAuraStyle', effVal('ambientIntensity', l) === '0'],
       ]) {
@@ -2808,6 +2810,7 @@
             RS('thoughtTrigger', [['preload', U('optTriggerPreload')], ['expand', U('optTriggerExpand')]]),
             RS('thoughtView', [['immersive', U('optThoughtImmersive')], ['bilingual', U('optThoughtBilingual')]]),
             RS('telemetryModule', autoOnOff, 'Telemetry'),
+            RS('telemetryPopoverStyle', [['classic', U('optTelPopClassic')], ['native', U('optTelPopNative')]]),
             RS('effortSliderModule', autoOnOff, 'EffortSlider'),
             RS('effortMemory', onOffStr, 'EffortMemory'),
             RS('omniModule', onOffStr, 'Omni'),
@@ -2829,7 +2832,7 @@
             { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language', 'hostLocalization'] },
             { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'codeFont', 'codeLigatures', 'mascot', 'sidebarRestyle', 'sidebarCompact'] },
             { id: 'thought', title: U('grpThought'), keys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'] },
-            { id: 'modules', title: U('groupModules'), keys: ['telemetryModule', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget'] },
+            { id: 'modules', title: U('groupModules'), keys: ['telemetryModule', 'telemetryPopoverStyle', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: [] },
           ];
 

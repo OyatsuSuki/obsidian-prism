@@ -97,16 +97,8 @@ if (out.palette === 'claude') out.palette = 'warm';
 out.performanceMode = normPerfMode(out.performanceMode);
 out.homeLayout = out.homeMode = pickOf(out.homeLayout ?? out.homeMode, 'classic|off', 'studio');
 out.ambientIntensity = String(out.ambientIntensity ?? '100');
-for (const [k, s, d] of [
-['palette', 'host|obsidian|warm', 'obsidian'], ['motionLevel', 'off|subtle|standard|ultra', 'ultra'],
-['targetFps', '60|120|180|native', '180'], ['telemetryModule', 'on|off', 'auto'],
-['effortSliderModule', 'on|off', 'auto'], ['hostLocalization', 'on|off', 'auto'],
-['thoughtTranslate', 'machine|ai', 'off'], ['accentTone', 'follow|cobalt|iris|amber|mono', 'follow'],
-['cornerStyle', 'sharp|balanced|soft', 'balanced'], ['chatFont', 'default|system-sans|noto-sans|inter|harmony|custom', 'default'],
-['codeFont', 'default|jetbrains|cascadia|sfmono|custom', 'default'], ['ambientIntensity', '0|35|70|100', '100'],
-['darkAura', 'subtle|balanced|vivid', 'balanced'], ['convAura', 'breathe|static|off', 'breathe'],
-]) out[k] = pickOf(out[k], s, d);
-for (const [bKey, sKey] of BOOL_ALIAS_PAIRS) { const v = out[bKey] !== undefined ? out[bKey] : out[sKey], on = v === undefined ? true : v !== false && v !== 'off'; out[bKey] = on; out[sKey] = on ? 'on' : 'off'; }
+for (const [k, s, d] of [['palette','host|obsidian|warm','obsidian'],['motionLevel','off|subtle|standard|ultra','ultra'],['targetFps','60|120|180|native','180'],['telemetryModule','on|off','auto'],['effortSliderModule','on|off','auto'],['hostLocalization','on|off','auto'],['thoughtTranslate','machine|ai','off'],['accentTone','follow|cobalt|iris|amber|mono','follow'],['cornerStyle','sharp|balanced|soft','balanced'],['chatFont','default|system-sans|noto-sans|inter|harmony|custom','default'],['codeFont','default|jetbrains|cascadia|sfmono|custom','default'],['ambientIntensity','0|35|70|100','100'],['darkAura','subtle|balanced|vivid','balanced'],['convAura','breathe|static|off','breathe']]) out[k] = pickOf(out[k], s, d);
+for (const [bKey, sKey] of BOOL_ALIAS_PAIRS) { const v = out[bKey] ?? out[sKey], on = v === undefined ? true : v !== false && v !== 'off'; out[bKey] = on; out[sKey] = on ? 'on' : 'off'; }
 if (out.homeGlow === undefined && out.homeRipple === false) out.homeGlow = false;
 out.placeholderStyle = out.promptStyle = (out.placeholderStyle ?? out.promptStyle) === 'host' ? 'host' : 'studio';
 out.mascot = out.mascot === 'off' || out.mascot === false ? 'off' : /^(minis|quad(-minis)?|r:[ckdw0-4,+m]+)$/.test(out.mascot) ? out.mascot : 'crab';
@@ -116,51 +108,51 @@ out.autoUpdate = out.autoUpdate === 'on' || out.autoUpdate === true ? 'on' : 'of
 for (const k of BT_KEYS) out[k] = out[k] === undefined ? true : out[k] !== false && out[k] !== 'off';
 for (const k of ['telemetryMetrics', 'chatFontCustom', 'codeFontCustom']) out[k] = typeof out[k] === 'string' ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
 for (const k of ['omniModule', 'effortMemory']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
-for (const [k, a, b] of [['lightPreset','alabaster','crystal'],['darkAuraStyle','neon','prism'],['thoughtTrigger','expand','preload'],['scrollBottomMotion','instant','smooth'],['thoughtView','bilingual','immersive'],['linkTarget','external','builtin'],['updateChannel','beta','stable']]) out[k] = out[k] === a ? a : b;
-const mig = (v) => { if (typeof v !== 'string') return ''; const t = v.trim(); if (!t) return ''; const low = t.toLowerCase().replace(/_/g, '-'); if (/^(?:zh|yue)/.test(low) || incS(low, 'cantonese')) return 'zh-CN'; if (/^(?:ja|jp)/.test(low)) return 'ja'; if (/^de(?:$|-)/.test(low)) return 'de'; return low === 'auto' ? 'auto' : 'en'; };
+for (const [k, a, b] of [['lightPreset','alabaster','crystal'],['darkAuraStyle','neon','prism'],['thoughtTrigger','expand','preload'],['scrollBottomMotion','instant','smooth'],['thoughtView','bilingual','immersive'],['linkTarget','external','builtin'],['updateChannel','beta','stable'],['telemetryPopoverStyle','native','classic']]) out[k] = out[k] === a ? a : b;
+const mig = (v) => { if (typeof v !== 'string') return ''; const low = v.trim().toLowerCase().replace(/_/g, '-'); if (!low) return ''; return /^(?:zh|yue)/.test(low) || incS(low, 'cantonese') ? 'zh-CN' : /^(?:ja|jp)/.test(low) ? 'ja' : /^de(?:$|-)/.test(low) ? 'de' : low === 'auto' ? 'auto' : 'en'; };
 const rawLang = (out.language && out.language !== 'auto' ? mig(out.language) : '') || (out.lang && out.lang !== 'auto' ? mig(out.lang) : '');
 if (rawLang) out.language = out.lang = rawLang;
 return out;
 };
 
-const expandSettingAliases = (rawPatch) => {
-const patch = { ...(rawPatch || {}) };
-if (patch.palette === 'claude') patch.palette = 'warm';
-if (patch.mascot === 'dual') patch.mascot = 'crab';
-if ('performanceMode' in patch) patch.performanceMode = normPerfMode(patch.performanceMode);
-for (const [a, b] of [['language', 'lang'], ['homeLayout', 'homeMode'], ['placeholderStyle', 'promptStyle']]) if (a in patch) patch[b] = patch[a]; else if (b in patch) patch[a] = patch[b];
-for (const [bKey, sKey] of BOOL_ALIAS_PAIRS) if (bKey in patch || sKey in patch) { const v = bKey in patch ? patch[bKey] : patch[sKey], on = v !== false && v !== 'off'; patch[bKey] = on; patch[sKey] = on ? 'on' : 'off'; }
-if ('convRipple' in patch) patch.convRipple = normConvRipple(patch.convRipple);
-for (const k of BF_KEYS) if (typeof patch[k] === 'string') patch[k] = patch[k] === 'on' || patch[k] === 'true';
-for (const k of BT_KEYS) if (typeof patch[k] === 'string') patch[k] = patch[k] !== 'off' && patch[k] !== 'false';
-for (const k of ONOFF_STR_KEYS) if (typeof patch[k] === 'boolean') patch[k] = patch[k] ? 'on' : 'off';
+const expandSettingAliases=(rawPatch)=>{
+const patch={...(rawPatch||{})};
+if(patch.palette==='claude')patch.palette='warm';
+if(patch.mascot==='dual')patch.mascot='crab';
+if('performanceMode'in patch)patch.performanceMode=normPerfMode(patch.performanceMode);
+for(const[a,b]of[['language','lang'],['homeLayout','homeMode'],['placeholderStyle','promptStyle']])if(a in patch)patch[b]=patch[a];else if(b in patch)patch[a]=patch[b];
+for(const[bKey,sKey]of BOOL_ALIAS_PAIRS)if(bKey in patch||sKey in patch){const v=bKey in patch?patch[bKey]:patch[sKey],on=v!==false&&v!=='off';patch[bKey]=on;patch[sKey]=on?'on':'off';}
+if('convRipple'in patch)patch.convRipple=normConvRipple(patch.convRipple);
+for(const k of BF_KEYS)if(typeof patch[k]==='string')patch[k]=patch[k]==='on'||patch[k]==='true';
+for(const k of BT_KEYS)if(typeof patch[k]==='string')patch[k]=patch[k]!=='off'&&patch[k]!=='false';
+for(const k of ONOFF_STR_KEYS)if(typeof patch[k]==='boolean')patch[k]=patch[k]?'on':'off';
 return patch;
 };
 
-const stripRuntimeMetaKeys = (obj) => {
-const { binding, pollIntervalMs, codeHash, __fromFile, __ackEpoch, __uiSlice, ...clean } = obj || {};
+const stripRuntimeMetaKeys=(obj)=>{
+const{binding,pollIntervalMs,codeHash,__fromFile,__ackEpoch,__uiSlice,...clean}=obj||{};
 return clean;
 };
-const writeSavedCfg = (obj) => { const s = SJ(obj); LS.setItem(STORAGE_PRISM_KEY, s); LS.setItem(STORAGE_LEGACY_V3_KEY, s); };
+const writeSavedCfg=(obj)=>{const s=SJ(obj);LS.setItem(STORAGE_PRISM_KEY,s);LS.setItem(STORAGE_LEGACY_V3_KEY,s);};
 
-const readLsObj = (k) => safeParseJsonObj(LS.getItem(k));
-const loadSettings = (base, explicitOverride = null, readOnly = false) => {
-try {
-const cleanBase = expandSettingAliases(stripRuntimeMetaKeys(base)), baseJson = SJ(cleanBase);
-const prevBaseRaw = LS.getItem(STORAGE_FILE_CFG_KEY), prevBaseObj = safeParseJsonObj(prevBaseRaw);
-const savedLegacyColon = readLsObj(STORAGE_LEGACY_COLON_KEY), savedPrism = readLsObj(STORAGE_PRISM_KEY);
-const mergedSaved = { ...(readLsObj(STORAGE_LEGACY_V3_KEY) || {}), ...(savedLegacyColon || {}), ...(savedPrism || {}) };
-if (readOnly) return normalizeConfigShape({ ...cleanBase, ...(prevBaseObj || {}), ...mergedSaved });
-let savedMutated = false;
-if (prevBaseObj) for (const [k, v] of O.entries(cleanBase)) if (SJ(prevBaseObj[k]) !== SJ(v)) { O.assign(mergedSaved, expandSettingAliases({ [k]: v })); savedMutated = true; }
-if (explicitOverride && typeof explicitOverride === 'object') {
-const cleanOverride = stripRuntimeMetaKeys(explicitOverride);
-if (O.keys(cleanOverride).length) { O.assign(mergedSaved, expandSettingAliases(cleanOverride)); savedMutated = true; }
+const readLsObj=(k)=>safeParseJsonObj(LS.getItem(k));
+const loadSettings=(base,explicitOverride=null,readOnly=false)=>{
+try{
+const cleanBase=expandSettingAliases(stripRuntimeMetaKeys(base)),baseJson=SJ(cleanBase);
+const prevBaseRaw=LS.getItem(STORAGE_FILE_CFG_KEY),prevBaseObj=safeParseJsonObj(prevBaseRaw);
+const savedLegacyColon=readLsObj(STORAGE_LEGACY_COLON_KEY),savedPrism=readLsObj(STORAGE_PRISM_KEY);
+const mergedSaved={...(readLsObj(STORAGE_LEGACY_V3_KEY)||{}),...(savedLegacyColon||{}),...(savedPrism||{})};
+if(readOnly)return normalizeConfigShape({...cleanBase,...(prevBaseObj||{}),...mergedSaved});
+let savedMutated=false;
+if(prevBaseObj)for(const[k,v]of O.entries(cleanBase))if(SJ(prevBaseObj[k])!==SJ(v)){O.assign(mergedSaved,expandSettingAliases({[k]:v}));savedMutated=true;}
+if(explicitOverride&&typeof explicitOverride==='object'){
+const cleanOverride=stripRuntimeMetaKeys(explicitOverride);
+if(O.keys(cleanOverride).length){O.assign(mergedSaved,expandSettingAliases(cleanOverride));savedMutated=true;}
 }
-if (!prevBaseRaw || prevBaseRaw !== baseJson) LS.setItem(STORAGE_FILE_CFG_KEY, baseJson);
-if (savedMutated || (!savedPrism && (savedLegacyColon || LS.getItem(STORAGE_LEGACY_V3_KEY)))) writeSavedCfg(mergedSaved);
-if (savedLegacyColon) LS.removeItem?.(STORAGE_LEGACY_COLON_KEY);
-return normalizeConfigShape({ ...cleanBase, ...mergedSaved });
+if(!prevBaseRaw||prevBaseRaw!==baseJson)LS.setItem(STORAGE_FILE_CFG_KEY,baseJson);
+if(savedMutated||(!savedPrism&&(savedLegacyColon||LS.getItem(STORAGE_LEGACY_V3_KEY))))writeSavedCfg(mergedSaved);
+if(savedLegacyColon)LS.removeItem?.(STORAGE_LEGACY_COLON_KEY);
+return normalizeConfigShape({...cleanBase,...mergedSaved});
 } catch {
 return normalizeConfigShape({ ...stripRuntimeMetaKeys(base), ...stripRuntimeMetaKeys(explicitOverride) });
 }
@@ -745,7 +737,7 @@ function syncAbsorbedModules(force = false) {
 const tel = getTel(), eff = W.__agPrismEffortSlider, cp = getCrystalPrismCore(), th = getTh(), thUi = W.__agPrismThoughtSettingsUi;
 const omni = W.__agPrismOmni, meta = W.__agPrismOmniServerMeta || null, hiInst = W.__agPrismHostI18n;
 const motionLv = getMotionLevel(), hiMode = aoMode('hostLocalization'), curLang = getLang();
-const key = [VERSION, curLang, motionLv, getTelemetryMode(), cfg.telemetryMetrics, aoMode('effortSliderModule'), onOffMode('effortMemory'), hiMode, getThoughtTranslateMode(), cfg.thoughtTrigger === 'expand' ? 'expand' : 'preload', getThoughtView(), onOffMode('omniModule'), getLinkTarget(), meta?.baseUrl || '', +!!tel, +!!eff, +!!cp, +!!hiInst, +!!th, +!!thUi, +!!omni].join('|');
+const key = [VERSION, curLang, motionLv, getTelemetryMode(), cfg.telemetryMetrics, cfg.telemetryPopoverStyle, aoMode('effortSliderModule'), onOffMode('effortMemory'), hiMode, getThoughtTranslateMode(), cfg.thoughtTrigger, getThoughtView(), onOffMode('omniModule'), getLinkTarget(), meta?.baseUrl || '', +!!tel, +!!eff, +!!cp, +!!hiInst, +!!th, +!!thUi, +!!omni].join('|');
 if (!force && key === lastAbsorbedSyncKey) return;
 const crystalArrived = Boolean(cp && cp !== lastCrystalPrismCore);
 lastCrystalPrismCore = cp || null;

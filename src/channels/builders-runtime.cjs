@@ -98,7 +98,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const cleanupTelemetry = () => {
       try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
       try { (window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.destroy?.(); } catch {}
-      try { document.querySelectorAll?.('#ag-prism-pulse-bar,#ag-prism-tel-fusion-css,[data-ag-prism-pulse-bar],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"],[data-ag-prism-ctx-acts="1"],[data-ag-prism-compact-btn="1"],[data-ag-prism-vial-rail="1"],[data-ag-prism-quota-badge="1"],[data-ag-prism-quota-strip="1"]')?.forEach?.((n) => n.remove()); } catch {}
+      try { document.querySelectorAll?.('#ag-prism-pulse-bar,#ag-prism-pulse-card-portal,#ag-prism-tel-fusion-css,[data-ag-prism-pulse-bar],[data-ag-prism-classic-card="1"],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"],[data-ag-prism-ctx-acts="1"],[data-ag-prism-compact-btn="1"],[data-ag-prism-vial-rail="1"],[data-ag-prism-quota-badge="1"],[data-ag-prism-quota-strip="1"]')?.forEach?.((n) => n.remove()); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-ctx-host="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-ctx-host')); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-vial-on="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-vial-on')); } catch {}
       try { delete window.__agPrismTelemetry; delete window.__agPrismTelFusion; } catch {}
@@ -152,7 +152,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function buildTelemetryChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryMetrics', 'language', 'lang']);
+    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryMetrics', 'telemetryPopoverStyle', 'language', 'lang']);
     const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
     if (!shouldEnableTelemetry(cfg)) return '';
     const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
@@ -160,6 +160,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const slimCfg = {
       telemetryModule: cfg.telemetryModule,
       telemetryMetrics: cfg.telemetryMetrics || '',
+      telemetryPopoverStyle: cfg.telemetryPopoverStyle === 'native' ? 'native' : 'classic',
       language: cfg.language || cfg.lang || 'auto',
     };
     const tokenMap = {

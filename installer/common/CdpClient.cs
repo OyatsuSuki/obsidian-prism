@@ -845,7 +845,7 @@ namespace AgyClaudeStyle
             { "palette", "obsidian", "host,obsidian,warm,claude" }, { "lightPreset", "crystal", "crystal,alabaster" },
             { "darkAuraStyle", "prism", "prism,neon" }, { "motionLevel", "ultra", "off,subtle,standard,ultra" },
             { "performanceMode", "balanced", "balanced,performance,quality,auto,eco" }, { "targetFps", "180", "60,120,180,native" },
-            { "telemetryModule", "auto", "A" },
+            { "telemetryModule", "auto", "A" }, { "telemetryPopoverStyle", "classic", "classic,native" },
             { "effortSliderModule", "auto", "A" }, { "effortMemory", "on", "O" },
             { "thoughtTranslate", "off", "off,machine,ai" }, { "thoughtTrigger", "preload", "preload,expand" },
             { "homeLayout", "studio", "studio,classic,off" }, { "homeMode", "studio", "studio,classic,off" },

@@ -581,7 +581,7 @@ test('v2.38 telemetry-bar helpers, includeQuota:false, popover fusion, >=80% /co
 
   const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
   try {
-    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache,tokens', language: 'en' });
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache,tokens', telemetryPopoverStyle: 'native', language: 'en' });
     await ctl.refresh(true);
 
     assert.ok(rpcCalls.length >= 1);
@@ -653,7 +653,7 @@ test('v2.38 telemetry-bar 2-column popover layout + pure click-to-toggle & lossl
 
   const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
   try {
-    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
     await ctl.refresh(true);
 
     const barBtn = env.doc.getElementById('ag-prism-pulse-bar').shadowRoot.querySelector('button.bar');
@@ -2046,7 +2046,7 @@ test('sustained TPS spike filtering, latest TTFT, stable subagent share & multi-
   };
   const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
   try {
-    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
     await ctl.refresh(true);
     ctl.__test.syncNativePopover();
 
@@ -2098,7 +2098,7 @@ test('PR #249 telemetry accuracy: total-output decode TPS, per-model 5-step wind
   env.body.appendChild(pop);
   const win = { location: { href: `https://127.0.0.1:41621/c/${CID_1}` }, __agPrismMetricsBridge: { getMetrics: async () => ({ connection: 'live', speed: { ...m } }) } };
   const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
-  ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+  ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
   return ctl.refresh(true).then(() => {
     ctl.__test.syncNativePopover();
     const sec = pop.querySelector('[data-ag-prism-native-telemetry="1"]');
@@ -2133,7 +2133,7 @@ test('v2.38 regressions: model panel never overflows 320px host overlay & teleme
   };
   const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
   try {
-    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
     assert.equal(calls, 0, 'Must not fetch while on .agy-home');
 
     // URL changes to /c/<CID_1> BEFORE .agy-home unmounts: must NOT poison lastCid!
@@ -2213,7 +2213,7 @@ test('v2.38 telemetry popover QoL: click-only toggle (zero hover popup), window-
 
   const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
   try {
-    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
     await ctl.refresh(true);
     const barHost = env.doc.getElementById('ag-prism-pulse-bar');
     const barBtn = barHost.shadowRoot.querySelector('button.bar');
@@ -2247,7 +2247,7 @@ test('v2.38 telemetry popover QoL: click-only toggle (zero hover popup), window-
     footer.appendChild(staleEl);
     const ctl2 = telemetryBar.createTelemetryController({ win, doc: env.doc });
     try {
-      ctl2.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
+      ctl2.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
       await ctl2.refresh(true);
       ctl.__test.renderBar();
       assert.equal(ctl.isDestroyed(), true, 'Superseded older telemetry controller must auto-destroy on next tick');
@@ -2264,7 +2264,7 @@ test('v2.38 telemetry popover QoL: click-only toggle (zero hover popup), window-
   assert.equal(winListeners.length, 0, 'destroy() must unregister all window capture bar listeners');
 });
 
-test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, optional 512K vial rail, quota pacing badges & instant session-switch refresh', async () => {
+test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (default) vs pure native 2-col fusion & live switching', async () => {
   const env = createFusionDom({ lang: 'zh-CN', withShadow: true });
   const conv = env.makeNode('div', { attrs: { 'data-testid': 'conversation-view', 'data-cascade-id': CID_1 } });
   const inputBox = env.makeNode('div', { attrs: { 'data-testid': 'agent-input-box' } });
@@ -2274,7 +2274,7 @@ test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, option
   inputBox.appendChild(editor);
   const footer = env.makeNode('div', { className: 'agy-composer-footer' });
   const trig = env.makeNode('button', {
-    attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'true', 'aria-controls': 'w5-pop', 'aria-label': 'Context 72%' },
+    attrs: { 'data-testid': 'context-usage-indicator', 'aria-expanded': 'true', 'aria-controls': 'dual-pop', 'aria-label': 'Context 72%' },
   });
   let trigClicks = 0;
   trig.click = () => {
@@ -2286,34 +2286,43 @@ test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, option
   conv.appendChild(footer);
   env.body.appendChild(conv);
 
-  const pop = env.makeNode('div', { id: 'w5-pop', attrs: { id: 'w5-pop', role: 'dialog' }, text: 'Context window 72% used' });
+  const pop = env.makeNode('div', { id: 'dual-pop', attrs: { id: 'dual-pop', role: 'dialog' }, text: 'Context window 72% used' });
   const inner = env.makeNode('div');
   const ctxPanel = env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' } });
   const uCol = env.makeNode('div');
   const qPanel = env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } });
-  const qRowClaude = env.makeNode('div', { text: 'Claude 18% left · resets in 3h 20m' });
-  const qRowGemini = env.makeNode('div', { text: 'Gemini 92% left · resets in 4h 10m' });
-  qPanel.appendChild(qRowClaude);
-  qPanel.appendChild(qRowGemini);
+  qPanel.appendChild(env.makeNode('div', { text: 'Claude 18% left · resets in 3h 20m' }));
   uCol.appendChild(qPanel);
   inner.appendChild(ctxPanel);
   inner.appendChild(uCol);
   pop.appendChild(inner);
   env.body.appendChild(pop);
 
-  const store = new Map();
   let insertedText = '';
   env.doc.execCommand = (cmd, _ui, val) => {
     if (cmd === 'insertText') { insertedText = val; editor.textContent = val; return true; }
     return false;
   };
+  const nowMs = Date.now();
   const rpcCalls = [];
   let onDomBus = null;
+  let usedTokens = 368000;
+  const winListeners = new Map();
   const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
     location: { href: `https://127.0.0.1:41621/c/${CID_1}`, pathname: `/c/${CID_1}` },
-    localStorage: {
-      getItem: (k) => (store.has(k) ? store.get(k) : null),
-      setItem: (k, v) => { store.set(k, String(v)); },
+    addEventListener(type, fn, opts) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add({ fn, opts });
+    },
+    removeEventListener(type, fn) {
+      const s = winListeners.get(type);
+      if (!s) return;
+      for (const rec of [...s]) if (rec.fn === fn) s.delete(rec);
+    },
+    dispatchWin(type, ev = {}) {
+      for (const rec of [...(winListeners.get(type) || [])]) rec.fn(ev);
     },
     __agPrismDomBus: { subscribe(_id, fn) { onDomBus = fn; return () => { onDomBus = null; }; } },
     __agPrismMetricsBridge: {
@@ -2323,15 +2332,34 @@ test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, option
           connection: 'live',
           speed: {
             conversationId: inp.conversationId || CID_1,
+            model: 'Gemini 4 Neon High',
             recentSustainedTps: 94.5,
             sustainedPeakTps: 142.0,
             latestTtftSeconds: 1.4,
             sessionTtftSeconds: 2.3,
             cache: { latestHitRate: 0.35, hitRate: 0.88, latestBreak: true },
             counts: { responseOutput: 18000, thinkingOutput: 6500 },
-            context: { usedTokens: 368000, maxTokens: 512000, usedPercent: 72 },
+            context: { usedTokens, maxTokens: 512000, usedFraction: usedTokens / 512000 },
             taskUsage: { subagents: 2, ownTokens: 30000, subagentTokens: 10000, tokens: { totalTokens: 40000 } },
           },
+          groups: inp.includeQuota ? [
+            {
+              id: 'gemini',
+              label: 'Gemini 4',
+              windows: {
+                '5h': { remaining: 0.78, resetAt: nowMs + 3 * 3600e3 },
+                weekly: { remaining: 0.64, resetAt: nowMs + 4 * 86400e3 },
+              },
+            },
+            {
+              id: 'claude',
+              label: 'Claude Opus',
+              windows: {
+                '5h': { remaining: 0.14, resetAt: nowMs + 3 * 3600e3 },
+                weekly: { remaining: 0.42, resetAt: nowMs + 5 * 86400e3 },
+              },
+            },
+          ] : [],
         };
       },
     },
@@ -2339,58 +2367,91 @@ test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, option
 
   const ctl = telemetryBar.createTelemetryController({ win, doc: env.doc });
   try {
+    // 1) Default style is 'classic': native popover stays 100% untouched
     ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', language: 'zh-CN' });
     await ctl.refresh(true);
     ctl.__test.syncNativePopover();
+    assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), null, 'Classic mode must not alter native popover layout');
+    assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'Classic mode must not inject rows into native popover');
 
-    // 1) Upstream unified 3-column KPI strip (.pvl-kpis) + .pv-qtask pills + cache warn tint
-    const sec = pop.querySelector('[data-ag-prism-native-telemetry="1"]');
-    assert.ok(sec, 'Telemetry section mounted');
-    const kpiCards = sec.querySelectorAll('.pvl-kpi');
-    assert.equal(kpiCards.length, 3, 'Must render upstream 3-column KPI strip (speed, ttft, cache)');
-    const cacheKpi = sec.querySelector('[data-kpi="cache"]');
-    assert.equal(cacheKpi?.getAttribute('data-warn'), '2', 'Severe cache break must mark cache KPI with data-warn="2"');
-    assert.equal(sec.querySelectorAll('.pv-qtask').length, 2, 'Must render upstream rounded pills for out/think & subagent');
-    assert.ok(env.doc.getElementById('ag-prism-tel-fusion-css'), 'Fusion style must be injected into doc');
+    // 2) Hovering or clicking #ag-prism-pulse-bar opens standalone classic Shadow DOM card without clicking native trigger
+    const bar = footer.querySelector('#ag-prism-pulse-bar');
+    const barBtn = bar?.shadowRoot?.querySelector('button.bar');
+    assert.ok(bar && barBtn, 'Telemetry bar & shadow button mounted in footer');
+    barBtn.dispatchEvent({ type: 'pointerenter' });
+    await sleep(15);
+    const portal0 = env.doc.getElementById('ag-prism-pulse-card-portal');
+    assert.ok(portal0 && portal0.hidden === false, 'Hovering bar in classic mode must open classic card');
+    // Click pins the classic card
+    barBtn.click();
+    await sleep(15);
 
-    // 2) Zero-RPC quota pacing badges on native [data-testid="model-quota-panel"]
-    assert.ok(rpcCalls.every((c) => c.includeQuota === false), 'Must maintain zero extra quota RPCs');
-    const claudeBadge = qRowClaude.querySelector('[data-ag-prism-quota-badge="1"]');
-    assert.ok(claudeBadge && claudeBadge.getAttribute('data-status') === 'exhaust', `Expected exhaust badge on fast-burning Claude row, got ${claudeBadge?.getAttribute('data-status')}`);
-    assert.ok(claudeBadge.textContent.includes('提前耗尽'), `Expected zh-CN exhaust label, got ${claudeBadge.textContent}`);
+    assert.equal(trigClicks, 0, 'Classic mode click on bar must never click native context trigger');
+    const portal = env.doc.getElementById('ag-prism-pulse-card-portal');
+    assert.ok(portal && portal.getAttribute('data-ag-prism-classic-card') === '1' && portal.hidden === false, 'Classic card portal must mount and open');
+    const sr = portal.shadowRoot;
+    assert.ok(sr, 'Classic card must render inside Shadow DOM');
+    assert.ok(sr.querySelector('canvas.vcv'), 'Classic card must render 512K optical glass liquid vial canvas');
+    assert.equal(sr.querySelector('.rail')?.getAttribute('data-level'), 'warn', '72% context must render warn vial level');
+    assert.ok(sr.querySelector('.pct')?.textContent === '72%', 'Classic card hero must show 72%');
+    assert.ok(sr.querySelector('.tok')?.textContent.includes('368K / 512K'), 'Classic card hero must show 368K / 512K ratio');
+    assert.equal(sr.querySelector('.mtxt')?.textContent, 'Gemini 4 Neon High', 'Classic card must show active model');
+    assert.equal(sr.querySelectorAll('.kpi').length, 3, 'Classic card must show 3-col KPI strip');
+    assert.equal(sr.querySelector('[data-kpi="cache"]')?.getAttribute('data-warn'), '2', 'Cache break must highlight cache KPI');
+    assert.equal(sr.querySelectorAll('.pill').length, 2, 'Classic card must render Out/Think & Subagent pills');
 
-    // 3) Upstream 512K optical glass vial rail: ON by default, toggle button stays DOM-stable across resyncs & toggles cleanly
-    const rail0 = pop.querySelector('[data-ag-prism-vial-rail="1"]');
-    assert.ok(rail0 && pop.getAttribute('data-ag-prism-vial-on') === '1', 'Vial rail must default ON matching upstream');
-    assert.ok(rail0.querySelector('canvas.pv-cv'), 'Must render optical glass vial canvas');
-    assert.equal(rail0.getAttribute('data-level'), 'warn', '72% context must show warn level');
-    assert.ok(rail0.textContent.includes('72%') && rail0.textContent.includes('368K / 512K'), `Vial must show pct & ratio, got ${rail0.textContent}`);
+    // Quota section loads with includeQuota:true, selects Gemini group, and supports tab switch to Claude (exhaust badge)
+    assert.ok(rpcCalls.some((c) => c.includeQuota === true), 'Opening classic card must fetch quota snapshot');
+    const qTabs = sr.querySelectorAll('.qtab');
+    assert.equal(qTabs.length, 2, 'Must render multi-group quota switcher tabs');
+    assert.equal(qTabs[0].getAttribute('aria-pressed'), 'true', 'Active model Gemini must preselect Gemini quota tab');
+    qTabs[1].click();
+    assert.equal(sr.querySelectorAll('.qtab')[1].getAttribute('aria-pressed'), 'true', 'Clicking Claude tab must switch active quota group');
+    const exhaustBadge = sr.querySelector('.qbadge[data-status="exhaust"]');
+    assert.ok(exhaustBadge && exhaustBadge.textContent.includes('提前耗尽'), 'Fast-burning Claude 5h quota must show exhaust pacing badge');
 
-    const vialTog = ctxPanel.querySelector('[data-ag-prism-vial-toggle="1"]');
-    assert.ok(vialTog && vialTog.getAttribute('aria-pressed') === 'true');
-    // Regression guard: repeated syncNativePopover() MUST NOT destroy/recreate toggle button!
-    ctl.__test.syncNativePopover();
-    assert.equal(ctxPanel.querySelector('[data-ag-prism-vial-toggle="1"]'), vialTog, 'Repeated syncNativePopover must preserve toggle button DOM identity');
+    // Manual refresh button forces quotaRefresh:true
+    const beforeRef = rpcCalls.length;
+    sr.querySelector('.rbtn').click();
+    await sleep(10);
+    assert.ok(rpcCalls.slice(beforeRef).some((c) => c.includeQuota === true && c.quotaRefresh === true), 'Refresh button must pass quotaRefresh:true');
 
-    // Click toggles off -> bar mode ('0'), click again restores vial mode ('1')
-    vialTog.click();
-    assert.equal(store.get('ag_prism_tel_vial'), '0');
-    assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'Clicking toggle must collapse vial rail');
-    vialTog.click();
-    assert.equal(store.get('ag_prism_tel_vial'), '1');
-    assert.ok(pop.querySelector('[data-ag-prism-vial-rail="1"]'), 'Clicking toggle again must reopen vial rail');
-
-    // 4) >=85% /compact quick pill inside [data-testid="context-usage-panel"]
-    assert.equal(ctxPanel.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'No /compact pill at 72%');
-    trig.setAttribute('aria-label', 'Context 88%');
-    ctl.__test.syncNativePopover();
-    const compactBtn = ctxPanel.querySelector('[data-ag-prism-compact-btn="1"]');
-    assert.ok(compactBtn && compactBtn.textContent === '/compact', 'Must mount /compact pill inside context-usage-panel at >=85%');
-    assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]')?.getAttribute('data-level'), 'crit', '88% context must shift vial to crit level');
-    compactBtn.click();
+    // >=85% reveals /compact button and inserts /compact + closes classic card
+    assert.equal(sr.querySelector('[data-ag-prism-compact-btn="1"]')?.hidden, true, 'No /compact button below 85%');
+    usedTokens = 450000; // 88%
+    await ctl.refresh(true);
+    const cmpBtn = sr.querySelector('[data-ag-prism-compact-btn="1"]');
+    assert.ok(cmpBtn && cmpBtn.hidden === false && cmpBtn.textContent === '/compact', '/compact button must show at >=85%');
+    assert.equal(sr.querySelector('.rail')?.getAttribute('data-level'), 'crit', '88% context must shift vial to crit level');
+    cmpBtn.click();
     assert.equal(editorFocused, true, 'Clicking /compact must focus composer editor');
     assert.equal(insertedText, '/compact', 'Clicking /compact must insert /compact');
-    assert.equal(trigClicks, 1, 'Clicking /compact must close expanded native popover');
+    assert.equal(portal.hidden, true, 'Clicking /compact must close classic card');
+
+    // Esc key closes open classic card
+    barBtn.click();
+    assert.equal(portal.hidden, false);
+    win.dispatchWin('keydown', { key: 'Escape' });
+    assert.equal(portal.hidden, true, 'Pressing Escape must close classic card');
+
+    // 3) Live switch classic -> native: pure b339641 2-col minimal fusion, zero vial/compact/quota badges, includeQuota:false
+    const callsBeforeNative = rpcCalls.length;
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
+    await ctl.refresh(true);
+    ctl.__test.syncNativePopover();
+    assert.equal(env.doc.getElementById('ag-prism-pulse-card-portal'), null, 'Switching to native must tear down classic card portal');
+    assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), '1', 'Native style must apply 2-col layout');
+    const nativeSec = pop.querySelector('[data-ag-prism-native-telemetry="1"]');
+    assert.ok(nativeSec && nativeSec.querySelectorAll('.ag-pt-row').length >= 4, 'Native style must mount pure key-value .ag-pt-row rows');
+    assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'Native style must have zero vial rail');
+    assert.equal(pop.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'Native style must have zero /compact button');
+    assert.equal(pop.querySelector('[data-ag-prism-quota-badge="1"]'), null, 'Native style must have zero quota badges');
+    assert.ok(rpcCalls.slice(callsBeforeNative).every((c) => c.includeQuota === false), 'Native style must make zero quota RPCs');
+
+    // 4) Live switch native -> classic: immediately strips 2-col layout & native telemetry rows
+    ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'classic', language: 'zh-CN' });
+    assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), null, 'Switching back to classic must strip 2-col attribute');
+    assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'Switching back to classic must remove native telemetry section');
 
     // 5) Instant session-switch refresh passes freshContext: true
     win.location.href = `https://127.0.0.1:41621/c/${CID_2}`;
@@ -2398,12 +2459,10 @@ test('Wave 5 Native Popover Fusion: 3-col KPI cards, >=85% /compact pill, option
     onDomBus();
     await sleep(10);
     const switchCall = rpcCalls.find((c) => c.conversationId === CID_2);
-    assert.ok(switchCall && switchCall.freshContext === true && switchCall.force === true && switchCall.includeQuota === false, 'Session switch must trigger immediate freshContext refresh with includeQuota:false');
+    assert.ok(switchCall && switchCall.freshContext === true && switchCall.force === true, 'Session switch must trigger immediate freshContext refresh');
   } finally {
     ctl.destroy();
   }
-  assert.equal(env.doc.getElementById('ag-prism-tel-fusion-css'), null, 'destroy() must remove fusion style');
-  assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'destroy() must remove vial rail');
-  assert.equal(ctxPanel.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'destroy() must remove /compact pill');
-  assert.equal(qPanel.querySelector('[data-ag-prism-quota-badge="1"]'), null, 'destroy() must remove quota pacing badges');
+  assert.equal(env.doc.getElementById('ag-prism-pulse-card-portal'), null, 'destroy() must remove classic card portal');
+  assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'destroy() must leave native popover clean');
 });

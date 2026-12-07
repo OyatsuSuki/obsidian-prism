@@ -1,5 +1,4 @@
-// Channel 13: Obsidian Prism Telemetry Bar & Native Context Popover Fusion (v2.38+)
-// Multi-pane Shadow DOM footer bar (main, subagent, /btw) + native context popover 2-col fusion.
+// Channel 13: Obsidian Prism Telemetry Bar & Dual-Style Popover (classic vial card / native 2-col)
 (function (root) {
  'use strict';
  const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
@@ -20,23 +19,21 @@
   de: pack(['Prism Live-Telemetrie', 'Ausgaberate', 'Spitze', 'Ø', 'ges.', 'Zeit bis 1. Token', 'Cache-Treffer', 'Cache', 'Sitzungs-Token', 'tok', 'Ausgabe / Denken', 'Subagenten-Anteil', 'Klicken für Kontext- & Nutzungsdetails']),
  };
 
- const resolveLang = (raw) => {
-  const s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
-  if (!s || s === 'auto') {
-   const dl = typeof document !== 'undefined' ? document.documentElement?.getAttribute?.('data-ag-cs-lang') : '';
-   if (dl && dl !== 'auto') return resolveLang(dl);
-   const nav = typeof navigator !== 'undefined' ? navigator.language : '';
-   return nav ? resolveLang(nav) : 'en';
-  }
-  return /^(?:zh|yue)/.test(s) ? 'zh-CN' : /^(?:ja|jp)/.test(s) ? 'ja' : /^de/.test(s) ? 'de' : 'en';
- };
+  const resolveLang = (raw) => {
+   const s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+   if (!s || s === 'auto') {
+    const dl = typeof document !== 'undefined' ? document.documentElement?.getAttribute?.('data-ag-cs-lang') : '';
+    const v = dl && dl !== 'auto' ? dl : (typeof navigator !== 'undefined' ? navigator.language : '');
+    return v ? resolveLang(v) : 'en';
+   }
+   return /^(?:zh|yue)/.test(s) ? 'zh-CN' : /^(?:ja|jp)/.test(s) ? 'ja' : /^de/.test(s) ? 'de' : 'en';
+  };
  const getStrings = (lang) => I18N[resolveLang(lang)] || I18N.en;
  const parseMetricsPref = (raw) => {
-  const s = String(raw || '').trim().toLowerCase();
+  const s = String(raw || '').trim().toLowerCase(), out = [];
   if (!s || s === 'auto') return ['speed', 'cache'];
-  const out = [];
   for (const p of s.split(/[\s,;|]+/).filter(Boolean)) {
-   if (p === 'auto') { if (!out.includes('speed')) out.push('speed'); if (!out.includes('cache')) out.push('cache'); }
+   if (p === 'auto') for (const x of ['speed', 'cache']) { if (!out.includes(x)) out.push(x); }
    else if ((p === 'speed' || p === 'cache' || p === 'tokens') && !out.includes(p)) out.push(p);
   }
   return out.length ? out : ['speed', 'cache'];
@@ -46,8 +43,7 @@
   if (!Number.isFinite(v) || v < 0) return '';
   if (v >= 1e9) return `${(v / 1e9).toFixed(2).replace(/\.?0+$/, '')}B`;
   if (v >= 1e6) return `${(v / 1e6).toFixed(2).replace(/\.?0+$/, '')}M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(Math.round(v));
+  return v >= 1e3 ? `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K` : String(Math.round(v));
  };
  const formatTtft = (sec) => { const v = Number(sec); return Number.isFinite(v) && v > 0 ? (v < 1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2).replace(/0$/, '')}s`) : ''; };
  const formatTps = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? (n >= 100 ? `${Math.round(n)} tok/s` : `${n.toFixed(1)} tok/s`) : ''; };
@@ -76,7 +72,7 @@
    const m = `${btn.getAttribute?.('aria-label') || ''} ${btn.textContent || ''}`.match(/(\d+(?:\.\d+)?)\s*%/);
    if (m && Number.isFinite(Number(m[1]))) return Number(m[1]);
   }
-  const ctx = snap?.speed?.context, raw = ctx?.usedPercent ?? ctx?.pct ?? (ctx?.ratio != null ? Number(ctx.ratio) * 100 : null);
+  const ctx = snap?.speed?.context, raw = ctx?.usedPercent ?? ctx?.pct ?? (ctx?.usedFraction != null ? Number(ctx.usedFraction) * 100 : (ctx?.ratio != null ? Number(ctx.ratio) * 100 : null));
   return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
  };
  const activeConvId = (win, doc) => {
@@ -126,16 +122,16 @@
   }
   return null;
  };
- const SHADOW_CSS = ':host{display:inline-flex;align-items:center;flex:none;min-width:0;margin-left:auto;font:11.5px/1 var(--font-sans,system-ui,-apple-system,sans-serif);user-select:none}:host([hidden]){display:none!important}.bar{appearance:none;border:1px solid #0000;background:#0000;color:var(--muted-foreground,#FFFFFF9E);height:24px;padding:0 7px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color .14s,border-color .14s,color .14s}.bar:hover{background:var(--ag-cs-hover-wash,#FFFFFF12);border-color:var(--ag-cs-border-1,#FFFFFF1A);color:var(--foreground,#FFFFFFEB)}.bar:focus-visible{outline:1.5px solid var(--primary,#669DF6);outline-offset:1px}.item{display:inline-flex;align-items:baseline;gap:3px}.val{font-family:var(--ag-cs-mono-stack,ui-monospace,SFMono-Regular,Menlo,monospace);font-weight:500;color:var(--foreground,#FFFFFFE0)}.item[data-warn="1"] .val{color:var(--warning,#F2B84B)}.item[data-warn="2"] .val{color:var(--error,#F87171)}.lbl{opacity:.76;font-size:11px}.sep{width:2px;height:2px;border-radius:999px;background:currentColor;opacity:.45;flex:none}';
+  const SHADOW_CSS = ':host{display:inline-flex;align-items:center;flex:none;min-width:0;margin-left:auto;font:11.5px/1 var(--font-sans,system-ui,-apple-system,sans-serif);user-select:none}:host([hidden]){display:none!important}.bar{appearance:none;border:1px solid #0000;background:#0000;color:var(--muted-foreground,#FFFFFF9E);height:24px;padding:0 7px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color .14s,border-color .14s,color .14s}.bar:hover{background:var(--ag-cs-hover-wash,#FFFFFF12);border-color:var(--ag-cs-border-1,#FFFFFF1A);color:var(--foreground,#FFFFFFEB)}.bar:focus-visible{outline:1.5px solid var(--primary,#669DF6);outline-offset:1px}.item{display:inline-flex;align-items:baseline;gap:3px}.val{font-family:var(--ag-cs-mono-stack,ui-monospace,Menlo,monospace);font-weight:500;color:var(--foreground,#FFFFFFE0)}.item[data-warn="1"] .val{color:var(--warning,#F2B84B)}.item[data-warn="2"] .val{color:var(--error,#F87171)}.lbl{opacity:.76;font-size:11px}.sep{width:2px;height:2px;border-radius:999px;background:currentColor;opacity:.45;flex:none}';
  const LAY_ATTRS = ['data-ag-prism-popover-2col', 'data-ag-prism-popover-inner', 'data-ag-prism-usage-col'];
 
  function createTelemetryController(opts = {}) {
   const win = opts.win || (typeof window !== 'undefined' ? window : G), doc = opts.doc || (typeof document !== 'undefined' ? document : null);
   const gen = (Number(win?.__agPrismTelGen || 0) || 0) + 1;
   if (win) { try { win.__agPrismTelGen = gen; } catch {} }
-  let cfg = { telemetryModule: 'auto', telemetryMetrics: 'auto', language: 'auto' };
+  let cfg = { telemetryModule: 'auto', telemetryMetrics: 'auto', telemetryPopoverStyle: 'classic', language: 'auto' };
   let latestSnap = null, destroyed = false, pollTm = 0, inflight = null, inflightCid = null, reqSeq = 0, lastCid = null;
-  let unsubBus = null, mutObs = null, popQueued = false;
+  let unsubBus = null, mutObs = null, popQueued = false, classicCard = null, activeClassicFooter = null;
   const snapMap = new Map(), tuMap = new Map(), footMap = new Map(), trigMap = new Map();
   const isStale = () => destroyed || Boolean(win && win.__agPrismTelGen && win.__agPrismTelGen !== gen);
   const guardLive = () => { if (!isStale()) return true; if (!destroyed) destroy(); return false; };
@@ -144,6 +140,7 @@
   const bindEv = (el, add, ps) => { const fn = el && (add ? el.addEventListener : el.removeEventListener); if (typeof fn === 'function') for (const [e, h, c] of ps) { try { fn.call(el, e, h, c); } catch {} } };
   const clrTm = (id) => { if (id) clearTimeout(id); return 0; };
   const isOff = () => cfg.telemetryModule === 'off' || cfg.telemetryModule === false;
+  const isClassicStyle = () => cfg.telemetryPopoverStyle !== 'native';
   const isHome = () => Boolean(doc?.querySelector?.('.agy-home') && !doc?.querySelector?.(`[data-testid="conversation-view"],${SUB_SEL}`));
   const isStream = () => Boolean(doc?.querySelector?.(RUN_SEL));
   const snapFor = (el) => { const k = String(convIdForEl(win, doc, el) || '').toLowerCase(); return (k && snapMap.get(k)) || latestSnap; };
@@ -156,7 +153,23 @@
    const tu = snap?.speed?.taskUsage;
    if (tu && Number(tu.subagents) > 0 && Number(tu.subagentTokens) > 0) capSet(tuMap, k, tu, 16);
   };
-  const clearLayAttrs = () => { if (!doc?.querySelectorAll) return; for (const a of LAY_ATTRS) doc.querySelectorAll(`[${a}="1"]`).forEach((n) => { n.removeAttribute(a); }); };
+  const clearLayAttrs = () => {
+   if (!doc?.querySelectorAll) return;
+   for (const a of LAY_ATTRS) doc.querySelectorAll(`[${a}="1"]`).forEach((n) => { n.removeAttribute(a); });
+   doc.querySelectorAll(`[${NATIVE_ATTR}="1"]`).forEach((n) => { n.remove(); });
+  };
+  const ensureClassicCard = () => classicCard || (getFusion()?.createClassicCard ? (classicCard = getFusion().createClassicCard({ win, doc, onRefresh: (a) => refresh({ immediate: true, force: true, quotaRefresh: true, includeQuota: true, conversationId: convIdForEl(win, doc, a || activeClassicFooter) }) })) : null);
+  const buildClassicPayload = (f) => {
+   const snap = snapFor(f), { kpis, pills } = buildPopoverRows(snap?.speed, getStrings(cfg.language), convIdForEl(win, doc, f));
+   return { snap, lang: cfg.language, kpis, pills, pct: readNativeContextPct(doc, snap, trigFor(f)), fmtCompact: formatCompactTokens };
+  };
+  const openClassic = (f, pin) => {
+   const e = footMap.get(f), cc = ensureClassicCard();
+   if (!cc || !e?.host) return;
+   activeClassicFooter = f;
+   const ok = pin ? cc.togglePin(e.host, buildClassicPayload(f)) : (cc.cancelClose?.(), cc.open(e.host, buildClassicPayload(f), false), true);
+   if (ok) void refresh({ immediate: pin, includeQuota: true, force: !(Array.isArray(snapFor(f)?.groups) && snapFor(f).groups.length > 0), conversationId: convIdForEl(win, doc, f) });
+  };
   const resyncPop = () => { schedPop(); setTimeout(() => { if (!destroyed) syncNativePopover(); }, 60); setTimeout(() => { if (!destroyed) syncNativePopover(); }, 180); };
   const callRpc = (input) => {
    if (typeof win?.__agPrismMetricsBridge?.getMetrics === 'function') return Promise.resolve(win.__agPrismMetricsBridge.getMetrics(input)).catch(() => null);
@@ -185,30 +198,18 @@
   };
   const mountFooters = () => {
    if (!guardLive() || !doc || isOff() || isHome()) { for (const e of footMap.values()) if (e.host) e.host.hidden = true; return []; }
-   const live = doc.querySelector?.(FOOT_SEL) ? listEls(doc, FOOT_SEL).filter((f) => f && f.isConnected !== false && !f.closest?.('.agy-home') && f.hidden !== true && f.style?.display !== 'none') : [];
-   const liveSet = new Set(live);
+   const live = doc.querySelector?.(FOOT_SEL) ? listEls(doc, FOOT_SEL).filter((f) => f && f.isConnected !== false && !f.closest?.('.agy-home') && f.hidden !== true && f.style?.display !== 'none') : [], liveSet = new Set(live);
    for (const [f, e] of [...footMap.entries()]) if (!liveSet.has(f)) dropFooter(f, e);
-   const primary = live.find((f) => !f.closest?.(SUB_SEL)) || live[0] || null;
-   const RO = win?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+   const primary = live.find((f) => !f.closest?.(SUB_SEL)) || live[0] || null, RO = win?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
    for (const f of live) {
     let e = footMap.get(f);
     if (!e) {
-     const host = markNoTr(mk('div')); host.setAttribute('data-ag-prism-pulse-bar', '1');
-     const btn = mk('button', 'bar'); btn.type = 'button';
-     if (typeof host.attachShadow === 'function') { const sr = host.attachShadow({ mode: 'open' }); sr.appendChild(mk('style', '', SHADOW_CSS)); sr.appendChild(btn); }
-     else host.appendChild(btn);
-     const evs = [['click', (ev) => onBarClick(ev, f)]];
+     const host = markNoTr(mk('div')), btn = mk('button', 'bar'); host.setAttribute('data-ag-prism-pulse-bar', '1'); btn.type = 'button';
+     if (typeof host.attachShadow === 'function') { const sr = host.attachShadow({ mode: 'open' }); sr.appendChild(mk('style', '', SHADOW_CSS)); sr.appendChild(btn); } else host.appendChild(btn);
+     const evs = [['click', (ev) => onBarClick(ev, f)], ['pointerenter', () => { if (guardLive() && !isOff() && isClassicStyle()) openClassic(f, false); }], ['pointerleave', () => { if (guardLive() && isClassicStyle()) classicCard?.scheduleClose?.(180); }]];
      bindEv(btn, true, evs);
      let ro = null;
-     if (RO) {
-      ro = new RO((es) => {
-       if (!guardLive() || isOff()) return;
-       const w = es?.[0]?.contentRect?.width || 0, tier = w > 0 && w < 390 ? '1 2' : w > 0 && w < 480 ? '1' : '';
-       if (tier) { if (f.getAttribute?.('data-t') !== tier) f.setAttribute?.('data-t', tier); }
-       else if (f.hasAttribute?.('data-t')) f.removeAttribute?.('data-t');
-      });
-      try { ro.observe(f); } catch {}
-     }
+     if (RO) { ro = new RO((es) => { if (!guardLive() || isOff()) return; const w = es?.[0]?.contentRect?.width || 0, t = w > 0 && w < 390 ? '1 2' : w > 0 && w < 480 ? '1' : ''; if (t) { if (f.getAttribute?.('data-t') !== t) f.setAttribute?.('data-t', t); } else if (f.hasAttribute?.('data-t')) f.removeAttribute?.('data-t'); }); try { ro.observe(f); } catch {} }
      e = { host, btn, ro, evs }; footMap.set(f, e);
     }
     for (const old of listEls(f, '[data-ag-prism-pulse-bar]')) if (old !== e.host) { try { old.remove(); } catch {} }
@@ -220,6 +221,7 @@
   };
   const onBarClick = (ev, f) => {
    ev?.preventDefault?.(); ev?.stopPropagation?.();
+   if (isClassicStyle()) { openClassic(f, true); return; }
    const t = trigFor(f);
    if (!t || typeof t.click !== 'function') return;
    const wasOpen = isExp(t);
@@ -256,35 +258,29 @@
    }
   };
   const stableTaskUsage = (sp, cid) => {
-   const raw = sp?.taskUsage, k = String(cid || sp?.conversationId || '').toLowerCase();
-   if (raw && Number(raw.subagents) > 0 && Number(raw.subagentTokens) > 0) { if (k) capSet(tuMap, k, raw, 16); return raw; }
+   const raw = sp?.taskUsage, k = String(cid || sp?.conversationId || '').toLowerCase(), has = (x) => x && Number(x.subagents) > 0 && Number(x.subagentTokens) > 0;
+   if (has(raw)) { if (k) capSet(tuMap, k, raw, 16); return raw; }
    const prev = sp?.previousTaskUsage;
-   if (prev && Number(prev.subagents) > 0 && Number(prev.subagentTokens) > 0) return { ...prev, subagents: Math.max(Number(raw?.subagents || 0), Number(prev.subagents)) };
+   if (has(prev)) return { ...prev, subagents: Math.max(Number(raw?.subagents || 0), Number(prev.subagents)) };
    const cached = k ? tuMap.get(k) : null;
-   if (cached && Number(cached.subagents) > 0 && Number(cached.subagentTokens) > 0 && (!raw || Number(raw.subagents) > 0 || (sp?.delegatedConversations?.length || 0) > 0)) return { ...cached, subagents: Math.max(Number(raw?.subagents || 0), Number(cached.subagents)) };
-   return raw || null;
+   return has(cached) && (!raw || Number(raw.subagents) > 0 || (sp?.delegatedConversations?.length || 0) > 0) ? cached : (raw || null);
   };
   const getFusion = () => win?.__agPrismTelFusion || G.__agPrismTelFusion || (typeof require === 'function' ? (() => { try { return require('./telemetry-popover-fusion.js'); } catch { return null; } })() : null);
   const buildPopoverRows = (sp, str, cid = null) => {
    const rows = [], kpis = [], pills = [];
    const cur = formatTps(pickDisplayTps(sp)), pk = formatTps(pickDisplayPeakTps(sp)), avg = formatTps(posNum(sp?.sustainedTps) ?? posNum(sp?.sessionTps) ?? posNum(sp?.tps));
    const spSub = pk && pk !== cur ? `${str.peak} ${pk.replace(' tok/s', '')}` : avg && avg !== cur ? `${str.avg} ${avg.replace(' tok/s', '')}` : '';
-   if (cur) { rows.push([str.speed, `${cur}${spSub ? ` · ${spSub}` : ''}`]); kpis.push({ id: 'speed', label: str.speed, val: cur, sub: spSub }); }
-   const lt = formatTtft(sp?.latestTtftSeconds ?? sp?.ttftSeconds), at = formatTtft(sp?.sessionTtftSeconds ?? sp?.ttftSeconds);
-   const ttSub = lt && at && lt !== at ? `${str.avg} ${at}` : '';
-   if (lt || at) { rows.push([str.ttft, `${lt || at}${ttSub ? ` · ${ttSub}` : ''}`]); kpis.push({ id: 'ttft', label: str.ttft, val: lt || at, sub: ttSub }); }
-   const lc = sp?.cache?.latestHitRate, cc = sp?.cache?.hitRate, lcStr = formatPct(lc), ccStr = formatPct(cc), cw = cacheWarnLevel(sp?.cache);
-   const cSub = lcStr && ccStr && Math.abs(Number(lc) - Number(cc)) >= 0.005 ? `${str.cum} ${ccStr}` : '';
-   if (lcStr || ccStr) { rows.push([str.cache, cSub ? `${lcStr} (${cSub})` : (lcStr || ccStr), cw]); kpis.push({ id: 'cache', label: str.cache, val: lcStr || ccStr, sub: cSub, warn: cw }); }
+   if (cur) { rows.push([str.speed, spSub ? `${cur} · ${spSub}` : cur]); kpis.push({ id: 'speed', label: str.speed, val: cur, sub: spSub }); }
+   const lt = formatTtft(sp?.latestTtftSeconds ?? sp?.ttftSeconds), at = formatTtft(sp?.sessionTtftSeconds ?? sp?.ttftSeconds), ttSub = lt && at && lt !== at ? `${str.avg} ${at}` : '';
+   if (lt || at) { const v = lt || at; rows.push([str.ttft, ttSub ? `${v} · ${ttSub}` : v]); kpis.push({ id: 'ttft', label: str.ttft, val: v, sub: ttSub }); }
+   const lc = sp?.cache?.latestHitRate, cc = sp?.cache?.hitRate, lcStr = formatPct(lc), ccStr = formatPct(cc), cw = cacheWarnLevel(sp?.cache), cSub = lcStr && ccStr && Math.abs(Number(lc) - Number(cc)) >= 0.005 ? `${str.cum} ${ccStr}` : '';
+   if (lcStr || ccStr) { const v = lcStr || ccStr; rows.push([str.cache, cSub ? `${lcStr} (${cSub})` : v, cw]); kpis.push({ id: 'cache', label: str.cache, val: v, sub: cSub, warn: cw }); }
    const outT = Number(sp?.counts?.responseOutput || 0), thkT = Number(sp?.counts?.thinkingOutput || 0);
    if (outT > 0 && thkT > 0) { const v = `${formatCompactTokens(outT)} / ${formatCompactTokens(thkT)}`; rows.push([str.outThink, v]); pills.push({ id: 'outThink', label: str.outThink, val: v }); }
    const tu = stableTaskUsage(sp, cid);
    if (tu && Number(tu.subagents) > 0) {
-    let v = `${tu.subagents} · …`;
-    if (Number(tu.subagentTokens) > 0) {
-     const tot = tu.tokens?.totalTokens || (Number(tu.ownTokens || 0) + Number(tu.subagentTokens || 0)), pct = tot > 0 ? Math.round((tu.subagentTokens / tot) * 100) : 0;
-     v = `${tu.subagents} · ${formatCompactTokens(tu.subagentTokens)}/${formatCompactTokens(tot)}${pct > 0 ? ` (${pct}%)` : ''}`;
-    }
+    const st = Number(tu.subagentTokens || 0), tot = tu.tokens?.totalTokens || (Number(tu.ownTokens || 0) + st), pct = tot > 0 ? Math.round((st / tot) * 100) : 0;
+    const v = st > 0 ? `${tu.subagents} · ${formatCompactTokens(st)}/${formatCompactTokens(tot)}${pct > 0 ? ` (${pct}%)` : ''}` : `${tu.subagents} · …`;
     rows.push([str.subagents, v]); pills.push({ id: 'subagents', label: str.subagents, val: v });
    }
    return { rows, kpis, pills };
@@ -292,20 +288,13 @@
   const syncNativePopover = () => {
    popQueued = false;
    if (!guardLive() || !doc || isOff()) return;
+   if (isClassicStyle()) { clearLayAttrs(); if (classicCard?.isOpen?.()) classicCard.update(buildClassicPayload(activeClassicFooter)); return; }
+   if (classicCard) { try { classicCard.destroy(); } catch {} classicCard = null; }
    const found = findNativePopover(doc);
    if (!found?.popover) return;
-   const { popover: pop, trigger } = found;
-   const ctxP = pop.querySelector?.('[data-testid="context-usage-panel"]'), qP = pop.querySelector?.('[data-testid="model-quota-panel"]');
-   const wrap = ctxP?.parentElement, uCol = qP?.parentElement;
-   if (ctxP && qP && wrap?.parentElement === pop && uCol?.parentElement === wrap) {
-    for (const [el, a] of [[pop, LAY_ATTRS[0]], [wrap, LAY_ATTRS[1]], [uCol, LAY_ATTRS[2]]]) if (el.getAttribute?.(a) !== '1') el.setAttribute?.(a, '1');
-   }
-   const snap = snapFor(trigger), str = getStrings(cfg.language), { rows, kpis, pills } = buildPopoverRows(snap?.speed, str, convIdForEl(win, doc, trigger));
-   const fusion = getFusion();
-   if (fusion?.renderFusion) {
-    fusion.renderFusion({ win, doc, pop, trigger, snap, lang: cfg.language, str, kpis, pills, pct: readNativeContextPct(doc, snap, trigger), fmtCompact: formatCompactTokens, onToggleVial: syncNativePopover });
-    return;
-   }
+   const { popover: pop, trigger } = found, ctxP = pop.querySelector?.('[data-testid="context-usage-panel"]'), qP = pop.querySelector?.('[data-testid="model-quota-panel"]'), wrap = ctxP?.parentElement, uCol = qP?.parentElement;
+   if (ctxP && qP && wrap?.parentElement === pop && uCol?.parentElement === wrap) for (const [el, a] of [[pop, LAY_ATTRS[0]], [wrap, LAY_ATTRS[1]], [uCol, LAY_ATTRS[2]]]) if (el.getAttribute?.(a) !== '1') el.setAttribute?.(a, '1');
+   const snap = snapFor(trigger), str = getStrings(cfg.language), { rows } = buildPopoverRows(snap?.speed, str, convIdForEl(win, doc, trigger));
    let sec = pop.querySelector?.(`[${NATIVE_ATTR}="1"]`);
    if (!rows.length) { sec?.remove?.(); return; }
    if (!sec) { sec = markNoTr(mk('div')); sec.setAttribute(NATIVE_ATTR, '1'); pop.appendChild(sec); }
@@ -323,15 +312,17 @@
    const isObj = arg1 && typeof arg1 === 'object';
    const force = isObj ? Boolean(arg1.force || arg1.immediate) : Boolean(arg1);
    const freshContext = isObj ? Boolean(arg1.freshContext || arg1.immediate) : false;
+   const quotaRefresh = isObj ? Boolean(arg1.quotaRefresh) : false;
+   const includeQuota = isObj && arg1.includeQuota !== undefined ? Boolean(arg1.includeQuota) : Boolean(isClassicStyle() && classicCard?.isOpen?.());
    const cidArg = isObj ? (arg1.cascadeId || arg1.conversationId || targetCid) : targetCid;
    if (!guardLive() || isOff()) return latestSnap;
    if (isHome() || (doc?.hidden && !force)) { schedPoll(); return latestSnap; }
    const cid = cidArg || activeConvId(win, doc);
    if (cid && !cidArg) lastCid = cid;
-   if (inflight && inflightCid === cid && !freshContext) return inflight;
+   if (inflight && inflightCid === cid && !freshContext && !quotaRefresh && !includeQuota) return inflight;
    inflightCid = cid;
-   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh: false, includeQuota: false, selectLatest: true, includeConversations: false })
-    .then((snap) => { if (guardLive() && snap && typeof snap === 'object') { rememberSnap(cid, snap); renderBar(); schedPop(); } return latestSnap; })
+   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, includeQuota, selectLatest: true, includeConversations: false })
+    .then((snap) => { if (guardLive() && snap && typeof snap === 'object') { rememberSnap(cid, snap); renderBar(); if (classicCard?.isOpen?.()) syncNativePopover(); else schedPop(); } return latestSnap; })
     .finally(() => { if (inflight === p) { inflight = null; inflightCid = null; } if (!isStale()) schedPoll(); });
    inflight = p; return p;
   }
@@ -346,7 +337,7 @@
    for (const [t, evs] of [...trigMap.entries()]) if (!liveSet.has(t)) { bindEv(t, false, evs); trigMap.delete(t); }
    for (const t of live) {
     if (trigMap.has(t)) continue;
-    const evs = [['click', () => { if (guardLive() && !isOff()) { resyncPop(); void refresh(false, convIdForEl(win, doc, t)); } }]];
+    const evs = [['click', () => { if (guardLive() && !isOff() && !isClassicStyle()) { resyncPop(); void refresh(false, convIdForEl(win, doc, t)); } }]];
     bindEv(t, true, evs); trigMap.set(t, evs);
    }
   };
@@ -368,7 +359,7 @@
    for (const [f, e] of footMap.entries()) {
     if (e.host && (p.includes(e.host) || ev?.target === e.host || ev?.target === e.btn)) {
      if (ev.type === 'click') { onBarClick(ev, f); return; }
-     if (doc?.querySelector?.(`${TRIG_SEL}[aria-expanded="true"],${TRIG_SEL}[data-popup-open]`)) ev?.stopPropagation?.();
+     if (!isClassicStyle() && doc?.querySelector?.(`${TRIG_SEL}[aria-expanded="true"],${TRIG_SEL}[data-popup-open]`)) ev?.stopPropagation?.();
      return;
     }
    }
@@ -386,7 +377,8 @@
   const unmountUi = () => {
    for (const [f, e] of [...footMap.entries()]) dropFooter(f, e);
    footMap.clear();
-   doc?.querySelectorAll?.(`[${NATIVE_ATTR}="1"]`)?.forEach?.((n) => { n.remove(); });
+   if (classicCard) { try { classicCard.destroy(); } catch {} classicCard = null; }
+   activeClassicFooter = null;
    try { getFusion()?.cleanup?.(doc); } catch {}
    clearLayAttrs(); pollTm = clrTm(pollTm);
   };
@@ -394,6 +386,7 @@
    if (!guardLive()) return;
    if (nextCfg && typeof nextCfg === 'object') cfg = { ...cfg, ...nextCfg };
    if (isOff()) { unmountUi(); return; }
+   if (isClassicStyle()) clearLayAttrs(); else if (classicCard) { try { classicCard.destroy(); } catch {} classicCard = null; }
    bindObs(); renderBar(); schedPop();
    if (!latestSnap) void refresh(false); else schedPoll();
   };
@@ -401,17 +394,15 @@
    if (destroyed) return; destroyed = true; unmountUi();
    if (typeof unsubBus === 'function') { try { unsubBus(); } catch {} unsubBus = null; }
    if (mutObs) { try { mutObs.disconnect(); } catch {} mutObs = null; }
-   doc?.removeEventListener?.('visibilitychange', onVis);
-   bindEv(win, false, winBarEvs);
+   doc?.removeEventListener?.('visibilitychange', onVis); bindEv(win, false, winBarEvs);
    for (const [t, evs] of [...trigMap.entries()]) bindEv(t, false, evs);
    trigMap.clear(); snapMap.clear(); tuMap.clear(); latestSnap = null;
-   if (G.__agPrismTelemetry?.destroy === destroy) { try { delete G.__agPrismTelemetry; } catch {} }
-   if (typeof window !== 'undefined' && window.__agPrismTelemetry?.destroy === destroy) { try { delete window.__agPrismTelemetry; } catch {} }
+   for (const o of [G, typeof window !== 'undefined' ? window : null]) if (o?.__agPrismTelemetry?.destroy === destroy) { try { delete o.__agPrismTelemetry; } catch {} }
   };
 
   return {
    sync, refresh, getLatestSnapshot: () => latestSnap, isDestroyed: () => destroyed, destroy,
-   __test: { parseMetricsPref, formatCompactTokens, formatTtft, formatTps, formatPct, pickDisplayTps, pickDisplayPeakTps, readNativeContextPct, buildPopoverRows, syncNativePopover, renderBar },
+   __test: { parseMetricsPref, formatCompactTokens, formatTtft, formatTps, formatPct, pickDisplayTps, pickDisplayPeakTps, readNativeContextPct, buildPopoverRows, syncNativePopover, renderBar, getClassicCard: () => classicCard, isClassicStyle },
   };
  }
 
