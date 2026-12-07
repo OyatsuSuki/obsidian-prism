@@ -109,8 +109,8 @@
 @media (max-width:620px){[data-ag-prism-popover-2col="1"][data-ag-prism-vial-on="1"]{width:min(320px,calc(100vw - 24px))!important;display:block!important}[data-ag-prism-vial-rail="1"]{display:none!important}}
 `.trim();
 
- // Active canvas animation state per popover (auto-stops when popover disconnects or vial hides)
- const vialAnims = new WeakMap();
+ // Active canvas animation state per popover (auto-stops when popover disconnects or cleanup runs)
+ const vialAnims = new WeakMap(), activeVialRecs = new Set();
 
  const ensureStyle = (doc) => {
   if (!doc || typeof doc.createElement !== 'function') return;
@@ -366,15 +366,18 @@
   rr(x, y, bw, bh, r);
   c.strokeStyle = st.crit ? 'rgba(245,158,11,.68)' : (st.light ? 'rgba(15,23,42,.22)' : 'rgba(200,225,255,.28)');
   c.lineWidth = 2; c.stroke();
+  return true;
  };
 
- const stopVialAnim = (pop) => {
-  const rec = vialAnims.get(pop);
+ const stopVialRec = (rec) => {
   if (!rec) return;
   rec.dead = true;
-  if (rec.raf) try { (rec.win?.cancelAnimationFrame || cancelAnimationFrame)(rec.raf); } catch {}
-  vialAnims.delete(pop);
+  if (rec.raf) try { (rec.win?.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout))(rec.raf); } catch {}
+  rec.raf = 0;
+  activeVialRecs.delete(rec);
+  if (rec.pop) vialAnims.delete(rec.pop);
  };
+ const stopVialAnim = (pop) => { stopVialRec(vialAnims.get(pop)); };
 
  // Header actions inside [data-testid="context-usage-panel"]: >=85% /compact + stable vial mode pill
  const syncCtxHeaderActs = (win, doc, ctxPanel, trigger, pct, t, onToggleVial) => {
@@ -395,7 +398,7 @@
     cmp.type = 'button';
     cmp.setAttribute(COMPACT_ATTR, '1');
     bindBtnStable(cmp, () => triggerCompactInsert(win, doc, trigger));
-    if (acts.firstChild) acts.insertBefore(cmp, acts.firstChild); else acts.appendChild(cmp);
+    if (acts.firstChild && typeof acts.insertBefore === 'function') acts.insertBefore(cmp, acts.firstChild); else acts.appendChild(cmp);
    }
    cmp.title = tip;
    cmp.setAttribute('aria-label', tip);
@@ -451,7 +454,7 @@
    const ft = mk(doc, 'div', 'pv-ft', ratioStr);
    well.appendChild(hd); well.appendChild(cv); well.appendChild(ft);
    rail.appendChild(well);
-   if (pop.firstChild) pop.insertBefore(rail, pop.firstChild); else pop.appendChild(rail);
+   if (pop.firstChild && typeof pop.insertBefore === 'function') pop.insertBefore(rail, pop.firstChild); else pop.appendChild(rail);
   }
   rail.setAttribute('data-level', level);
   rail.title = `${t.ctxLabel}: ${clamped}% (${ratioStr})`;
@@ -463,14 +466,15 @@
   const light = isLightDoc(doc), crit = clamped >= 85;
   let rec = vialAnims.get(pop);
   if (!rec) {
-   rec = { win, cv, phase: 0, frac: bd.frac, ratios: bd.ratios, light, crit, raf: 0, dead: false };
+   rec = { win, doc, pop, cv, phase: 0, frac: bd.frac, ratios: bd.ratios, light, crit, raf: 0, dead: false };
    vialAnims.set(pop, rec);
-   paintVialCanvas(cv, rec);
+   activeVialRecs.add(rec);
+   const painted = paintVialCanvas(cv, rec);
    const motionOff = doc?.documentElement?.getAttribute?.('data-ag-cs-motion') === 'off';
-   if (!motionOff && typeof win?.requestAnimationFrame === 'function' && cv && typeof cv.getContext === 'function') {
+   if (painted && !motionOff && typeof win?.requestAnimationFrame === 'function') {
     const step = () => {
-     if (rec.dead || !rail.isConnected || !pop.isConnected || pop.hasAttribute?.('data-ending-style') || pop.hasAttribute?.('data-closed')) {
-      stopVialAnim(pop);
+     if (rec.dead || rail.isConnected === false || pop.isConnected === false || pop.hasAttribute?.('data-ending-style') || pop.hasAttribute?.('data-closed')) {
+      stopVialRec(rec);
       return;
      }
      rec.phase += 0.032;
@@ -617,6 +621,7 @@
  }
 
  const cleanup = (doc) => {
+  for (const rec of [...activeVialRecs]) if (!doc || rec.doc === doc) stopVialRec(rec);
   if (!doc) return;
   try { doc.querySelectorAll?.('[data-ag-prism-vial-on="1"]')?.forEach?.((n) => { stopVialAnim(n); n.removeAttribute('data-ag-prism-vial-on'); }); } catch {}
   try { doc.getElementById?.(STYLE_ID)?.remove?.(); } catch {}

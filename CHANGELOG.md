@@ -5,6 +5,21 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.1] - 2026-12-08
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.1`**：原生融合上游 `v1.0.9-beta.9` 核心遥测外观与底层优化——在 Antigravity v2.38 单一原生上下文/配额弹窗内嵌入 512K 光学玻璃液瓶、一体化三联 KPI 条、临界 `/compact` 胶囊与按模型组零 RPC 配额节奏预测徽章；同时合入上游网络代理、自定义 `baseUrl`、离线归档模块化、防输入框抢焦与桌宠回底让位等高价值改进。
+
+### 原生融合遥测升级（Channel 13）
+- **左侧 512K 光学玻璃液瓶（Canvas 2D）**：新增 `vendor/pulse-dashboard/telemetry-popover-fusion.js`，在原生双栏弹窗左侧无缝扩展 108px 光学玻璃液瓶画布（默认展开，读取原生 `Instructions and tools / Conversation` 构成绘制分层波浪液面、玻璃高光与 85% 琥珀虚线阈值，≥85% 自动切换琥珀临界色）。
+- **右上角原生标题栏控制与零销毁原地修补**：在原生 `Context Window` 标题栏嵌入上游同款发光圆点「液瓶 / 精简条」切换胶囊（记忆到 `localStorage`）与 ≥85% `/compact` 快捷填充按钮；改用原地 DOM 修补并阻断 `pointerdown`/`mousedown` 冒泡，彻底杜绝原生刷新流式抖动期间吞点击问题。
+- **一体化三联 KPI 条与按组配额预测**：将遥测区升级为上游同款一体化三列玻璃条（`速率`｜`首字`｜`缓存`，含缓存断崖分级底色）与 `输出 / 思考`、`子代理分摊` 圆角胶囊；原生 `model-quota-panel` 按模型组标题无侵入叠加四语节奏预测徽章（`配额充裕` / `配速偏紧` / `提前耗尽` + 耗尽倒计时，保持零额外配额 RPC）。
+- **切会话瞬时刷新上下文**：切换对话时自动触发 `freshContext: true` 立即同步最新上下文与遥测快照。
+
+### 上游核心修复与体验增强合入（同步至 `origin/main` `v1.0.9-beta.9`）
+- **防输入框自动抢焦与桌宠回底让位**：合入 `src/runtime/strict-input-focus.js`（Ch15，默认开启并放行 `/compact` 快捷回焦）与 PR `#297` `src/runtime/mascot-scroll-yield.js`（Ch10，指针悬停 `.agy-scroll-bottom` 时桌宠自动半透明并穿透点击）。
+- **网络、代理与模型配置修复**：合入 `proxy-fetch.mjs` 更新器代理支持、`net-guard.mjs` TUN/fake-IP 与跨进程配置锁、`#347` 自定义 AI `baseUrl` 保留原始路由不强拼 `/v1`、`#350` Studio 首页 68px 顶部留白。
+- **遥测、归档与运行期性能优化**：合入 `context-resolver.mjs`（`[200K]`/`[1M]` 窗口精度）、`#336` 无工作区本地用量校验与 Swarm 防刷保护、`#335` 手动配额刷新防锁死、`#333` OS 可用内存探测、离线归档 5 项模块化拆分与 macOS/POSIX 救援、`5dad337` 运行期监听器/目标泄漏修复以及 `203ad9d` `ResizeObserver` 布局缓存失效。
+
 ## [1.1.0-oyatsu.3] - 2026-12-08
 
 > **Oyatsu 精选维护版 `v1.1.0-oyatsu.3`**：修复 Antigravity 将双单波浪线（`~...~`）误渲染为删除线的 Markdown 解析缺陷，并升级首页 Token 用量书目换算为德国古典哲学与哲学史精选书单（支持点击随机切书）。
