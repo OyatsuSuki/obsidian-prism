@@ -224,7 +224,6 @@ export function validateOpenAiBaseUrl(rawUrl, opts = {}) {
     };
     let pathname = stripTrailingSlashes(parsed.pathname);
     pathname = stripTrailingSlashes(pathname.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, ''));
-    if (!pathname) pathname = '/v1';
     return { ok: true, url: `${parsed.origin}${pathname}`, isDefault: false, insecureHttp };
   } catch {
     return { ok: false, reason: 'invalid-url', error: 'Invalid Base URL format' };
@@ -2643,7 +2642,7 @@ export class ThoughtTranslatorService {
     const t0 = Date.now();
     const reqTimeout = createManagedTimeoutSignal(12000);
     try {
-      const res = await this._request(
+      let res = await this._request(
         `${baseUrl}/models`,
         {
           method: 'GET',
@@ -2653,8 +2652,26 @@ export class ThoughtTranslatorService {
         },
         proxyCheck.override
       );
-      const latencyMs = Date.now() - t0;
-      const text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
+      let latencyMs = Date.now() - t0;
+      let text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
+      const isBareOrigin = (() => {
+        try { return new URL(baseUrl).pathname.replace(/\/+$/, '') === ''; } catch { return false; }
+      })();
+      if (res.status === 404 && isBareOrigin) {
+        const fbRes = await this._request(
+          `${baseUrl}/v1/models`,
+          { method: 'GET', headers, redirect: 'error', signal: reqTimeout.signal },
+          proxyCheck.override
+        ).catch(() => null);
+        if (fbRes) {
+          const fbText = await this._readResponseTextBounded(fbRes, 4 * 1024 * 1024).catch(() => '');
+          latencyMs = Date.now() - t0;
+          if (fbRes.ok) {
+            res = fbRes;
+            text = fbText;
+          }
+        }
+      }
       if (!res.ok) {
         return {
           ok: false,

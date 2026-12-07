@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { stageAndSpawnLinuxUpgrade } from '../../src/daemon/linux-release-updater.mjs';
+import { createProxyFetch, redactProxySecrets } from './proxy-fetch.mjs';
 
 export const GITHUB_REPO = 'OyatsuSuki/obsidian-prism';
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
@@ -218,7 +219,7 @@ function normalizeVersionStr(v) {
 
 export class UpdateService {
   constructor({
-    fetchFn = globalThis.fetch,
+    fetchFn = null,
     spawnFn = spawn,
     platform = process.platform,
     currentVersion = DEFAULT_CURRENT_VERSION,
@@ -229,8 +230,14 @@ export class UpdateService {
     maxAssetBytes = MAX_ASSET_BYTES,
     lstatSyncFn = fs.lstatSync,
     nowFn = Date.now,
+    config = null,
+    getConfig = null,
+    proxyOptions = null,
   } = {}) {
-    this.fetchFn = fetchFn;
+    this.fetchFn =
+      typeof fetchFn === 'function'
+        ? fetchFn
+        : createProxyFetch({ ...(proxyOptions || {}), config, getConfig });
     this.spawnFn = spawnFn;
     this.platform = platform;
     this.currentVersion = normalizeVersionStr(currentVersion) || DEFAULT_CURRENT_VERSION;
@@ -491,6 +498,7 @@ export class UpdateService {
           timeoutMs: 15_000,
         });
         if (!res.ok) {
+          try { await res.body?.cancel?.(); } catch {}
           const errCode = `http_${res.status}`;
           if (this.channel === targetChannel) this._lastError = errCode;
           return {
@@ -570,7 +578,7 @@ export class UpdateService {
         }
         return out;
       } catch (err) {
-        const msg = String(err?.message || err || 'check_failed');
+        const msg = redactProxySecrets(String(err?.message || err || 'check_failed'));
         if (this.channel === targetChannel) this._lastError = msg;
         return {
           ...this.getStatus(),
@@ -771,7 +779,7 @@ export class UpdateService {
         if (tmpDir) {
           try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
         }
-        const msg = String(err?.message || err || 'apply_failed');
+        const msg = redactProxySecrets(String(err?.message || err || 'apply_failed'));
         this._lastError = msg;
         if (auto && latestTag) {
           this._failedAutoTags.add(latestTag);

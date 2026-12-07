@@ -390,7 +390,8 @@ test('Open-source defaults use neutral engineering prompts, enforce HTTP(S) URL 
     assert.ok(prompt.length > 30, `Preset ${presetName} should be non-empty`);
     assert.ok(prompt.includes('软件工程'), `Preset ${presetName} should be technical engineering focused`);
   }
-  assert.equal(normalizeOpenAiBaseUrl('https://api.example.com'), 'https://api.example.com/v1');
+  assert.equal(normalizeOpenAiBaseUrl('https://api.example.com'), 'https://api.example.com');
+  assert.equal(normalizeOpenAiBaseUrl('https://api.example.com/api/v3/'), 'https://api.example.com/api/v3');
   assert.equal(
     normalizeOpenAiBaseUrl('https://user:secret@api.example.com/v1/chat/completions/?foo=1#bar'),
     'https://api.example.com/v1'
@@ -471,7 +472,7 @@ test('Multi-profile CRUD and key masking never expose raw API keys in sanitized 
     assert.equal(updated.profiles.length, 2);
     assert.equal(updated.profiles[0].hasApiKey, true);
     assert.equal(updated.profiles[1].hasApiKey, true);
-    assert.equal(updated.profiles[1].baseUrl, 'https://backup.example.org/v1');
+    assert.equal(updated.profiles[1].baseUrl, 'https://backup.example.org');
     assert.equal(JSON.stringify(updated).includes(mockKey2), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

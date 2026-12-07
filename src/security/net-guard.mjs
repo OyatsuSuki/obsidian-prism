@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 export const BLOCKED_AI_PORTS = new Set([
@@ -37,7 +38,106 @@ export function isPrivateOrLoopbackIpv4(a, b, c, d) {
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 基准测试/Clash fake-ip 段
   if (a >= 224) return true; // 组播与保留地址段
+  return false;
+}
+
+export function isClashFakeIp(rawIp) {
+  let ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return false;
+  if (ip.startsWith('::ffff:')) {
+    const tail = ip.slice(7);
+    const v4 = parseIpv4Octets(tail);
+    if (v4) return v4[0] === 198 && (v4[1] === 18 || v4[1] === 19);
+    const hexParts = tail.split(':');
+    if (hexParts.length === 2 && /^[0-9a-f]{1,4}$/.test(hexParts[0]) && /^[0-9a-f]{1,4}$/.test(hexParts[1])) {
+      const hi = parseInt(hexParts[0], 16);
+      const a = (hi >> 8) & 0xff;
+      const b = hi & 0xff;
+      return a === 198 && (b === 18 || b === 19);
+    }
+    return false;
+  }
+  const v4 = parseIpv4Octets(ip);
+  return Boolean(v4 && v4[0] === 198 && (v4[1] === 18 || v4[1] === 19));
+}
+
+const DARWIN_TUN_IFACE_RE = /^(?:utun\d*|ipsec\d*|ppp\d*|tun\d*|tap\d*|wg\d*)$/i;
+const LINUX_TUN_IFACE_RE = /^(?:tun\d*|tap\d*|wg\d*|mihomo[a-z0-9_-]*|utun\d*|tailscale\d*|clash[a-z0-9_-]*|sing-?box[a-z0-9_-]*)$/i;
+const WIN_PHYSICAL_IFACE_RE = /\b(?:ethernet|wi-fi|wlan|bluetooth|loopback|teredo|isatap|vethernet|vmware|virtualbox|hyper-v)\b|以太网|无线|本地连接/i;
+const WIN_TUN_IFACE_RE = /\b(?:wintun|clash|mihomo|meta|surge|sing-box|singbox|shadowrocket|nekoray|v2ray|xray|tun|tap|tailscale|wireguard)\b/i;
+const NON_WIN_PHYSICAL_IFACE_RE = /^(?:lo\d*|eth\d+|en\d+|ens\d+|enp\d+\S*|eno\d+|em\d+|wlan\d+|wlp\d+\S*|awdl\d+|llw\d+|bridge\d+|anpi\d+|ap\d+|gif\d+|stf\d+|docker\d+|veth\S*|br-\S+|virbr\S*|vmnet\d+|vboxnet\d+)$/i;
+
+function isFakeIpV4Octets(v4) {
+  return Boolean(v4 && v4[0] === 198 && (v4[1] === 18 || v4[1] === 19));
+}
+
+function isLinkLocalOrUnspecifiedAddr(rawAddr) {
+  let ip = String(rawAddr || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return true;
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
+  const v4 = parseIpv4Octets(ip);
+  if (v4) return v4[0] === 0 || v4[0] === 127 || (v4[0] === 169 && v4[1] === 254);
+  if (ip.includes(':')) {
+    const h = parseIpv6Hextets(ip);
+    if (!h) return true;
+    if (h.every((x) => x === 0)) return true;
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0 && h[6] === 0 && h[7] === 1) return true;
+    if ((h[0] & 0xffc0) === 0xfe80) return true;
+    return false;
+  }
+  return true;
+}
+
+export function isPublicDomainHost(rawHost) {
+  const host = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || net.isIP(host) !== 0) return false;
+  if (isExplicitLoopbackHost(host) || isBlockedSsrfHost(host)) return false;
+  if (!host.includes('.')) return false;
+  if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.arpa') || host.endsWith('.localhost')) {
+    return false;
+  }
+  const labels = host.split('.');
+  return labels.length >= 2 && labels.every((label) => label.length > 0 && label.length <= 63);
+}
+
+/**
+ * 零权限只读检测是否存在活跃 TUN/VPN 虚拟网卡特征（仅读取 os.networkInterfaces，绝不启动外部子进程）。
+ */
+export function detectActiveTunInterface(opts = {}) {
+  const platform = opts.platform || process.platform;
+  const getIfaces = typeof opts.networkInterfacesFn === 'function' ? opts.networkInterfacesFn : os.networkInterfaces;
+  let ifaces;
+  try {
+    ifaces = getIfaces();
+  } catch {
+    return false;
+  }
+  if (!ifaces || typeof ifaces !== 'object') return false;
+
+  for (const [rawName, entries] of Object.entries(ifaces)) {
+    if (!Array.isArray(entries) || entries.length === 0) continue;
+    const ifName = String(rawName || '').trim();
+    if (!ifName) continue;
+    const activeAddrs = entries.filter((item) => item && item.internal !== true && typeof item.address === 'string' && item.address.trim());
+    if (activeAddrs.length === 0) continue;
+
+    if (activeAddrs.some((item) => isClashFakeIp(item.address))) {
+      return true;
+    }
+    if (!activeAddrs.some((item) => !isLinkLocalOrUnspecifiedAddr(item.address))) {
+      continue;
+    }
+    if (platform === 'win32') {
+      if (!WIN_PHYSICAL_IFACE_RE.test(ifName) && WIN_TUN_IFACE_RE.test(ifName)) return true;
+    } else if (platform === 'darwin') {
+      if (!NON_WIN_PHYSICAL_IFACE_RE.test(ifName) && DARWIN_TUN_IFACE_RE.test(ifName)) return true;
+    } else if (!NON_WIN_PHYSICAL_IFACE_RE.test(ifName) && LINUX_TUN_IFACE_RE.test(ifName)) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -217,8 +317,13 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
     return { ok: true, host, loopback: true };
   }
 
-  // 非回环 IP 字面量：拒绝私有/保留地址段（除非显式配置 allowPrivateIp）
+  // 非回环 IP 字面量：永远拦截 198.18.0.0/15 字面 IP；其余私有/保留地址段拒绝（除非显式配置 allowPrivateIp）
   if (net.isIP(host) !== 0) {
+    const h6 = host.includes(':') ? parseIpv6Hextets(host) : null;
+    const embFake = h6 ? isFakeIpV4Octets(extractEmbeddedIpv4FromIpv6(h6)) : false;
+    if (isClashFakeIp(host) || embFake) {
+      throw new Error('Blocked private or reserved IP address (SSRF protection)');
+    }
     if (isPrivateOrReservedIp(host) && !opts.allowPrivateIp) {
       throw new Error('Blocked private or reserved IP address (SSRF protection)');
     }
@@ -238,7 +343,8 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
   try {
     records = await lookupFn(host, { all: true });
   } catch (err) {
-    if (opts.allowUnresolvedForProxy) {
+    const code = err?.code;
+    if (opts.allowUnresolvedForProxy && (code === 'ENOTFOUND' || code === 'EAI_AGAIN')) {
       return { ok: true, host, unresolvedForProxy: true };
     }
     throw err;
@@ -250,32 +356,100 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
     .filter(Boolean);
 
   if (addresses.length === 0) {
-    if (opts.allowUnresolvedForProxy) {
-      return { ok: true, host, unresolvedForProxy: true };
-    }
     throw new Error(`DNS resolution returned no addresses for ${host}`);
   }
 
+  const allowFakeIp = Boolean(opts.allowProxyFakeIp ?? opts.allowUnresolvedForProxy);
+  const canProbeTunFakeIp =
+    !allowFakeIp &&
+    (opts.allowTunFakeIp === true || (opts.proxyMode === 'auto' && opts.allowTunFakeIp !== false)) &&
+    isPublicDomainHost(host);
+  let tunChecked = false;
+  let tunActive = false;
+  const isTunActive = () => {
+    if (!tunChecked) {
+      tunChecked = true;
+      tunActive = canProbeTunFakeIp && detectActiveTunInterface({
+        networkInterfacesFn: opts.networkInterfacesFn,
+        platform: opts.platform,
+      });
+    }
+    return tunActive;
+  };
+
+  const publicAddresses = [];
+  const fakeIpAddresses = [];
   for (const ip of addresses) {
     if (isBlockedSsrfHost(ip) || isPrivateOrReservedIp(ip)) {
+      if (isClashFakeIp(ip)) {
+        if (allowFakeIp) continue;
+        if (isTunActive()) {
+          fakeIpAddresses.push(ip);
+          continue;
+        }
+        throw new Error(
+          `Blocked DNS-resolved private/loopback/metadata IP for ${host} (SSRF / DNS Rebinding protection). ` +
+          `Detected Fake-IP (198.18.0.0/15) without an active proxy or detected TUN adapter: ` +
+          `for pure TUN / Fake-IP mode, switch Proxy Mode to Custom with your proxy port or add "${host}" to fake-ip-filter.`
+        );
+      }
       throw new Error(`Blocked DNS-resolved private/loopback/metadata IP for ${host} (SSRF / DNS Rebinding protection)`);
     }
+    publicAddresses.push(ip);
   }
-  return { ok: true, host, resolvedAddresses: addresses };
+  if (publicAddresses.length > 0) {
+    return { ok: true, host, resolvedAddresses: publicAddresses };
+  }
+  if (fakeIpAddresses.length > 0) {
+    return { ok: true, host, resolvedAddresses: fakeIpAddresses, tunFakeIp: true };
+  }
+  return { ok: true, host, unresolvedForProxy: true, fakeIpForProxy: true };
 }
 
-export function assertNoSymlink(filePath, { expectDir = false } = {}) {
-  const resolved = path.resolve(String(filePath || ''));
-  const root = path.parse(resolved).root;
-  const rel = path.relative(root, resolved);
-  const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
+const DARWIN_SYSTEM_ROOT_SYMLINKS = new Map([
+  ['/var', '/private/var'],
+  ['/tmp', '/private/tmp'],
+  ['/etc', '/private/etc'],
+]);
+
+function isAllowedDarwinSystemSymlink(curPath, platform, f) {
+  if (platform !== 'darwin') return false;
+  const expectedTarget = DARWIN_SYSTEM_ROOT_SYMLINKS.get(curPath);
+  if (!expectedTarget) return false;
+  try {
+    return f.realpathSync(curPath) === expectedTarget;
+  } catch {
+    return false;
+  }
+}
+
+export function assertNoSymlink(filePath, { expectDir = false, platform = process.platform, fsOps = null } = {}) {
+  const f = fsOps || fs;
+  const raw = String(filePath || '');
+  const pathImpl = platform !== 'win32' && process.platform === 'win32' && raw.startsWith('/') ? path.posix : path;
+  const resolved = pathImpl.resolve(raw);
+  const root = pathImpl.parse(resolved).root;
+  const rel = pathImpl.relative(root, resolved);
+  const parts = rel ? rel.split(pathImpl.sep).filter(Boolean) : [];
   let cur = root;
   for (const part of parts) {
-    cur = path.join(cur, part);
+    cur = pathImpl.join(cur, part);
     try {
-      const st = fs.lstatSync(cur);
+      const st = f.lstatSync(cur);
       if (st.isSymbolicLink()) {
-        throw new Error(`Refusing symbolic link path: ${cur}`);
+        if (!isAllowedDarwinSystemSymlink(cur, platform, f)) {
+          throw new Error(`Refusing symbolic link path: ${cur}`);
+        }
+        if (cur === resolved) {
+          if (!expectDir) {
+            throw new Error(`Refusing unsafe non-regular or hardlinked target: ${cur}`);
+          }
+          const realSt = f.statSync(cur);
+          if (!realSt.isDirectory()) {
+            throw new Error(`Refusing non-directory path: ${cur}`);
+          }
+        }
+        continue;
       }
       if (cur === resolved) {
         if (expectDir) {
@@ -351,5 +525,190 @@ export async function atomicWriteFileExclusiveAsync(filePath, content, mode = 0o
   } catch (err) {
     await fs.promises.unlink(tmp).catch(() => {});
     throw err;
+  }
+}
+
+const LOCK_SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4));
+const ACTIVE_LOCK_DEPTH = new Map();
+
+function lockSyncSleepMs(ms) {
+  if (ms <= 0) return;
+  try { Atomics.wait(LOCK_SLEEP_SAB, 0, 0, ms); } catch {}
+}
+
+function isLockPidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
+}
+
+export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
+  const resolvedTarget = path.resolve(String(targetFilePath || ''));
+  const lockFile = `${resolvedTarget}.lock`;
+  const lockKey = process.platform === 'win32' ? lockFile.toLowerCase() : lockFile;
+  const currentDepth = ACTIVE_LOCK_DEPTH.get(lockKey) || 0;
+  if (currentDepth > 0) {
+    ACTIVE_LOCK_DEPTH.set(lockKey, currentDepth + 1);
+    let asyncHeld = false;
+    const dec = () => {
+      const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
+      if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
+      else ACTIVE_LOCK_DEPTH.set(lockKey, left);
+    };
+    try {
+      const res = fn();
+      if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(dec); }
+      return res;
+    } finally {
+      if (!asyncHeld) dec();
+    }
+  }
+
+  const lockTimeoutMs = opts.lockTimeoutMs !== undefined ? Math.max(1, Number(opts.lockTimeoutMs) || 1) : 5000;
+  const staleTtlMs = opts.staleTtlMs !== undefined ? Math.max(1, Number(opts.staleTtlMs) || 1) : 10_000;
+  const lockDir = path.dirname(lockFile);
+  assertNoSymlink(lockDir, { expectDir: true });
+  fs.mkdirSync(lockDir, { recursive: true });
+  assertNoSymlink(lockDir, { expectDir: true });
+  assertNoSymlink(lockFile);
+
+  const isWinLockRace = (e) => process.platform === 'win32' && (e?.code === 'EPERM' || e?.code === 'EBUSY');
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const deadline = Date.now() + lockTimeoutMs;
+  const sleepBackoff = () => {
+    const rem = deadline - Date.now();
+    if (rem > 0) lockSyncSleepMs(Math.min(25, Math.max(10, rem)));
+  };
+  let acquired = false, attempts = 0, lastWinErr = null;
+  while (!acquired) {
+    if (attempts > 0 && Date.now() >= deadline) break;
+    attempts += 1;
+    assertNoSymlink(lockFile);
+    try {
+      const fd = fs.openSync(lockFile, 'wx', 0o600);
+      try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, nonce, acquiredAt: Date.now() }), 'utf8'); } finally { fs.closeSync(fd); }
+      acquired = true;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        if (!isWinLockRace(err) || Date.now() >= deadline) throw err;
+        lastWinErr = err;
+        sleepBackoff();
+        continue;
+      }
+      lastWinErr = null;
+      let stale = false;
+      try {
+        const st = fs.lstatSync(lockFile);
+        if (st.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
+        if (!st.isFile() || (typeof st.nlink === 'number' && st.nlink > 1)) {
+          throw new Error(`Refusing unsafe non-regular or hardlinked target: ${lockFile}`);
+        }
+        let rawText = '';
+        try { rawText = fs.readFileSync(lockFile, 'utf8'); } catch (readErr) {
+          if (readErr?.code === 'ENOENT') stale = true;
+          else throw readErr;
+        }
+        if (!stale) {
+          let parsed = null;
+          try { parsed = rawText ? JSON.parse(rawText) : null; } catch {}
+          const now = Date.now(), acquiredAt = Number(parsed?.acquiredAt), pid = Number(parsed?.pid);
+          const hasValidPid = Number.isInteger(pid) && pid > 0;
+          const pidAlive = hasValidPid ? (pid === process.pid ? true : isLockPidAlive(pid)) : false;
+          const ageMs = Number.isFinite(acquiredAt) ? now - acquiredAt : now - st.mtimeMs;
+          let staleMeta = null;
+          if (hasValidPid) {
+            if (!pidAlive && ((now - st.mtimeMs > 100) || ageMs > staleTtlMs)) {
+              stale = true;
+              staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
+            }
+          } else if (ageMs > staleTtlMs || (now - st.mtimeMs > staleTtlMs)) {
+            stale = true;
+            staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
+          }
+          if (stale && staleMeta) {
+            let unlinked = false;
+            const recoverLock = `${lockFile}.recover`, recoverNonce = crypto.randomBytes(8).toString('hex');
+            let recoverHeld = false;
+            try {
+              assertNoSymlink(recoverLock);
+              try {
+                const rfd = fs.openSync(recoverLock, 'wx', 0o600);
+                try { fs.writeFileSync(rfd, JSON.stringify({ pid: process.pid, nonce: recoverNonce, at: Date.now() }), 'utf8'); } finally { fs.closeSync(rfd); }
+                recoverHeld = true;
+              } catch (rErr) {
+                if (rErr?.code === 'EEXIST' || isWinLockRace(rErr)) {
+                  try {
+                    const rst = fs.lstatSync(recoverLock);
+                    if (!rst.isSymbolicLink() && Date.now() - rst.mtimeMs > 2000) {
+                      let rpid = 0;
+                      try { rpid = Number(JSON.parse(fs.readFileSync(recoverLock, 'utf8'))?.pid); } catch {}
+                      if (!Number.isInteger(rpid) || rpid <= 0 || !isLockPidAlive(rpid)) { try { fs.unlinkSync(recoverLock); } catch {} }
+                    }
+                  } catch {}
+                } else {
+                  throw rErr;
+                }
+              }
+              if (recoverHeld) {
+                const stCheck = fs.lstatSync(lockFile);
+                if (stCheck.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
+                if (stCheck.isFile()) {
+                  const curRaw = fs.readFileSync(lockFile, 'utf8');
+                  let curParsed = null;
+                  try { curParsed = curRaw ? JSON.parse(curRaw) : null; } catch {}
+                  const sameOwner = staleMeta.nonce !== null
+                    ? curParsed?.nonce === staleMeta.nonce
+                    : (curRaw === staleMeta.rawText && stCheck.mtimeMs === staleMeta.mtimeMs);
+                  if (sameOwner) {
+                    const staleTmp = `${lockFile}.stale-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+                    fs.renameSync(lockFile, staleTmp);
+                    try { fs.unlinkSync(staleTmp); } catch {}
+                    unlinked = true;
+                  }
+                }
+              }
+            } catch (unlinkErr) {
+              if (unlinkErr?.code === 'ENOENT') unlinked = true;
+              else if (/symbolic link/i.test(String(unlinkErr?.message || ''))) throw unlinkErr;
+            } finally {
+              if (recoverHeld) {
+                try {
+                  const rParsed = JSON.parse(fs.readFileSync(recoverLock, 'utf8'));
+                  if (rParsed?.nonce === recoverNonce) fs.unlinkSync(recoverLock);
+                } catch {}
+              }
+            }
+            if (unlinked) continue;
+          }
+        }
+      } catch (statErr) {
+        if (statErr?.code === 'ENOENT') continue;
+        if (!isWinLockRace(statErr) || Date.now() >= deadline) throw statErr;
+      }
+      if (Date.now() >= deadline) break;
+      sleepBackoff();
+    }
+  }
+  if (!acquired) throw lastWinErr || Object.assign(new Error('Config lock timeout'), { code: 'config_write_conflict' });
+
+  ACTIVE_LOCK_DEPTH.set(lockKey, 1);
+  let asyncHeld = false;
+  const release = () => {
+    const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
+    if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
+    else ACTIVE_LOCK_DEPTH.set(lockKey, left);
+    if (left > 0) return;
+    try {
+      const st = fs.lstatSync(lockFile);
+      if (st.isSymbolicLink() || !st.isFile()) return;
+      const raw = fs.readFileSync(lockFile, 'utf8');
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed?.nonce === nonce) fs.unlinkSync(lockFile);
+    } catch {}
+  };
+  try {
+    const res = fn();
+    if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(release); }
+    return res;
+  } finally {
+    if (!asyncHeld) release();
   }
 }
