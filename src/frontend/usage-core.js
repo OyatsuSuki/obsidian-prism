@@ -18,78 +18,79 @@
     return { id, days: +d, labelZh: a[0], labelEn: a[1], labels: Object.fromEntries(L4.map((k, i) => [k, a[i]])) };
   });
 
-  const wrapTitle = (s, l, r) => (s[0] === l ? s : l + s + r);
-  const HOME_BOOKS = `tao|7607|道德经|道德經|老子（道徳経）|Tao Te Ching
-yellow|7778|黄色壁纸|黃色壁紙|黄色い壁紙|The Yellow Wallpaper
-meta|27557|变形记|變形記|変身|Metamorphosis
-jekyll|34713|化身博士||ジーキル博士とハイド氏|The Strange Case of Dr Jekyll and Mr Hyde
-alice|37248|爱丽丝漫游奇境|愛麗絲夢遊仙境|不思議の国のアリス|Alice's Adventures in Wonderland
-animal|39000|动物农场|動物農莊|動物農場|Animal Farm
-carol|40306|圣诞颂歌|小氣財神|クリスマス・キャロル|A Christmas Carol
-wild|42383|野性的呼唤|野性的呼喚|野生の呼び声|The Call of the Wild
-time|42817|时间机器|時間機器|タイム・マシン|The Time Machine
-oz|51004|绿野仙踪|綠野仙蹤|オズの魔法使い|The Wonderful Wizard of Oz
-darkness|52163|黑暗之心||闇の奥|Heart of Darkness
-faust|53930|浮士德||ファウスト|Faust
-screw|57484|螺丝在拧紧|碧廬冤孽|ねじの回転|The Turn of the Screw
-aesop|60707|伊索寓言||イソップ寓話|Aesop's Fables
-peter|63821|彼得·潘|小飛俠彼得潘|ピーター・パン|Peter Pan
-gatsby|65763|了不起的盖茨比|大亨小傳|グレート・ギャツビー|The Great Gatsby
-prince|66670|君主论|君王論|君主論|The Prince
-invisible|68163|隐形人|隱形人|透明人間|The Invisible Man
-andersen|73931|安徒生童话|安徒生童話|アンデルセン童話集|Andersen's Fairy Tales
-worlds|80168|世界大战|世界大戰|宇宙戦争|The War of the Worlds
-beyond|89836|善恶的彼岸|善惡的彼岸|善悪の彼岸|Beyond Good and Evil
-whitefang|96418|白牙||白い牙|White Fang
-meditations|96973|沉思录|沉思錄|自省録|Meditations
-frankenstein|97886|弗兰肯斯坦|科學怪人|フランケンシュタイン|Frankenstein
-stone|100000|哈利·波特与魔法石|哈利波特：神秘的魔法石|ハリー・ポッターと賢者の石|Harry Potter and the Philosopher's Stone
-dorian|106339|道林·格雷的画像|格雷的畫像|ドリアン・グレイの肖像|The Picture of Dorian Gray
-tolive|115000|活着|活著|生きる|To Live
-hobbit|123000|霍比特人|哈比人歷險記|ホビットの冒険|The Hobbit
-grimm|132467|格林童话|格林童話|グリム童話集|Grimms' Fairy Tales
-1984|136278|一九八四||1984年|Nineteen Eighty-Four
-sherlock|138725|福尔摩斯冒险史|福爾摩斯冒險史|シャーロック・ホームズの冒険|The Adventures of Sherlock Holmes
-gulliver|138958|格列佛游记|格列佛遊記|ガリヴァー旅行記|Gulliver's Travels
-walden|152659|瓦尔登湖|湖濱散記|ウォールデン 森の生活|Walden
-crusoe|153596|鲁滨逊漂流记|魯賓遜漂流記|ロビンソン・クルーソー|Robinson Crusoe
-huck|154263|哈克贝利·费恩历险记|頑童歷險記|ハックルベリー・フィンの冒険|Adventures of Huckleberry Finn
-divine|157765|神曲||神曲|The Divine Comedy
-bovary|159575|包法利夫人||ボヴァリー夫人|Madame Bovary
-zarathustra|161488|查拉图斯特拉如是说|查拉圖斯特拉如是說|ツァラトゥストラはこう語った|Thus Spoke Zarathustra
-pride|171701|傲慢与偏见|傲慢與偏見|高慢と偏見|Pride and Prejudice
-odyssey|173150|奥德赛|奧德賽|オデュッセイア|The Odyssey
-twocities|187333|双城记|雙城記|二都物語|A Tale of Two Cities
-threebody|202000|三体|三體|三体|The Three-Body Problem
-dracula|213648|德古拉||ドラキュラ|Dracula
-expectations|252176|远大前程|孤星血淚|大いなる遺産|Great Expectations
-janeeyre|256179|简·爱|簡·愛|ジェイン・エア|Jane Eyre
-republic|279539|理想国|理想國|国家|The Republic
-crime|285009|罪与罚|罪與罰|罪と罰|Crime and Punishment
-leviathan|304696|利维坦|利維坦|リヴァイアサン|Leviathan
-moby|306522|白鲸|白鯨記|白鯨|Moby-Dick
-darkforest|307000|三体Ⅱ·黑暗森林|三體Ⅱ·黑暗森林|三体II 黒暗森林|The Dark Forest
-deathsend|336000|三体Ⅲ·死神永生|三體Ⅲ·死神永生|三体III 死神永生|Death's End
-anna|481659|安娜·卡列尼娜||アンナ・カレーニナ|Anna Karenina
-karamazov|487590|卡拉马佐夫兄弟|卡拉馬佐夫兄弟|カラマーゾフの兄弟|The Brothers Karamazov
-quixote|574243|堂吉诃德|唐吉訶德|ドン・キホーテ|Don Quixote
-lotr|625000|魔戒||指輪物語|The Lord of the Rings
-kingdoms|638009|三国演义|三國演義|三国志演義|Romance of the Three Kingdoms
-montecristo|651128|基督山伯爵|基督山恩仇記|モンテ・クリスト伯|The Count of Monte Cristo
-warpeace|769001|战争与和平|戰爭與和平|戦争と平和|War and Peace
-journeywest|783200|西游记|西遊記|西遊記|Journey to the West
-miserables|801791|悲惨世界|悲慘世界|レ・ミゼラブル|Les Misérables
-redchamber|903956|红楼梦|紅樓夢|紅楼夢|Dream of the Red Chamber
-watermargin|958242|水浒传|水滸傳|水滸伝|Water Margin
-ordinary|998000|平凡的世界||平凡な世界|Ordinary World
-harrypotter|1409000|《哈利·波特》全集|《哈利波特》全集|『ハリー・ポッター』全巻|the entire Harry Potter series
-losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求めて|In Search of Lost Time`.split('\n').map((row) => {
-    const [key, tk, z0, t0, j0, en] = row.split('|');
-    const zh = wrapTitle(z0, '《', '》');
-    return { key, tokens: +tk, zh, ja: wrapTitle(j0, '『', '』'), en };
+  const wrapTitle = (s, l, r) => (s.includes(l) ? s : l + s + r);
+  const HOME_BOOKS = `aufklaerung|5.8|什么是启蒙？|啓蒙とは何か|What Is Enlightenment?|Was ist Aufklärung?
+phil_rel|41|哲学与宗教|哲学と宗教|Philosophy and Religion|Philosophie und Religion
+begriff_wl|45|论知识学或所谓哲学的概念|知識学の概念について|Concerning the Concept of the Wissenschaftslehre|Über den Begriff der Wissenschaftslehre
+meditations|52|第一哲学沉思集|省察|Meditations on First Philosophy|Meditationen über die Erste Philosophie
+gms|55|道德形而上学奠基|人倫の形而上学の基礎づけ|Groundwork of the Metaphysics of Morals|Grundlegung zur Metaphysik der Sitten
+vom_ich|70|论自我作为哲学的本原|哲学の原理としての自我|Of the I as Principle of Philosophy|Vom Ich als Princip der Philosophie
+freiheit|72|论人类自由的本质（自由论）|人間的自由の本質|Essence of Human Freedom|Freiheitsschrift
+darstellung|78|对我的哲学体系的阐述|私の哲学体系の叙述|Presentation of My System|Darstellung meines Systems
+differenz|86|费希特与谢林哲学体系的差异|差異論文|Difference Between Fichte's and Schelling's System|Differenzschrift
+hogrebe|92|霍格雷贝《谓述与源起》|ホーグレーベ『述定と起源』|Hogrebe: Predication and Genesis|Hogrebe: Prädikation und Genesis
+bestimmung|98|人的使命|人間の使命|The Vocation of Man|Die Bestimmung des Menschen
+roedl_sco|98|罗德尔《自我意识与客观性》|レードル『自己意識と客観性』|Rödl: Self-Consciousness and Objectivity|Rödl: Selbstbewusstsein und Objektivität
+glauben_wissen|99|信仰与知识|信仰と知|Faith and Knowledge|Glauben und Wissen
+henrich_kontext|112|亨利希《语境中的黑格尔》|ヘンリッヒ『文脈のなかのヘーゲル』|Henrich: Hegel in Context|Henrich: Hegel im Kontext
+weltalter|115|世界时代|世界年代|The Ages of the World|Die Weltalter
+seliges_leben|119|极乐生活指南|浄福なる生への導き|The Way Towards the Blessed Life|Die Anweisung zum seligen Leben
+kpv|123|实践理性批判|実践理性批判|Critique of Practical Reason|Kritik der praktischen Vernunft
+neuer_phil|143|近代哲学史|近世哲学史|On the History of Modern Philosophy|Zur Geschichte der neueren Philosophie
+reden_nation|148|对德意志民族的演讲|ドイツ国民に告ぐ|Addresses to the German Nation|Reden an die deutsche Nation
+gpr|151|法权哲学原理|法の哲学|Elements of the Philosophy of Right|Grundlinien der Philosophie des Rechts
+pippin_idealism|153|皮平《黑格尔的观念论》|ピピン『ヘーゲルの観念論』|Pippin: Hegel's Idealism|Pippin: Hegels Idealismus
+ethica|164|伦理学|エチカ|Spinoza's Ethics|Spinozas Ethik
+wl1794|168|全部知识学的基础（1794）|全知識学の基礎|Science of Knowledge (1794)|Grundlage der gesamten Wissenschaftslehre
+bowman_neg|170|鲍曼《黑格尔与绝对否定性的形而上学》|ボウマン『ヘーゲルと絶対的否定性の形而上学』|Bowman: Hegel and Absolute Negativity|Bowman: Hegel und absolute Negativität
+wl1804|193|1804年知识学（第二讲）|1804年の知識学|The Science of Knowing (1804)|Die Wissenschaftslehre (1804)
+enzyklopaedie|197|哲学科学全面教学纲要|エンツュクロペディー|Encyclopaedia of the Philosophical Sciences|Enzyklopädie der philosophischen Wissenschaften
+henrich_bkh|206|亨利希《在康德与黑格尔之间》|ヘンリッヒ『カントとヘーゲルのあいだ』|Henrich: Between Kant and Hegel|Henrich: Zwischen Kant und Hegel
+fulda_wdl|207|富尔达《黑格尔〈逻辑科学〉的导论问题》|フルダ『ヘーゲル論理学序論の問題』|Fulda: Introducing Hegel's Logic|Fulda: Einleitung in Hegels Logik
+buchheim|209|布赫海姆《万中之一》|ブッフハイム『万有の一』|Buchheim: One of All|Buchheim: Eins von Allem
+sittenlehre|230|伦理学体系|道徳論の体系|The System of Ethics|Das System der Sittenlehre
+sti|230|先验唯心论体系|超越論的観念論の体系|System of Transcendental Idealism|System des transzendentalen Idealismus
+ideen_natur|235|一种自然哲学的理念|自然哲学の理念|Ideas for a Philosophy of Nature|Ideen zu einer Philosophie der Natur
+duesing_subj|236|杜辛《主体性与自由》|デュージング『主観性と自由』|Düsing: Subjectivity and Freedom|Düsing: Subjektivität und Freiheit
+republic|250|理想国|国家|The Republic|Politeia
+foerster25|256|福斯特《哲学的二十五年》|フェルスター『哲学の25年』|Förster: The Twenty-Five Years of Philosophy|Förster: Die 25 Jahre der Philosophie
+metaphysics|258|形而上学|形而上学|Aristotle's Metaphysics|Aristoteles' Metaphysik
+naturrecht|262|自然法权基础|自然法の基礎|Foundations of Natural Right|Grundlage des Naturrechts
+treatise|300|人性论|人間本性論|A Treatise of Human Nature|Traktat über die menschliche Natur
+kuj|308|判断力批判|判断力批判|Critique of the Power of Judgment|Kritik der Urteilskraft
+phil_kunst|318|艺术哲学|芸術の哲学|The Philosophy of Art|Philosophie der Kunst
+weltgeschichte|338|世界历史哲学讲演录|歴史哲学講義|Lectures on World History|Vorlesungen über die Philosophie der Weltgeschichte
+suz|373|存在与时间|存在と時間|Being and Time|Sein und Zeit
+gabriel_mythos|379|加布里尔《神话中的人》|ガブリエル『神話のなかの人間』|Gabriel: Der Mensch im Mythos
+pdg|385|精神现象学|精神現象学|Phenomenology of Spirit|Phänomenologie des Geistes
+wum|420|真理与方法|真理と方法|Truth and Method|Wahrheit und Methode
+brandom_trust|447|布兰顿《信任的精神》|ブランダム『信頼の精神』|Brandom: A Spirit of Trust
+krv|492|纯粹理性批判|純粋理性批判|Critique of Pure Reason|Kritik der reinen Vernunft
+houlgate_being|520|霍尔盖特《黑格尔论存在》|ホウルゲイト『存在をめぐるヘーゲル』|Houlgate: Hegel on Being
+junge_hegel|536|卢卡奇《青年黑格尔》|ルカーチ『若きヘーゲル』|Lukács: The Young Hegel|Lukács: Der junge Hegel
+wdl|560|逻辑科学|大論理学|Science of Logic|Wissenschaft der Logik
+rel_phil|574|宗教哲学讲演录|宗教哲学講義|Lectures on the Philosophy of Religion|Vorlesungen über die Philosophie der Religion
+jaeschke_arndt|616|耶什克&阿恩特《康德之后的德国古典哲学》|イェシュケ＝アルント『カント以後のドイツ古典哲学』|Jaeschke & Arndt: Classical German Philosophy|Jaeschke & Arndt: Klassische Deutsche Philosophie
+phil_myth|656|神话哲学|神話の哲学|Philosophy of Mythology|Philosophie der Mythologie
+lu|676|逻辑研究|論理学研究|Logical Investigations|Logische Untersuchungen
+phil_off|697|启示哲学|啓示の哲学|Philosophy of Revelation|Philosophie der Offenbarung
+jaeschke_hb|792|耶什克《黑格尔手册》|イェシュケ『ヘーゲル・ハンドブック』|Jaeschke: Hegel Handbook|Jaeschke: Hegel-Handbuch
+aesthetik|918|美学讲演录|美学講義|Lectures on Fine Art|Vorlesungen über die Ästhetik
+kapital|1800|资本论（全三卷）|資本論（全3巻）|Capital (Vols. I–III)|Das Kapital (Bd. I–III)
+kant_lex|*3430|康德词典（Kant-Lexikon）|カント事典|the Kant-Lexikon|das Kant-Lexikon
+schelling_sw|*4960|谢林全集（SW）|シェリング全集（SW）|Schelling's Sämmtliche Werke|Schellings Sämmtliche Werke
+hegel_twa|*5800|黑格尔著作集（20卷）|ヘーゲル著作集（全20巻）|Hegel's Werke in 20 Bänden|Hegels Werke in 20 Bänden
+kant_aa|*11500|康德全集（AA）|カント全集（AA）|Kant's Akademie-Ausgabe|Kants Akademie-Ausgabe
+fichte_ga|*13300|费希特全集（GA）|フィヒテ全集（GA）|Fichte's Gesamtausgabe (GA)|Fichtes Gesamtausgabe (GA)
+hegel_gw|*16800|黑格尔全集（GW）|ヘーゲル全集（GW）|Hegel's Gesammelte Werke (GW)|Hegels Gesammelte Werke (GW)
+hwph|*20000|哲学历史词典（HWPh）|哲学歴史辞典（HWPh）|Historisches Wörterbuch der Philosophie
+heidegger_ga|*30800|海德格尔全集（GA）|ハイデッガー全集（GA）|Heidegger's Gesamtausgabe (GA)|Heideggers Gesamtausgabe (GA)
+mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス全集（MEGA²）|Marx-Engels-Gesamtausgabe (MEGA²)`.split('\n').map((row) => {
+    const [key, tk, z0, j0, en, de] = row.split('|'), set = tk[0] === '*';
+    return { key, tokens: rd(+(set ? tk.slice(1) : tk) * 1000), set, zh: wrapTitle(z0, '《', '》'), ja: wrapTitle(j0, '『', '』'), en, de: de || en };
   });
 
-  const hBkT = (b, l) => (!b ? '' : (l = resolveLang(l), l === 'zh-CN' ? b.zh : l === 'ja' ? b.ja || b.en : b.en));
+  const hBkT = (b, l) => (!b ? '' : (l = resolveLang(l), l === 'zh-CN' ? b.zh : l === 'ja' ? b.ja || b.en : l === 'de' ? b.de || b.en : b.en));
   const pad2 = (v) => (v < 10 ? '0' + v : S(v));
   const hDayK = (date) => { const d = date instanceof Date ? date : new Date(numOr(date)); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
   const hRngS = (days, now) => { if (!days) return null; const s = now ? new Date(now.getTime()) : new Date(); s.setHours(0, 0, 0, 0); s.setDate(s.getDate() - days + 1); return hDayK(s); };
@@ -164,7 +165,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     return { cells, peak };
   };
 
-  const L4_T = `你的 Token 用量相当于 {c} 本{t}。|You've used ~{c}× the tokens in {t}.|消費トークン数は{t} {c} 冊分に相当します。|Verbraucht: ~{c}× die Token von {t}.
+  const L4_T = `你的 Token 用量相当于 {c} {u}{t}。|You've used ~{c}× the tokens in {t}.|消費トークン数は{t} {c} {u}分に相当します。|Verbraucht: ~{c}× die Token von {t}.
 预计 {e}后耗尽|Est. empty in {e}|約{e}で枯渇予測|Leer in ~{e}
 {e}后重置 · 预计结余 {p}%|Resets in {e} · Est. {p}% left|{e}後に更新 · 予測残 {p}%|Reset in {e} · Ca. {p}%
 模型配额|Quota Pool|クォータ|Kontingent
@@ -213,7 +214,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
 
   return {
     HOME_HEAT_WEEKS: 26, HOME_HEAT_RAMP: [8, 28, 52, 76, 100], HOME_HEAT_STEPS: 5, HOME_CHART_DAYS: 30, HOME_MODEL_ROWS: 6, HOME_RANGES, HOME_BOOKS,
-    resolveLang, homeBookTitle: hBkT, homeDayKey: hDayK, homeRangeStart: hRngS, formatHomeCount: fmtHC, formatHomeHour: fmtHH,
+    resolveLang, homeBookTitle: hBkT, nextBookPick: (t, p, r = M.random()) => { let e = 0, n = HOME_BOOKS.length; while (e < n && HOME_BOOKS[e].tokens <= toNum(t)) e++; if (e < 2) return p; let c = mn(e - 1, mx(0, fl(toNum(p) * n))), x = fl(mx(0, mn(0.999999, r)) * (e - 1)); return ((x >= c ? x + 1 : x) + 0.5) / n; }, homeDayKey: hDayK, homeRangeStart: hRngS, formatHomeCount: fmtHC, formatHomeHour: fmtHH,
     isSubagentSummary: isSub, extractWorkspaceId: extWs, homeHeatGrid: hGrid, quotaGroupKind, quotaRemaining, quotaWindows, shortEta, quotaForecast, durSec, tsSec,
     analyzeTrajectoryForUsage: (t0, s0, cid) => {
       const t = t0?.response?.trajectory || t0?.trajectory || t0 || {}, st = isA(t.steps) ? t.steps : [], gmL = isA(t.generatorMetadata) ? t.generatorMetadata : [], sTm = new Map();
@@ -335,7 +336,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         const pk = isN(bPk) && fin(bPk) ? mx(0, mn(0.999999, bPk)) : 0.07;
         let idx = mn(HOME_BOOKS.length - 1, fl(pk * HOME_BOOKS.length));
         while (idx >= 0 && totT < HOME_BOOKS[idx].tokens) idx -= 1;
-        if (idx >= 0) { const b = HOME_BOOKS[idx], l = resolveLang(zh); funBook = t4(0, l).replace('{c}', fmtHC(mx(1, rd(totT / b.tokens)))).replace('{t}', hBkT(b, l)); }
+        if (idx >= 0) { const b = HOME_BOOKS[idx], l = resolveLang(zh), u = l === 'ja' ? (b.set ? 'セット' : '冊') : (b.set ? '套' : '本'); funBook = t4(0, l).replace('{c}', fmtHC(mx(1, rd(totT / b.tokens)))).replace('{u}', u).replace('{t}', hBkT(b, l)); }
       }
       const cSt = hRngS(rObj.days > 0 && rObj.days < 30 ? rObj.days : 30, nowD);
       return {
