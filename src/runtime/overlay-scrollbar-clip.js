@@ -41,9 +41,9 @@
 
   function createOverlayScrollbarClipGuard(o = {}) {
     const doc = o.doc || G.document || null, win = o.win || G;
-    const now = o.nowFn || Date.now, mut = o.mut || ((f) => f()), dead = o.isDead || (() => false);
-    let off = false, raf = 0, mo = null, last = null;
-    const own = new WeakMap(), gMap = new WeakMap(), st = { clippedScrollbars: 0 };
+    const now = o.nowFn || Date.now, mut = o.mut || ((f) => f()), dead = o.isDead || (() => false), fib = o.fib;
+    let off = false, raf = 0, mo = null, last = null, ovT = 0;
+    const own = new WeakMap(), gMap = new WeakMap(), ovH = new WeakMap(), st = { clippedScrollbars: 0, overviewDesyncHealCount: 0 };
     const isDead = () => off || dead();
     const barsOf = () => Array.from(doc?.body?.children || []).filter(isFixedBar);
     const clr = (b) => { if (b?.hasAttribute?.(A)) mut(() => { if (b.style) b.style.clipPath = ''; b.removeAttribute?.(A); }); };
@@ -81,8 +81,10 @@
       return 1;
     };
 
-    const sync = () => {
+    const sync = (ovOnly) => {
       if (isDead() || !doc) return 0;
+      syncOv();
+      if (ovOnly) return 0;
       const bars = barsOf();
       if (!bars.length) return 0;
       const vps = qa(doc, V);
@@ -120,9 +122,31 @@
       try { mo = new win.MutationObserver(onMo); mo.observe(doc.body, { childList: true }); barsOf().forEach(watch); } catch {}
     }
 
+    const OVH = T('overview-panel-host'), OVM = `${T('overview-panel')},[data-testid^="overview-panel-host-"]`, F = (v) => typeof v === 'function', Mv = (x) => x?.memoizedState;
+    const cOv = () => { if (ovT) { clearTimeout(ovT); ovT = 0; } };
+    const isOvD = (h) => { const s = h?.style; if (!h || !live(h) || !s || h.querySelector?.(OVM)) return false; const g = (p) => { const k = `--overview-panel-${p}reserve`; return parseFloat(s.getPropertyValue?.(k) ?? s[k]) || 0; }; return g('') > 0 || g('gutter-') > 0; };
+    const healOv = (h) => {
+      if (!isOvD(h)) return;
+      const t = now(), r = ovH.get(h), n = r && t - r[0] < 1500 ? r[1] : 0;
+      if (n >= 2) return;
+      try {
+        for (let d = 0, f = fib?.(h); d < 4 && f; d++, f = f.return) if (F(f.type)) for (let a = f.memoizedState; a; a = a.next) {
+          const b = a.next, c = b?.next, e = c?.next, g = e?.next, dp = Mv(g?.next)?.deps, da = a.queue?.dispatch, db = b?.queue?.dispatch;
+          if (Mv(a) === false && F(da) && Mv(b) === 'ending' && F(db) && typeof Mv(c) === 'string' && Mv(c).includes(':') && Mv(e)?.current === 'ending' && Mv(g)?.current === false && dp?.length === 2 && dp[0] === true) {
+            ovH.set(h, [t, n + 1]); da(true); db('open'); st.overviewDesyncHealCount++; return;
+          }
+        }
+      } catch {}
+    };
+    const syncOv = () => {
+      if (isDead() || !doc) return;
+      if (!qa(doc, OVH).some(isOvD)) return cOv();
+      if (!ovT) ovT = setTimeout(() => { ovT = 0; if (!isDead() && doc) qa(doc, OVH).forEach(healOv); }, 120);
+    };
     const destroy = () => {
       if (off) return;
       off = true;
+      cOv();
       if (raf) { try { win?.cancelAnimationFrame?.(raf); } catch {} raf = 0; }
       try { mo?.disconnect?.(); } catch {}
       mo = null; last = null;

@@ -221,7 +221,7 @@
 
     const codeLineCache = new WeakMap(), preSyncCache = new WeakMap();
     let cachedConvView = null, lastOutlineStreamSyncAt = 0;
-    const sbClip = (win?.__agPrismScrollbarClip || G.__agPrismScrollbarClip)?.createOverlayScrollbarClipGuard?.({ doc, win, mut, isDead }) || null;
+    const sbClip = (win?.__agPrismScrollbarClip || G.__agPrismScrollbarClip)?.createOverlayScrollbarClipGuard?.({ doc, win, mut, isDead, fib: readReactFiber }) || null;
 
     const boundNavRails = new WeakSet();
     const navRailUnsubscribers = [];
@@ -1413,6 +1413,7 @@ if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
         sbClip?.sync?.();
       }
 if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) syncSubagentRunningAmbient(Boolean(isFull || flags.o), flags?.o ? null : scanScopes);
+if (flags?.o && !isFull && !flags.c && !flags.r) sbClip?.sync?.(1);
 if (isFull || flags.o || flags.c || flags.b || flags.r) syncPermissionsMenuState();
 if (isFull || flags.g || flags.o || flags.r) syncSettingsDialogChrome(doc, mut, setA);
 if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
@@ -1480,6 +1481,7 @@ runFastScrollToBottom,
 getDebugState: () => ({
 ...stats,
 clippedScrollbars: sbClip?.getStats?.()?.clippedScrollbars ?? 0,
+overviewDesyncHealCount: sbClip?.getStats?.()?.overviewDesyncHealCount ?? 0,
 inlineDiffToggleCount: win?.__agPrismInlineDiff?.getDebugState?.()?.inlineDiffToggleCount ?? 0,
 outlineOpen,
 lastCascadeId,

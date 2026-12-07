@@ -2596,3 +2596,81 @@ test('PR #215: syncAutoScrollFloorGuard heals runaway min-height void while spar
     assert.equal(roInstances[0].observed.size, 0, 'destroy() must unobserve all floor guard elements');
   }
 });
+
+test('Overview Panel oYd desync heal: repairs reserved-but-unmounted host fiber, skips closed/healthy hosts, caps retries, and cancels timer on destroy', async () => {
+  require(path.join(__dirname, '..', 'src/runtime/overlay-scrollbar-clip.js'));
+  const env = createMockEnv();
+  const host = env.createElement('div', { 'data-testid': 'overview-panel-host' });
+  host.style.getPropertyValue = (k) => host.style[k] || '';
+  env.body.appendChild(host);
+
+  const calls = [];
+  const makeOydFiber = ({ mounted = false, phase = 'ending', key = 'cid1:cid1:true', m = 'ending', n = false, depVisible = true } = {}) => {
+    const s5 = { memoizedState: { deps: [depVisible, false] }, next: null };
+    const s4 = { memoizedState: { current: n }, next: s5 };
+    const s3 = { memoizedState: { current: m }, next: s4 };
+    const s2 = { memoizedState: key, queue: { dispatch: (v) => calls.push(['key', v]) }, next: s3 };
+    const s1 = { memoizedState: phase, queue: { dispatch: (v) => calls.push(['phase', v]) }, next: s2 };
+    const s0 = { memoizedState: mounted, queue: { dispatch: (v) => calls.push(['mounted', v]) }, next: s1 };
+    const pad = { memoizedState: 'other', next: s0 };
+    return { type: function MockHost() {}, memoizedState: pad, return: null };
+  };
+
+  const ctl = enhancerMod.createHostEnhancerController({
+    doc: env.doc,
+    win: env.win,
+    getLang: () => 'en',
+  });
+
+  try {
+    // 1) Closed panel (--overview-panel-reserve: 0px): must never dispatch
+    host.style['--overview-panel-reserve'] = '0px';
+    host.__reactFiber$test = { type: 'div', return: makeOydFiber({ depVisible: false }) };
+    ctl.sync({ o: true });
+    await new Promise((r) => setTimeout(r, 170));
+    assert.equal(calls.length, 0, 'Closed overview host must not be healed');
+
+    // 2) Healthy open panel (sibling mounted): must never dispatch
+    host.style['--overview-panel-reserve'] = '336px';
+    const sib = env.createElement('div', { 'data-testid': 'overview-panel-host-sibling' });
+    host.appendChild(sib);
+    host.__reactFiber$test = { type: 'div', return: makeOydFiber() };
+    ctl.sync({ o: true });
+    await new Promise((r) => setTimeout(r, 170));
+    assert.equal(calls.length, 0, 'Healthy overview host with mounted sibling must not be healed');
+
+    // 3) Desynced zombie state (reserve=336px, sibling removed, deps[0]=true): heals after debounce
+    sib.remove();
+    host.__reactFiber$test = { type: 'div', return: makeOydFiber() };
+    ctl.sync({ o: true });
+    assert.equal(calls.length, 0, 'Must debounce before healing to spare 1-frame transitions');
+    await new Promise((r) => setTimeout(r, 170));
+    assert.deepEqual(calls, [['mounted', true], ['phase', 'open']]);
+    assert.equal(ctl.getDebugState().overviewDesyncHealCount, 1);
+
+    // 4) Retry cap within 1500ms window: at most 2 heals total if host stays stuck
+    calls.length = 0;
+    ctl.sync({ o: true });
+    await new Promise((r) => setTimeout(r, 170));
+    assert.deepEqual(calls, [['mounted', true], ['phase', 'open']]);
+    calls.length = 0;
+    ctl.sync({ o: true });
+    await new Promise((r) => setTimeout(r, 170));
+    assert.equal(calls.length, 0, 'Retry cap must stop repeated heals within 1500ms window');
+    assert.equal(ctl.getDebugState().overviewDesyncHealCount, 2);
+
+    // 5) destroy() cancels pending debounce timer cleanly
+    const host2 = env.createElement('div', { 'data-testid': 'overview-panel-host' });
+    host2.style.getPropertyValue = (k) => host2.style[k] || '';
+    host2.style['--overview-panel-gutter-reserve'] = '336px';
+    host2.__reactFiber$test = { type: 'div', return: makeOydFiber() };
+    env.body.appendChild(host2);
+    calls.length = 0;
+    ctl.sync({ o: true });
+    ctl.destroy();
+    await new Promise((r) => setTimeout(r, 170));
+    assert.equal(calls.length, 0, 'destroy() must cancel pending overview desync heal timer');
+  } finally {
+    ctl.destroy();
+  }
+});

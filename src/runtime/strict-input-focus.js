@@ -22,17 +22,18 @@
 
   const isFn = (v) => typeof v === 'function', B = Boolean;
   const tagOf = (e) => String(e?.tagName || '').toUpperCase();
-  const attr = (e, k) => (e && isFn(e.getAttribute) ? e.getAttribute(k) : null);
+  const attr = (e, k) => (isFn(e?.getAttribute) ? e.getAttribute(k) : null);
   const tidOf = (e) => String(attr(e, 'data-testid') || ''), idOf = (e) => String(e?.id || attr(e, 'id') || '');
   const par = (e) => (e && (e.parentElement || e.parentNode)) || null;
   const norm = (n) => (n && n.nodeType === 3 ? par(n) : n || null);
   const isEl = (n) => B(n && (n.nodeType === 1 || (n.nodeType === undefined && typeof n.tagName === 'string')));
-  const hasC = (e, c) => (e?.classList && isFn(e.classList.contains) ? e.classList.contains(c) : typeof e?.className === 'string' && e.className.split(/\s+/).includes(c));
+  const live = (e) => B(e && e.isConnected !== false);
+  const hasC = (e, c) => (isFn(e?.classList?.contains) ? e.classList.contains(c) : typeof e?.className === 'string' && e.className.split(/\s+/).includes(c));
   const hasNode = (r, t) => {
     if (!r || !t) return false;
     if (r === t) return true;
-    if (isFn(r.contains)) { try { return B(r.contains(t)); } catch {} }
-    for (let c = t, i = 0; c && i < 32; i++) { if (c === r) return true; c = par(c); }
+    if (isFn(r.contains)) try { return B(r.contains(t)); } catch {}
+    for (let c = t, i = 0; c && i < 32; i++, c = par(c)) if (c === r) return true;
     return false;
   };
   const walk = (t, d, fn) => {
@@ -48,9 +49,9 @@
   const hasEx = (e) => B(walk(e, 24, (c) => (isEx(c) ? true : undefined)));
   const isEd = (n) => {
     if (!isEl(n)) return false;
-    const g = tagOf(n);
-    if (g === 'TEXTAREA') return !n.disabled && attr(n, 'disabled') === null;
-    if (g === 'INPUT') return !n.disabled && attr(n, 'disabled') === null && !NON_TXT.has(String(n.type || attr(n, 'type') || 'text').trim().toLowerCase());
+    const g = tagOf(n), dis = n.disabled || attr(n, 'disabled') !== null;
+    if (g === 'TEXTAREA') return !dis;
+    if (g === 'INPUT') return !dis && !NON_TXT.has(String(n.type || attr(n, 'type') || 'text').trim().toLowerCase());
     if (n.isContentEditable === true) return true;
     const ce = attr(n, 'contenteditable');
     if (ce !== null) { const l = String(ce).trim().toLowerCase(); if (l === '' || l === 'true' || l === 'plaintext-only') return true; }
@@ -86,13 +87,13 @@
     if (!ev || typeof ev !== 'object' || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return false;
     return SC_KEYS.has(typeof ev.key === 'string' ? ev.key.toLowerCase() : '') || SC_CODES.has(String(ev.code || ''));
   }
-  const isEnh = (t) => B(walk(t, 10, (c) => { const d = tidOf(c); if (d === 'prism-prompt-enhancer-btn' || d === 'prism-prompt-enhancer-restore' || d === 'prism-prompt-enhancer-replace' || attr(c, 'data-ag-prism-compact-btn') === '1') return true; }));
-  const isSlash = (t) => B(walk(t, 12, (c) => { const d = tidOf(c), id = idOf(c), r = attr(c, 'role'); if (d === 'slash-command-menu' || d.includes('slash') || d.includes('typeahead') || (r === 'option' && (id.startsWith('typeahead-item-') || attr(par(c), 'role') === 'listbox'))) return true; }));
+  const isEnh = (t) => B(walk(t, 10, (c) => { const d = tidOf(c); if (/^prism-prompt-enhancer-(?:btn|restore|replace)$/.test(d) || attr(c, 'data-ag-prism-compact-btn') === '1') return true; }));
+  const isSlash = (t) => B(walk(t, 12, (c) => { const d = tidOf(c), id = idOf(c), r = attr(c, 'role'); if (d.includes('slash') || d.includes('typeahead') || (r === 'option' && (id.startsWith('typeahead-item-') || attr(par(c), 'role') === 'listbox'))) return true; }));
   const slashOpen = (doc, ae) => B((ae && (attr(ae, 'aria-activedescendant') || attr(ae, 'aria-expanded') === 'true')) || (() => { try { const m = doc?.querySelector?.('[data-testid="slash-command-menu"],[id^="typeahead-item-"][role="option"]'); return B(m && m.hidden !== true); } catch { return false; } })());
 
   function mountStrictInputFocus(opts = {}) {
-    const doc = opts.doc || opts.document || opts.win?.document || opts.window?.document || (typeof document < 'u' ? document : null);
-    const win = opts.win || opts.window || doc?.defaultView || (typeof window < 'u' ? window : G || null);
+    const ow = opts.win || opts.window, doc = opts.doc || opts.document || ow?.document || (typeof document < 'u' ? document : null);
+    const win = ow || doc?.defaultView || (typeof window < 'u' ? window : G || null);
     if (!doc) return null;
     const prev = ACTIVE.get(doc);
     if (prev && !prev.isDestroyed()) prev.destroy();
@@ -108,47 +109,48 @@
     let authEl = isComposerInputElement(initAe) ? initAe : null;
     const seenK = new WeakSet(), restors = [];
 
-    const reset = (clr) => { authEnd = 0; authBox = null; sendBlk = 0; rev = false; ime = false; tabP = false; tabEnd = 0; retEl = null; retEnd = 0; authEl = null; if (clr) blk = 0; };
-    const grant = (box, ms, t) => { authEnd = t + ms; authBox = box || null; sendBlk = 0; rev = false; tabP = false; tabEnd = 0; };
-    const revoke = (post, t) => { authEnd = 0; authBox = null; authEl = null; tabP = false; tabEnd = 0; retEl = null; retEnd = 0; rev = true; if (post) { sendBlk = t + sendMs; ime = false; } };
+    const clrT = () => { tabP = false; tabEnd = 0; };
+    const reset = (clr) => { authEnd = sendBlk = retEnd = 0; authBox = retEl = authEl = null; rev = ime = false; clrT(); if (clr) blk = 0; };
+    const grant = (box, ms, t) => { authEnd = t + ms; authBox = box || null; sendBlk = 0; rev = false; clrT(); };
+    const revoke = (post, t) => { authEnd = retEnd = 0; authBox = authEl = retEl = null; clrT(); rev = true; if (post) { sendBlk = t + sendMs; ime = false; } };
     const allowOnce = (el, ms = 120) => {
       if (!on || dead) return false;
       const t = norm(el);
-      if (!t || t.isConnected === false || !isComposerInputElement(t)) return false;
+      if (!live(t) || !isComposerInputElement(t)) return false;
       retEl = t; retEnd = nowFn() + num(ms, 120); sendBlk = 0; rev = false; return true;
     };
     const canFocus = (el, t, fi) => {
       const n = norm(el);
       if (!n) return false;
-      if (retEl && n === retEl && n.isConnected !== false && t <= retEnd) { retEl = null; retEnd = 0; return true; }
+      if (retEl && n === retEl && live(n) && t <= retEnd) { retEl = null; retEnd = 0; return true; }
       if (t < sendBlk) return false;
       if (t <= authEnd) return !authBox || hasNode(authBox, n);
       if (rev) return false;
-      if (fi) return Boolean(authEl && authEl.isConnected !== false && n === authEl);
+      if (fi) return live(authEl) && n === authEl;
       const ae = norm(doc.activeElement);
       if (!ae || !isComposerInputElement(ae)) { authEl = null; return false; }
-      if (ae === n || (authEl && authEl.isConnected !== false && n === authEl)) return true;
+      if (ae === n || (live(authEl) && n === authEl)) return true;
       const ab = findComposerContainer(ae);
       return Boolean(ab && hasNode(ab, n));
     };
     const classify = (raw) => {
-      const t = norm(raw);
-      if (!t) return { k: 'out', b: null };
-      if (isEnh(t)) return { k: 'enh', b: null };
-      if (isSlash(t)) return { k: 'sl', b: null };
+      const t = norm(raw), R = (k, b = null) => ({ k, b });
+      if (!t) return R('out');
+      if (isEnh(t)) return R('enh');
+      if (isSlash(t)) return R('sl');
       const b = findComposerContainer(t);
       if (!b) {
         const ie = !hasEx(t) && walk(t, 12, (c) => (isEd(c) && (hasC(c, 'ProseMirror') || attr(c, 'data-lexical-editor') === 'true') ? c : undefined));
-        return ie ? { k: 'in', b: ie } : { k: 'out', b: null };
+        return ie ? R('in', ie) : R('out');
       }
-      if (isComposerSendButton(t, b)) return { k: 'send', b };
+      if (isComposerSendButton(t, b)) return R('send', b);
       const r = walk(t, 16, (c) => {
         if (isEd(c)) return 'in';
         const g = tagOf(c), rl = String(attr(c, 'role') || '').toLowerCase();
-        if (g === 'BUTTON' || g === 'A' || g === 'SELECT' || g === 'LABEL' || (g === 'INPUT' && !isEd(c)) || INT_ROLES.has(rl) || hasC(c, 'agy-composer-footer') || FOOT_TIDS.has(tidOf(c))) return 'aux';
+        if (/^(?:BUTTON|A|SELECT|LABEL)$/.test(g) || (g === 'INPUT' && !isEd(c)) || INT_ROLES.has(rl) || hasC(c, 'agy-composer-footer') || FOOT_TIDS.has(tidOf(c))) return 'aux';
         if (c === b) return 'in';
       });
-      return { k: r || 'in', b };
+      return R(r || 'in', b);
     };
     const onPtr = (ev) => {
       if (!on || dead || !ev) return;
@@ -164,11 +166,11 @@
     const onKey = (ev) => {
       if (!on || dead || !ev) return;
       if (typeof ev === 'object') { if (seenK.has(ev)) return; seenK.add(ev); }
-      const t = nowFn(), ae = norm(doc.activeElement), inC = isComposerInputElement(ae);
-      if (ev.key === 'Tab' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { tabP = true; tabEnd = t + 200; return; }
-      if (inC || ev.isComposing || ime) { if (inC && ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.isComposing && !ime && ev.keyCode !== 229 && !slashOpen(doc, ae)) revoke(true, t); return; }
+      const t = nowFn(), ae = norm(doc.activeElement), inC = isComposerInputElement(ae), noM = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+      if (ev.key === 'Tab' && noM) { tabP = true; tabEnd = t + 200; return; }
+      if (inC || ev.isComposing || ime) { if (inC && ev.key === 'Enter' && !ev.shiftKey && noM && !ev.isComposing && !ime && ev.keyCode !== 229 && !slashOpen(doc, ae)) revoke(true, t); return; }
       if (isExplicitFocusShortcut(ev)) return grant(null, scMs, t);
-      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) revoke(false, t);
+      if (noM) revoke(false, t);
     };
     const onCS = (ev) => { if (on && !dead && (isComposerInputElement(ev?.target) || isComposerInputElement(doc.activeElement))) ime = true; };
     const onCE = () => { ime = false; };
@@ -176,34 +178,35 @@
       if (!on || dead) return;
       const n = norm(ev?.target), t = nowFn();
       if (!isComposerInputElement(n)) { ime = false; revoke(false, t); return; }
-      if (tabP && t <= tabEnd) { tabP = false; tabEnd = 0; sendBlk = 0; rev = false; authEl = n; return; }
-      tabP = false; tabEnd = 0;
+      if (tabP && t <= tabEnd) { clrT(); sendBlk = 0; rev = false; authEl = n; return; }
+      clrT();
       if (canFocus(n, t, true)) { authEl = n; rev = false; return; }
-      blk += 1; try { if (isFn(n?.blur)) n.blur(); } catch {}
-      if (norm(doc.activeElement) === n && doc.body && isFn(doc.body.focus)) try { doc.body.focus(); } catch {}
+      blk += 1; try { n?.blur?.(); } catch {}
+      if (norm(doc.activeElement) === n) try { doc.body?.focus?.(); } catch {}
     };
     const onFO = (ev) => { if (on && !dead) { const n = norm(ev?.target), nx = norm(ev?.relatedTarget); if (n === authEl && nowFn() > authEnd && !isComposerInputElement(nx) && !isSlash(nx) && !isEnh(nx)) authEl = null; } };
     const D_LS = [['pointerdown', onPtr], ['touchstart', onPtr], ['focusin', onFI], ['focusout', onFO], ['compositionstart', onCS], ['compositionend', onCE], ['compositioncancel', onCE], ['keydown', onKey]];
     const W_LS = [['mousedown', onPtr], ['keydown', onKey]];
     const patch = () => {
       if (restors.length) return;
-      const seen = new Set(), hop = Object.prototype.hasOwnProperty, gopd = Object.getOwnPropertyDescriptor;
-      for (const p of [win?.HTMLElement?.prototype, win?.HTMLTextAreaElement?.prototype, win?.HTMLInputElement?.prototype]) {
-        if (!p || seen.has(p) || !isFn(p.focus)) continue;
+      const seen = new Set(), hop = Object.prototype.hasOwnProperty, gopd = Object.getOwnPropertyDescriptor, K = 'focus';
+      for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement']) {
+        const p = win?.[k]?.prototype;
+        if (!p || seen.has(p) || !isFn(p[K])) continue;
         seen.add(p); PATCHES.get(p)?.restore?.();
-        const own = hop.call(p, 'focus');
-        if (!own && p !== win?.HTMLElement?.prototype) continue;
-        const od = own ? gopd(p, 'focus') : null, ofn = p.focus;
+        const own = hop.call(p, K);
+        if (!own && k !== 'HTMLElement') continue;
+        const od = own ? gopd(p, K) : null, ofn = p[K];
         const wf = function () {
           if (on && !dead && isComposerInputElement(this)) { if (!canFocus(this, nowFn(), false)) { blk += 1; return undefined; } authEl = norm(this); }
           return ofn.apply(this, arguments);
         };
-        const restore = () => { const cur = PATCHES.get(p); if (!cur || cur.wf !== wf) return; const cd = hop.call(p, 'focus') ? gopd(p, 'focus') : null; if (cd && cd.value === wf) { if (own && od) { try { Object.defineProperty(p, 'focus', od); } catch { p.focus = ofn; } } else { try { delete p.focus; } catch { p.focus = ofn; } } } PATCHES.delete(p); };
-        PATCHES.set(p, { ofn, wf, restore }); p.focus = wf; restors.push(restore);
+        const restore = () => { const cur = PATCHES.get(p); if (!cur || cur.wf !== wf) return; const cd = hop.call(p, K) ? gopd(p, K) : null; if (cd && cd.value === wf) { try { own && od ? Object.defineProperty(p, K, od) : delete p[K]; } catch { p[K] = ofn; } } PATCHES.delete(p); };
+        PATCHES.set(p, { ofn, wf, restore }); p[K] = wf; restors.push(restore);
       }
     };
     const unpatch = () => { while (restors.length) try { restors.pop()(); } catch {} };
-    const bind = (v) => { if (v === bound) return; const m = v ? 'addEventListener' : 'removeEventListener'; if (isFn(doc[m])) for (const [e, f] of D_LS) try { doc[m](e, f, CAP); lsCnt += v ? 1 : -1; } catch {} if (win && win !== doc && isFn(win[m])) for (const [e, f] of W_LS) try { win[m](e, f, CAP); lsCnt += v ? 1 : -1; } catch {} lsCnt = Math.max(0, lsCnt); bound = v; };
+    const bind = (v) => { if (v === bound) return; const m = v ? 'addEventListener' : 'removeEventListener', run = (o, ls) => { if (isFn(o?.[m])) for (const [e, f] of ls) try { o[m](e, f, CAP); lsCnt += v ? 1 : -1; } catch {} }; run(doc, D_LS); if (win && win !== doc) run(win, W_LS); lsCnt = Math.max(0, lsCnt); bound = v; };
     const setEnabled = (nx) => { if (dead) return false; const v = nx !== false && nx !== 'off'; if (v === on) return on; on = v; if (on) { reset(false); const ae = norm(doc.activeElement); if (isComposerInputElement(ae)) authEl = ae; patch(); bind(true); } else { bind(false); unpatch(); reset(true); } return on; };
     const guard = { isEnabled: () => on, isDestroyed: () => dead, setEnabled, allowReturnFocus: allowOnce, destroy: () => { if (!dead) { setEnabled(false); dead = true; if (ACTIVE.get(doc) === guard) ACTIVE.delete(doc); } }, getStats: () => ({ enabled: on, destroyed: dead, blockedCount: blk, activeListeners: lsCnt, patchedPrototypes: restors.length, authActive: B(on && (authEnd > nowFn() || (authEl && !rev))), postSendBlocking: B(on && sendBlk > nowFn()) }) };
     ACTIVE.set(doc, guard);
@@ -211,8 +214,9 @@
     return guard;
   }
 
-  const allowReturnFocus = (d, el, ms) => { const doc = d || el?.ownerDocument || (typeof document < 'u' ? document : null); return B(doc && ACTIVE.get(doc)?.allowReturnFocus?.(el, ms)); };
-  const dispose = (d, w) => { const doc = d || w?.document || (typeof document < 'u' ? document : null); doc && ACTIVE.get(doc)?.destroy?.(); };
+  const getD = (d, x) => d || x || (typeof document < 'u' ? document : null);
+  const allowReturnFocus = (d, el, ms) => B(ACTIVE.get(getD(d, el?.ownerDocument))?.allowReturnFocus?.(el, ms));
+  const dispose = (d, w) => { ACTIVE.get(getD(d, w?.document))?.destroy?.(); };
 
   return { findComposerContainer, isComposerInputElement, isComposerSendButton, isExplicitFocusShortcut, allowReturnFocus, mountStrictInputFocus, dispose };
 });
