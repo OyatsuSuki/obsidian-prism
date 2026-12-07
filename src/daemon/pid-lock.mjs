@@ -62,9 +62,9 @@ export function parseTasklistCsvImageName(csvOutput, expectedPid) {
   return '';
 }
 
-export function queryWindowsProcessImageNameSync(pid, execFn = execFileSync) {
+export function probeWindowsProcessImageNameSync(pid, execFn = execFileSync) {
   const n = Number(pid);
-  if (!Number.isInteger(n) || n <= 0) return '';
+  if (!Number.isInteger(n) || n <= 0) return { status: 'exited', imageName: '' };
   try {
     const out = execFn('tasklist', ['/FI', `PID eq ${n}`, '/FO', 'CSV', '/NH'], {
       encoding: 'utf8',
@@ -72,10 +72,15 @@ export function queryWindowsProcessImageNameSync(pid, execFn = execFileSync) {
       timeout: 5000,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    return parseTasklistCsvImageName(out, n);
+    const imageName = parseTasklistCsvImageName(out, n);
+    return imageName ? { status: 'alive', imageName } : { status: 'exited', imageName: '' };
   } catch {
-    return '';
+    return { status: 'unknown', imageName: '' };
   }
+}
+
+export function queryWindowsProcessImageNameSync(pid, execFn = execFileSync) {
+  return probeWindowsProcessImageNameSync(pid, execFn).imageName;
 }
 
 export function verifyDaemonPidLockToken(pidFile, expectedPid, currentOwnerToken = '') {
@@ -229,6 +234,9 @@ export class PidLockManager {
     getCdp = () => null,
     loadedCdpVerifier = null,
     daemonPidVerifier = null,
+    sceneLedgerPath = '',
+    sidecarDataDir = '',
+    execFileSyncImpl = null,
   } = {}) {
     this.pidFile = pidFile;
     this.ownerToken = ownerToken;
@@ -236,6 +244,7 @@ export class PidLockManager {
     this._loadedCdpVerifier = typeof loadedCdpVerifier === 'function' ? loadedCdpVerifier : null;
     this._daemonPidVerifier = typeof daemonPidVerifier === 'function' ? daemonPidVerifier : null;
     this._ownerFileCache = null;
+    this._sceneLedgerOptions = { sceneLedgerPath, sidecarDataDir, execFileSyncImpl };
   }
 
   setLoadedCdpVerifier(fn) {
@@ -247,7 +256,10 @@ export class PidLockManager {
     inspectCommandLine = null,
     inspectProcess = null,
     queryTasklist = null,
-    killProcess = null,
+      killProcess = null,
+      sceneLedgerPath = this._sceneLedgerOptions.sceneLedgerPath,
+      sidecarDataDir = this._sceneLedgerOptions.sidecarDataDir,
+      execFileSyncImpl = this._sceneLedgerOptions.execFileSyncImpl,
   } = {}) {
     try {
       if (!this.pidFile) return false;
