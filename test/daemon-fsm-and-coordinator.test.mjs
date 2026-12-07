@@ -1182,3 +1182,90 @@ test('readCliPollIntervalMs parses valid integer pollIntervalMs within [500, 600
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('inspectGitRepoState & executeGitPullHotReload respect branch.<name>.remote and branch.<name>.merge across multiple remotes', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { inspectGitRepoState, executeGitPullHotReload } = await import('../src/daemon/repo-update-coordinator.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-multi-remote-'));
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+  try {
+    const originBare = path.join(tmp, 'origin.git');
+    const forkBare = path.join(tmp, 'fork.git');
+    const work = path.join(tmp, 'work');
+    const forkPeer = path.join(tmp, 'fork-peer');
+    fs.mkdirSync(originBare);
+    fs.mkdirSync(forkBare);
+    fs.mkdirSync(work);
+    git(originBare, 'init', '--bare');
+    git(forkBare, 'init', '--bare');
+    git(work, 'init', '-b', 'main');
+    git(work, 'config', 'user.email', 'test@example.com');
+    git(work, 'config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(work, 'a.txt'), 'v1\n', 'utf8');
+    git(work, 'add', 'a.txt');
+    git(work, 'commit', '-m', 'init');
+    git(work, 'remote', 'add', 'origin', originBare);
+    git(work, 'remote', 'add', 'fork', forkBare);
+    git(work, 'push', '-u', 'origin', 'main');
+    git(work, 'checkout', '-b', 'release/custom');
+    git(work, 'push', '-u', 'fork', 'release/custom');
+
+    // Push a new commit to fork/release/custom from a separate clone so work is 1 commit behind fork
+    git(tmp, 'clone', '-b', 'release/custom', forkBare, forkPeer);
+    git(forkPeer, 'config', 'user.email', 'test@example.com');
+    git(forkPeer, 'config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(forkPeer, 'a.txt'), 'v2\n', 'utf8');
+    git(forkPeer, 'add', 'a.txt');
+    git(forkPeer, 'commit', '-m', 'fork update v2');
+    git(forkPeer, 'push', 'origin', 'release/custom');
+
+    const upd = {
+      rootDir: work,
+      resolveGitRepoDir: () => work,
+      getCdp: () => ({ PLUGIN_VERSION: '1.0.9-beta.9', SYNC_ROOT_FILES: [], SYNC_SUBDIRS: [], CHANNEL_REGISTRY: [] }),
+      invokeRebuildBundle: () => {},
+      getSessions: () => new Map(),
+    };
+
+    // 1) Branch tracking fork/release/custom resolves fork (not origin), detects behind=1, and pulls cleanly
+    const st = await inspectGitRepoState(upd, { fetchRemote: true });
+    assert.equal(st.branch, 'release/custom');
+    assert.equal(st.remoteName, 'fork', 'Must use branch.<name>.remote (fork) instead of hardcoded origin');
+    assert.equal(st.remoteBranch, 'release/custom');
+    assert.equal(st.behind, 1);
+
+    const pullRes = await executeGitPullHotReload(upd, st, 'pull');
+    assert.equal(pullRes.ok, true, `Pull against tracked fork remote must succeed: ${pullRes.error || ''}`);
+    assert.equal(pullRes.remoteName, 'fork');
+    assert.equal(pullRes.updated, true);
+    assert.equal(fs.readFileSync(path.join(work, 'a.txt'), 'utf8'), 'v2\n');
+
+    // 2) Local branch whose upstream has a different remote branch name (local-alias -> fork/release/custom)
+    git(work, 'checkout', '-b', 'local-alias', '--track', 'fork/release/custom');
+    fs.writeFileSync(path.join(forkPeer, 'a.txt'), 'v3\n', 'utf8');
+    git(forkPeer, 'add', 'a.txt');
+    git(forkPeer, 'commit', '-m', 'fork update v3');
+    git(forkPeer, 'push', 'origin', 'release/custom');
+
+    const stAlias = await inspectGitRepoState(upd, { fetchRemote: true });
+    assert.equal(stAlias.branch, 'local-alias');
+    assert.equal(stAlias.remoteName, 'fork');
+    assert.equal(stAlias.remoteBranch, 'release/custom');
+    assert.equal(stAlias.behind, 1);
+
+    const pullAliasRes = await executeGitPullHotReload(upd, stAlias, 'pull');
+    assert.equal(pullAliasRes.ok, true, `Pull against renamed remote branch must succeed: ${pullAliasRes.error || ''}`);
+    assert.equal(pullAliasRes.remoteName, 'fork');
+    assert.equal(pullAliasRes.updated, true);
+    assert.equal(fs.readFileSync(path.join(work, 'a.txt'), 'utf8'), 'v3\n');
+
+    // 3) Untracked branch falls back safely to origin
+    git(work, 'checkout', '-b', 'untracked-branch');
+    const stUntracked = await inspectGitRepoState(upd, { fetchRemote: false });
+    assert.equal(stUntracked.branch, 'untracked-branch');
+    assert.equal(stUntracked.remoteName, 'origin');
+    assert.equal(stUntracked.remoteBranch, 'untracked-branch');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
