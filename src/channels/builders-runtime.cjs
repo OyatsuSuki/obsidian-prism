@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const {
   getFileSig,
   sha256Text,
@@ -12,8 +13,16 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
+const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
 const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
-const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
+const {
+  minifyJs,
+  minifySingleSource,
+  scanModulePoolCandidates,
+  applyModulePoolReplacements,
+} = require('../compiler/js-string-pool.cjs');
+const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { minifyEmbeddedGlslTemplates, stripUnusedUpstreamMenuObserver } = require('../compiler/part-preprocess.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
@@ -326,13 +335,15 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   function readCompiledWorkbenchEnhancerAssets(opts = null) {
     const clipPath = path.join(rootDir, 'src', 'runtime', 'overlay-scrollbar-clip.js');
     const permPath = path.join(rootDir, 'src', 'runtime', 'permission-icons.js');
+    const focusPath = path.join(rootDir, 'src', 'runtime', 'strict-input-focus.js');
     const filePath = path.join(rootDir, 'src', 'frontend', 'host-workbench-enhancer.js');
     if (!fs.existsSync(filePath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
     const hasClip = fs.existsSync(clipPath);
     const hasPerm = fs.existsSync(permPath);
-    const sig = `${hasClip ? getFileSig(clipPath) : '0'}|${hasPerm ? getFileSig(permPath) : '0'}|${getFileSig(filePath)}`;
+    const hasFocus = fs.existsSync(focusPath);
+    const sig = `${hasClip ? getFileSig(clipPath) : '0'}|${hasPerm ? getFileSig(permPath) : '0'}|${hasFocus ? getFileSig(focusPath) : '0'}|${getFileSig(filePath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('workbenchEnhancer');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
@@ -341,6 +352,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const fileEntries = [];
     if (hasClip) fileEntries.push({ rel: 'src/runtime/overlay-scrollbar-clip.js', fullPath: clipPath });
     if (hasPerm) fileEntries.push({ rel: 'src/runtime/permission-icons.js', fullPath: permPath });
+    if (hasFocus) fileEntries.push({ rel: 'src/runtime/strict-input-focus.js', fullPath: focusPath });
     fileEntries.push({ rel: 'src/frontend/host-workbench-enhancer.js', fullPath: filePath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'workbenchEnhancer',
@@ -348,11 +360,81 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       fileEntries,
       opts,
       compileFn: () => {
-        const parts = [];
-        if (hasClip) parts.push(minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: false }));
-        if (hasPerm) parts.push(minifySingleSource(fs.readFileSync(permPath, 'utf8'), { allowMemberProps: false }));
-        parts.push(minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false }));
-        const minRuntime = parts.join(';\n');
+        const prep = (p) => minifyEmbeddedCssTemplate(fs.readFileSync(p, 'utf8'));
+        const rawParts = [];
+        if (hasClip) rawParts.push(prep(clipPath));
+        if (hasPerm) rawParts.push(prep(permPath));
+        if (hasFocus) {
+          rawParts.push(
+            prep(focusPath)
+              .replace(/const COMPOSER_(?:CONTAINER|INPUT_TARGETS|SEND_BUTTONS)_SELECTOR = '[^']+';\r?\n/g, '')
+              .replace(/COMPOSER_CONTAINER_SELECTOR, COMPOSER_INPUT_TARGETS_SELECTOR, COMPOSER_SEND_BUTTONS_SELECTOR, /, '')
+          );
+        }
+        rawParts.push(prep(filePath));
+        const combined = rawParts
+          .map((s) => minifyJs(s))
+          .join('\n;\n')
+          .replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '\n');
+        const wrapRaw = (body) => `return(()=>{
+${CHANNEL_MAIN_FRAME_HOST_GUARD}
+const W=window,G=globalThis,D=document,T=f=>{try{f()}catch{}},apiOf=()=>W.__agPrism||W.__agClaudeStyle;
+const syncApi=()=>T(()=>{const a=apiOf(),c=a?.getState?.()?.cfg;if(typeof a?.syncHostEnhancer==='function')a.syncHostEnhancer();else a?.sync?.();const sf=W.__agPrismStrictInputFocus||G.__agPrismStrictInputFocus;if(sf){if(c?.strictInputFocus!==false&&c?.strictInputFocus!=='off')sf.mountStrictInputFocus?.({win:W,doc:D,enabled:!0});else sf.dispose?.(D,W);}});
+const cleanupEnhancer=()=>{
+T(()=>apiOf()?.detachHostEnhancer?.());
+T(()=>(W.__agPrismStrictInputFocus||G.__agPrismStrictInputFocus)?.dispose?.(D,W));
+T(()=>(W.__agPrismPermIcons||G.__agPrismPermIcons)?.destroy?.(D));
+T(()=>{D.getElementById?.('ag-prism-perm-icons-css')?.remove?.();D.querySelectorAll?.('[data-ag-perm-preset]')?.forEach?.(n=>n.removeAttribute('data-ag-perm-preset'));});
+T(()=>{D.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger')?.forEach?.(n=>n.remove());D.querySelectorAll?.('[data-ag-sb-clip]')?.forEach?.(e=>{if(e.style)e.style.clipPath='';e.removeAttribute('data-ag-sb-clip');});});
+for(const k of ['__agPrismScrollbarClip','__agPrismPermIcons','__agPrismStrictInputFocus','__agPrismHostEnhancer'])for(const o of[W,G])T(()=>{delete o[k]});
+};
+const isLiveDisabled=()=>{try{const c=apiOf()?.getState?.()?.cfg;if(!c||typeof c!=='object')return!1;if(c.workbenchEnhancer==='off'||c.workbenchEnhancer===!1)return!0;return c.sidebarRestyle===!1&&c.scrollBottomMotion==='instant'&&c.motionLevel==='off';}catch{return!1;}};
+const mountOrReuse=()=>{
+if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(D.title||''))))return{ok:!1,status:'skipped-non-host'};
+if(isLiveDisabled()){cleanupEnhancer();return{ok:!0,status:'off',skippedByLiveCfg:!0};}
+const ex=W.__agPrismHostEnhancer||G.__agPrismHostEnhancer;
+if(ex&&ex.__prismCodeHash===targetHash){syncApi();return{ok:!0,reused:!0,codeHash:targetHash};}
+cleanupEnhancer();
+${body};
+const mod=G.__agPrismHostEnhancer||W.__agPrismHostEnhancer;
+if(mod&&typeof mod==='object'){mod.__prismCodeHash=targetHash;T(()=>{W.__agPrismHostEnhancer=mod});T(()=>{G.__agPrismHostEnhancer=mod});}
+syncApi();
+return{ok:!0,status:'mounted',codeHash:targetHash};
+};
+if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='function'){D.addEventListener('DOMContentLoaded',()=>T(mountOrReuse),{once:!0});return{ok:!0,status:'deferred',codeHash:targetHash};}
+return mountOrReuse();
+})()`;
+        const fullRaw = wrapRaw(combined);
+        const baseline = minifySingleSource(fullRaw, { allowMemberProps: false });
+        let pooledMin = '';
+        try {
+          const tokens = mangleSafeLocals(tokenizeJs(fullRaw));
+          const occurrences = scanModulePoolCandidates(tokens, true);
+          const selected = [];
+          for (const [strVal, list] of occurrences.entries()) {
+            const valBytes = Buffer.byteLength(strVal, 'utf8');
+            const totalOrig = list.reduce((s, x) => s + x.origBytes, 0);
+            const hasStrLit = list.some((x) => x.kind === 'str');
+            if ((list.length >= 2 && totalOrig > valBytes * 0.35 + 4 + list.length * 2) || (hasStrLit && valBytes >= 8)) {
+              selected.push({ strVal, list, totalOrig });
+            }
+          }
+          if (selected.length > 0) {
+            selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
+            const candidate = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
+              const varNames = activeItems.map((x) => x.varName);
+              const joined = activeItems.map((x) => x.strVal).join('\x7f');
+              const poolExpr = packDeflateBase91Expr(joined, { lzThreshold: 760, sharedGlobal: true });
+              return `{const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${bodyCode}}`;
+            });
+            if (candidate) {
+              new vm.Script(`(()=>{const targetHash='';${candidate}})()`, { filename: 'workbench-enhancer-bundle.js' });
+              const minCand = minifyJs(candidate);
+              pooledMin = Buffer.byteLength(minCand, 'utf8') < Buffer.byteLength(candidate, 'utf8') ? minCand : candidate;
+            }
+          }
+        } catch {}
+        const minRuntime = pooledMin && Buffer.byteLength(pooledMin, 'utf8') < Buffer.byteLength(baseline, 'utf8') ? pooledMin : baseline;
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -380,41 +462,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (!minRuntime || !codeHash) return '';
 
     const hashJson = serializeJsonForEval(codeHash);
-
-    return `(() => {
-try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-const W=window,G=globalThis,D=document,apiOf=()=>W.__agPrism||W.__agClaudeStyle;
-const syncApi=()=>{try{const a=apiOf();if(typeof a?.syncHostEnhancer==='function')a.syncHostEnhancer();else a?.sync?.();}catch{}};
-const cleanupEnhancer=()=>{
-try{apiOf()?.detachHostEnhancer?.();}catch{}
-try{(W.__agPrismPermIcons||G.__agPrismPermIcons)?.destroy?.(D);}catch{}
-try{D.getElementById?.('ag-prism-perm-icons-css')?.remove?.();D.querySelectorAll?.('[data-ag-perm-preset]')?.forEach?.((n)=>n.removeAttribute('data-ag-perm-preset'));}catch{}
-try{D.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger')?.forEach?.((n)=>n.remove());D.querySelectorAll?.('[data-ag-sb-clip]')?.forEach?.((e)=>{if(e.style)e.style.clipPath='';e.removeAttribute('data-ag-sb-clip');});}catch{}
-for(const k of ['__agPrismScrollbarClip','__agPrismPermIcons','__agPrismHostEnhancer']){try{delete W[k];}catch{}try{delete G[k];}catch{}}
-};
-const isLiveDisabled=()=>{
-try{const c=apiOf()?.getState?.()?.cfg;if(!c||typeof c!=='object')return false;if(c.workbenchEnhancer==='off'||c.workbenchEnhancer===false)return true;return c.sidebarRestyle===false&&c.scrollBottomMotion==='instant'&&c.motionLevel==='off';}catch{return false;}
-};
-const targetHash=${hashJson};
-const mountOrReuse=()=>{
-if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(D.title||''))))return{ok:false,status:'skipped-non-host'};
-if(isLiveDisabled()){cleanupEnhancer();return{ok:true,status:'off',skippedByLiveCfg:true};}
-const ex=W.__agPrismHostEnhancer||G.__agPrismHostEnhancer;
-if(ex&&ex.__prismCodeHash===targetHash){syncApi();return{ok:true,reused:true,codeHash:targetHash};}
-cleanupEnhancer();
-;${minRuntime};
-const mod=G.__agPrismHostEnhancer||W.__agPrismHostEnhancer;
-if(mod&&typeof mod==='object'){mod.__prismCodeHash=targetHash;try{W.__agPrismHostEnhancer=mod;}catch{}try{G.__agPrismHostEnhancer=mod;}catch{}}
-syncApi();
-return{ok:true,status:'mounted',codeHash:targetHash};
-};
-if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='function'){D.addEventListener('DOMContentLoaded',()=>{try{mountOrReuse();}catch{}},{once:true});return{ok:true,status:'deferred',codeHash:targetHash};}
-return mountOrReuse();
-} catch (err) {
-return { ok: false, status: 'error', channel: 'workbenchEnhancer', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-}
-})()`;
+    return `(()=>{try{const targetHash=${hashJson};${minRuntime}}catch(err){return{ok:false,status:'error',channel:'workbenchEnhancer',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})()`;
   }
 
   return {

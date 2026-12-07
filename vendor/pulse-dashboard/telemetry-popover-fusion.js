@@ -199,6 +199,7 @@
  const triggerCompactInsert = (win, doc, trigger) => {
   const ed = doc?.querySelector?.('[data-testid="agent-input-box"] [contenteditable="true"],[data-testid="agent-input-box"] textarea,[data-testid="agent-input-box"] input');
   if (ed) {
+   try { (win?.__agPrismStrictInputFocus || G.__agPrismStrictInputFocus)?.allowReturnFocus?.(doc, ed, 200); } catch {}
    try { ed.focus?.(); } catch {}
    let inserted = false;
    if (typeof doc.execCommand === 'function') {

@@ -3,6 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const {
   getFileSig,
   sha256Text,
@@ -11,9 +12,12 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { VALIDATORS, reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
+const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
 const { packTextJsExpr, compactStaticStringArrayMap, minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
 const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
-const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
+const { minifyJs, minifySingleSource, scanModulePoolCandidates, applyModulePoolReplacements } = require('../compiler/js-string-pool.cjs');
+const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
 function createAddonChannelBuilders({ rootDir, readConfig, bundleCache }) {
@@ -318,12 +322,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   function readCompiledMascotAssets(opts = null) {
     const hopPath = path.join(rootDir, 'src', 'runtime', 'mascot-hop-transition.js');
+    const sbYieldPath = path.join(rootDir, 'src', 'runtime', 'mascot-scroll-yield.js');
     const mascotPath = path.join(rootDir, 'src', 'frontend', 'dual-mascot-rig.js');
     if (!fs.existsSync(mascotPath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
     const hasHop = fs.existsSync(hopPath);
-    const sig = `${hasHop ? getFileSig(hopPath) : '0'}|${getFileSig(mascotPath)}`;
+    const hasSbYield = fs.existsSync(sbYieldPath);
+    const sig = `${hasHop ? getFileSig(hopPath) : '0'}|${hasSbYield ? getFileSig(sbYieldPath) : '0'}|${getFileSig(mascotPath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('mascot');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
@@ -331,6 +337,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     }
     const fileEntries = [];
     if (hasHop) fileEntries.push({ rel: 'src/runtime/mascot-hop-transition.js', fullPath: hopPath });
+    if (hasSbYield) fileEntries.push({ rel: 'src/runtime/mascot-scroll-yield.js', fullPath: sbYieldPath });
     fileEntries.push({ rel: 'src/frontend/dual-mascot-rig.js', fullPath: mascotPath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'mascot',
@@ -338,10 +345,42 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       fileEntries,
       opts,
       compileFn: () => {
-        const parts = [];
-        if (hasHop) parts.push(minifySingleSource(fs.readFileSync(hopPath, 'utf8'), { allowMemberProps: false }));
-        parts.push(minifySingleSource(fs.readFileSync(mascotPath, 'utf8'), { allowMemberProps: false }));
-        const minRuntime = parts.join(';\n');
+        const rawParts = [];
+        if (hasHop) rawParts.push(minifyEmbeddedCssTemplate(fs.readFileSync(hopPath, 'utf8')));
+        if (hasSbYield) rawParts.push(minifyEmbeddedCssTemplate(fs.readFileSync(sbYieldPath, 'utf8')));
+        rawParts.push(minifyEmbeddedCssTemplate(fs.readFileSync(mascotPath, 'utf8')));
+        const baseline = rawParts.map((s) => minifySingleSource(s, { allowMemberProps: false })).join(';\n');
+        let pooledMin = '';
+        try {
+          const combined = rawParts
+            .join('\n;\n')
+            .replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '\n');
+          const tokens = mangleSafeLocals(tokenizeJs(combined));
+          const occurrences = scanModulePoolCandidates(tokens, true);
+          const selected = [];
+          for (const [strVal, list] of occurrences.entries()) {
+            const valBytes = Buffer.byteLength(strVal, 'utf8');
+            const totalOrig = list.reduce((s, x) => s + x.origBytes, 0);
+            const hasStrLit = list.some((x) => x.kind === 'str');
+            if ((list.length >= 2 && totalOrig > valBytes * 0.35 + 4 + list.length * 2) || (hasStrLit && valBytes >= 8)) {
+              selected.push({ strVal, list, totalOrig });
+            }
+          }
+          if (selected.length > 0) {
+            selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
+            const candidate = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
+              const varNames = activeItems.map((x) => x.varName);
+              const joined = activeItems.map((x) => x.strVal).join('\x7f');
+              const poolExpr = packDeflateBase91Expr(joined, { lzThreshold: 760, sharedGlobal: true });
+              return `{const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${bodyCode}}`;
+            });
+            if (candidate) {
+              new vm.Script(candidate, { filename: 'mascot-bundle.js' });
+              pooledMin = minifyJs(candidate);
+            }
+          }
+        } catch {}
+        const minRuntime = pooledMin && Buffer.byteLength(pooledMin, 'utf8') < Buffer.byteLength(baseline, 'utf8') ? pooledMin : baseline;
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -381,9 +420,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       const liveCfg = window.__agPrism?.getState?.()?.cfg;
       if (liveCfg && (liveCfg.mascot === 'off' || liveCfg.mascot === false)) {
         try { (window.__agPrismMascotHop || globalThis.__agPrismMascotHop)?.dispose?.(); } catch {}
+        try { (window.__agPrismMascotSbYield || globalThis.__agPrismMascotSbYield)?.dispose?.(document, window); } catch {}
         try { window.__agDualMascotRig?.dispose?.(); } catch {}
         try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
-        try { document.getElementById?.('ag-prism-mascot-hop-style')?.remove?.(); } catch {}
+        try { document.getElementById?.('ag-prism-mascot-hop-style')?.remove?.(); document.getElementById?.('ag-prism-sb-yield-css')?.remove?.(); } catch {}
         try {
           document.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-prism-mascot-hop-layer').forEach((n) => {
             try { n.__agMascotApi?.dispose?.(); } catch {}
@@ -391,14 +431,16 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           });
         } catch {}
         try { document.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach((n) => n.removeAttribute?.('data-ag-cs-crab-anchor')); } catch {}
+        try { document.querySelectorAll?.('[data-ag-mascot-sb-yield]').forEach((n) => n.removeAttribute?.('data-ag-mascot-sb-yield')); } catch {}
         try { document.documentElement?.removeAttribute?.('data-ag-cs-has-crab'); document.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag'); } catch {}
-        try { delete window.__agDualMascotRig; delete globalThis.__agDualMascotRig; delete window.__agPrismMascotArt; delete globalThis.__agPrismMascotArt; delete window.__agPrismMascotHop; delete globalThis.__agPrismMascotHop; } catch {}
+        try { delete window.__agDualMascotRig; delete globalThis.__agDualMascotRig; delete window.__agPrismMascotArt; delete globalThis.__agPrismMascotArt; delete window.__agPrismMascotHop; delete globalThis.__agPrismMascotHop; delete window.__agPrismMascotSbYield; delete globalThis.__agPrismMascotSbYield; } catch {}
         return { ok: true, status: 'off', skippedByLiveCfg: true };
       }
     } catch {}
     const targetHash = ${hashJson};
     const existing = globalThis.__agDualMascotRig || window.__agDualMascotRig;
     if (existing && existing.__prismCodeHash === targetHash) {
+      try { (window.__agPrismMascotSbYield || globalThis.__agPrismMascotSbYield)?.mountMascotScrollYield?.({ win: window, doc: document }); } catch {}
       try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
       return { ok: true, reused: true, codeHash: targetHash };
     }
@@ -410,6 +452,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         window.__agDualMascotRig = mod;
       }
     } catch {}
+    try { (window.__agPrismMascotSbYield || globalThis.__agPrismMascotSbYield)?.mountMascotScrollYield?.({ win: window, doc: document }); } catch {}
     try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
     return { ok: true, codeHash: targetHash };
   } catch (err) {

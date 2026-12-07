@@ -200,7 +200,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'mascot', channelNumber: 10, order: 100, tier: 'addon',
-    label: 'Dual Mascot Rig', configKeys: ['mascot'], files: ['src/runtime/mascot-hop-transition.js', 'src/frontend/dual-mascot-rig.js'],
+    label: 'Dual Mascot Rig', configKeys: ['mascot'], files: ['src/runtime/mascot-hop-transition.js', 'src/runtime/mascot-scroll-yield.js', 'src/frontend/dual-mascot-rig.js'],
     mountGlobal: '__agDualMascotRig', budgetBytes: 128 * 1024,
     probeLines: [
       'hasMascot: Boolean(window.__agDualMascotRig || globalThis.__agDualMascotRig)',
@@ -284,7 +284,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     id: 'workbenchEnhancer', channelNumber: 15, order: 150, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,
     label: 'Workbench Deep-Surface Enhancer',
     configKeys: ['scrollBottomMotion', 'sidebarRestyle', 'motionLevel'],
-    files: ['src/runtime/overlay-scrollbar-clip.js', 'src/runtime/permission-icons.js', 'src/frontend/host-workbench-enhancer.js'], mountGlobal: '__agPrismHostEnhancer',
+    files: ['src/runtime/overlay-scrollbar-clip.js', 'src/runtime/permission-icons.js', 'src/runtime/strict-input-focus.js', 'src/frontend/host-workbench-enhancer.js'], mountGlobal: '__agPrismHostEnhancer',
     respectSkippedByLiveCfg: true, budgetBytes: 56 * 1024,
     probeLines: [
       'hasWorkbenchEnhancer: Boolean(window.__agPrismHostEnhancer || globalThis.__agPrismHostEnhancer)',

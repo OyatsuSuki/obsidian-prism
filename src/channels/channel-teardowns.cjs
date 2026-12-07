@@ -244,9 +244,10 @@ const SETTINGS_REMOVE_EXPRESSION = `(() => {
 
 const MASCOT_REMOVE_EXPRESSION = `(() => {
   try { (window.__agPrismMascotHop || globalThis.__agPrismMascotHop)?.dispose?.(); } catch {}
+  try { (window.__agPrismMascotSbYield || globalThis.__agPrismMascotSbYield)?.dispose?.(document, window); } catch {}
   try { window.__agDualMascotRig?.dispose?.(); } catch {}
   try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
-  try { document.getElementById?.('ag-prism-mascot-hop-style')?.remove?.(); } catch {}
+  try { document.getElementById?.('ag-prism-mascot-hop-style')?.remove?.(); document.getElementById?.('ag-prism-sb-yield-css')?.remove?.(); } catch {}
   try {
     document.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-prism-mascot-hop-layer').forEach((n) => {
       try { n.__agMascotApi?.dispose?.(); } catch {}
@@ -254,6 +255,7 @@ const MASCOT_REMOVE_EXPRESSION = `(() => {
     });
   } catch {}
   try { document.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach((n) => n.removeAttribute?.('data-ag-cs-crab-anchor')); } catch {}
+  try { document.querySelectorAll?.('[data-ag-mascot-sb-yield]').forEach((n) => n.removeAttribute?.('data-ag-mascot-sb-yield')); } catch {}
   try { document.documentElement?.removeAttribute?.('data-ag-cs-has-crab'); } catch {}
   try { document.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag'); } catch {}
   try { delete window.__agDualMascotRig; } catch {}
@@ -262,6 +264,8 @@ const MASCOT_REMOVE_EXPRESSION = `(() => {
   try { delete globalThis.__agPrismMascotArt; } catch {}
   try { delete window.__agPrismMascotHop; } catch {}
   try { delete globalThis.__agPrismMascotHop; } catch {}
+  try { delete window.__agPrismMascotSbYield; } catch {}
+  try { delete globalThis.__agPrismMascotSbYield; } catch {}
   return { ok: true, status: 'off' };
 })()`;
 
@@ -346,6 +350,7 @@ const EFFORT_SLIDER_REMOVE_EXPRESSION = `(() => {
 
 const WORKBENCH_ENHANCER_REMOVE_EXPRESSION = `(() => {
   try { (window.__agPrism || window.__agClaudeStyle)?.detachHostEnhancer?.(); } catch {}
+  try { (window.__agPrismStrictInputFocus || globalThis.__agPrismStrictInputFocus)?.dispose?.(document, window); } catch {}
   try { (window.__agPrismPermIcons || globalThis.__agPrismPermIcons)?.destroy?.(document); } catch {}
   try { document.getElementById?.('ag-prism-perm-icons-css')?.remove?.(); } catch {}
   try { document.querySelectorAll?.('[data-ag-perm-preset]')?.forEach?.((n) => n.removeAttribute('data-ag-perm-preset')); } catch {}
@@ -353,12 +358,10 @@ const WORKBENCH_ENHANCER_REMOVE_EXPRESSION = `(() => {
     document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger')?.forEach?.((n) => n.remove());
     document.querySelectorAll?.('[data-ag-sb-clip]')?.forEach?.((el) => { if (el.style) el.style.clipPath = ''; el.removeAttribute('data-ag-sb-clip'); });
   } catch {}
-  try { delete window.__agPrismScrollbarClip; } catch {}
-  try { delete globalThis.__agPrismScrollbarClip; } catch {}
-  try { delete window.__agPrismPermIcons; } catch {}
-  try { delete globalThis.__agPrismPermIcons; } catch {}
-  try { delete window.__agPrismHostEnhancer; } catch {}
-  try { delete globalThis.__agPrismHostEnhancer; } catch {}
+  for (const k of ['__agPrismScrollbarClip', '__agPrismPermIcons', '__agPrismStrictInputFocus', '__agPrismHostEnhancer']) {
+    try { delete window[k]; } catch {}
+    try { delete globalThis[k]; } catch {}
+  }
   return { ok: true, status: 'off' };
 })()`;
 

@@ -7839,5 +7839,117 @@ describe("conv-entry-scroll-pin", () => {
       assert.equal(ch1Expr.includes('__agCrystalPrismCore = factory'), false);
     }
   });
+
+  test('Wave 6: strict-input-focus guard & PR #297 mascot-scroll-yield runtime + lossless cleanup', () => {
+    const strictFocus = require(path.join(ROOT, 'src', 'runtime', 'strict-input-focus.js'));
+    const sbYield = require(path.join(ROOT, 'src', 'runtime', 'mascot-scroll-yield.js'));
+
+    // 1) strict-input-focus blocks unauthorized programmatic .focus(), allows pointer auth & allowReturnFocus, restores prototype on destroy()
+    let now = 1000;
+    const docLs = new Map();
+    const winLs = new Map();
+    const addL = (m) => (e, fn) => { if (!m.has(e)) m.set(e, new Set()); m.get(e).add(fn); };
+    const remL = (m) => (e, fn) => { m.get(e)?.delete(fn); };
+    const emitL = (m, e, ev) => { for (const fn of [...(m.get(e) || [])]) fn(ev); };
+
+    let focusCalls = 0;
+    function FakeHTMLElement(tag, attrs = {}) {
+      this.nodeType = 1;
+      this.tagName = tag;
+      this._attrs = { ...attrs };
+      this.parentElement = null;
+      this.isConnected = true;
+    }
+    FakeHTMLElement.prototype.getAttribute = function (k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; };
+    FakeHTMLElement.prototype.setAttribute = function (k, v) { this._attrs[k] = String(v); };
+    FakeHTMLElement.prototype.removeAttribute = function (k) { delete this._attrs[k]; };
+    FakeHTMLElement.prototype.hasAttribute = function (k) { return Object.prototype.hasOwnProperty.call(this._attrs, k); };
+    FakeHTMLElement.prototype.focus = function () { focusCalls += 1; doc.activeElement = this; };
+    const origFocus = FakeHTMLElement.prototype.focus;
+
+    const box = new FakeHTMLElement('DIV', { 'data-testid': 'agent-input-box' });
+    const ed = new FakeHTMLElement('DIV', { contenteditable: 'true' });
+    ed.parentElement = box;
+    const outside = new FakeHTMLElement('DIV');
+    const doc = {
+      activeElement: outside,
+      body: outside,
+      addEventListener: addL(docLs),
+      removeEventListener: remL(docLs),
+    };
+    const win = {
+      HTMLElement: FakeHTMLElement,
+      Date: { now: () => now },
+      addEventListener: addL(winLs),
+      removeEventListener: remL(winLs),
+    };
+
+    const guard = strictFocus.mountStrictInputFocus({ win, doc, now: () => now, enabled: true });
+    try {
+      assert.equal(strictFocus.isComposerInputElement(ed), true);
+      // Unauthorized programmatic focus is blocked
+      ed.focus();
+      assert.equal(focusCalls, 0, 'Unauthorized programmatic focus must be blocked');
+      assert.equal(guard.getStats().blockedCount, 1);
+
+      // allowReturnFocus (used by Wave 5 /compact pill) permits one focus
+      assert.equal(strictFocus.allowReturnFocus(doc, ed, 200), true);
+      ed.focus();
+      assert.equal(focusCalls, 1, 'allowReturnFocus must authorize composer focus');
+
+      // Explicit pointerdown outside revokes auth; programmatic focus blocked again
+      now += 1500;
+      emitL(docLs, 'pointerdown', { target: outside });
+      ed.focus();
+      assert.equal(focusCalls, 1, 'After outside pointerdown, programmatic focus must be blocked');
+
+      // Explicit pointerdown inside composer grants auth
+      emitL(docLs, 'pointerdown', { target: ed });
+      ed.focus();
+      assert.equal(focusCalls, 2, 'Pointerdown inside composer must authorize focus');
+    } finally {
+      guard.destroy();
+    }
+    assert.equal(FakeHTMLElement.prototype.focus, origFocus, 'destroy() must restore HTMLElement.prototype.focus');
+    assert.equal([...docLs.values()].reduce((a, s) => a + s.size, 0), 0, 'destroy() must remove all doc listeners');
+    assert.equal([...winLs.values()].reduce((a, s) => a + s.size, 0), 0, 'destroy() must remove all win listeners');
+
+    // 2) PR #297 mascot-scroll-yield: sets data-ag-mascot-sb-yield="1" over .agy-scroll-bottom & cleans up
+    const syDocLs = new Map(), syWinLs = new Map();
+    const styles = new Map();
+    const crab = new FakeHTMLElement('DIV');
+    crab.getBoundingClientRect = () => ({ left: 100, right: 260, top: 400, bottom: 484, width: 160, height: 84 });
+    const sbBtn = new FakeHTMLElement('BUTTON');
+    sbBtn.getBoundingClientRect = () => ({ left: 170, right: 204, top: 440, bottom: 474, width: 34, height: 34 });
+    const pane = { querySelectorAll: (s) => (s === '.agy-scroll-bottom' ? [sbBtn] : []) };
+    crab.closest = () => pane;
+    const syDoc = {
+      hidden: false,
+      head: { appendChild: (el) => { styles.set(el.id, el); el.remove = () => styles.delete(el.id); } },
+      createElement: (tag) => ({ tagName: tag.toUpperCase(), id: '', textContent: '' }),
+      getElementById: (id) => styles.get(id) || null,
+      querySelectorAll: (s) => (s.includes('.ag-cs-crab') ? [crab] : []),
+      addEventListener: addL(syDocLs),
+      removeEventListener: remL(syDocLs),
+    };
+    const syWin = {
+      getComputedStyle: () => ({ display: 'flex', visibility: 'visible', pointerEvents: 'auto', opacity: '1' }),
+      addEventListener: addL(syWinLs),
+      removeEventListener: remL(syWinLs),
+    };
+    const syInst = sbYield.mountMascotScrollYield({ win: syWin, doc: syDoc });
+    try {
+      assert.ok(styles.has('ag-prism-sb-yield-css'), 'Must inject yield CSS');
+      emitL(syDocLs, 'pointermove', { clientX: 185, clientY: 455 });
+      assert.equal(crab.getAttribute('data-ag-mascot-sb-yield'), '1', 'Pointer over scroll-to-bottom must yield mascot');
+      emitL(syDocLs, 'pointermove', { clientX: 10, clientY: 10 });
+      assert.equal(crab.getAttribute('data-ag-mascot-sb-yield'), null, 'Pointer away must clear yield');
+    } finally {
+      syInst.destroy();
+    }
+    assert.equal(styles.has('ag-prism-sb-yield-css'), false, 'destroy() must remove yield CSS');
+    assert.equal([...syDocLs.values()].reduce((a, s) => a + s.size, 0), 0, 'destroy() must clear all doc listeners');
+    assert.equal([...syWinLs.values()].reduce((a, s) => a + s.size, 0), 0, 'destroy() must clear all win listeners');
+  });
 });
 
