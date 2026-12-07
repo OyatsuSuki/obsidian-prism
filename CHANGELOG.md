@@ -5,6 +5,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.1.0-oyatsu.3] - 2026-12-08
+
+> **Oyatsu 精选维护版 `v1.1.0-oyatsu.3`**：修复 Antigravity 将双单波浪线（`~...~`）误渲染为删除线的 Markdown 解析缺陷，并升级首页 Token 用量书目换算为德国古典哲学与哲学史精选书单（支持点击随机切书）。
+
+### 修复内容
+- **根治单波浪线 `~...~` 误触发删除线**：针对 Antigravity 宿主调用 `remark-gfm` 时未传 `{ singleTilde: false }` 导致的 `~20~30`、`~500ms~1s` 等范围/约数表达被错误套上 `<del>` 删除线的问题，新增 `src/runtime/markdown-single-tilde-guard.js` 实施双层无侵入修复——优先在宿主加载阶段为 `remarkGfm` 注入 `{ singleTilde: false }`，并对已挂载窗口提供实时 DOM/HAST 精准回退恢复（严格保留合法双波浪线 `~~...~~` 删除线与代码块/公式内容）。
+
+### 体验增强
+- **首页 Token 用量哲学精选书单与点击切书**：在 `src/frontend/usage-core.js` 将首页趣味换算书库替换为 67 部按原著语言文本量实测校准 Token 的哲学经典与学术研究著作（覆盖康德、费希特早中晚期、谢林早中晚期、黑格尔早中晚期、德国古典哲学重要二手研究、欧陆/马哲经典及全集与词典，支持中/英/日/德四语及单本「本/冊」与全集「套/セット」量词区分）；并在 `src/frontend/home-studio-panel.js` 为换算行新增点击/键盘（`Enter`/`Space`）随机切书交互。
+
 ## [1.1.0-oyatsu.2] - 2026-12-05
 
 > **Oyatsu 精选维护版 `v1.1.0-oyatsu.2`**：根治热重载与会话切换时底栏遥测条偶发重复渲染及已销毁实例被误复用的问题。
