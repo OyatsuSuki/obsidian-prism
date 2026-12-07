@@ -2,7 +2,7 @@
 import { extractScopeKeyFromTitle, extractScopeKeyFromUri } from './telemetry-scope.mjs';
 import { evaluateTargetInfoChange, isSameSpaDocumentRoute } from './session-fsm.mjs';
 
-function normalizeDocUrlWithoutHashOrTab(rawUrl) {
+function normalizeUrlStrippingParam(rawUrl, ignoredParamLower, fallbackStripRegex = null) {
   const s = String(rawUrl || '').trim();
   if (!s) return '';
   const hashIdx = s.indexOf('#');
@@ -11,18 +11,31 @@ function normalizeDocUrlWithoutHashOrTab(rawUrl) {
     const u = new URL(noHash);
     const params = [];
     for (const [k, v] of u.searchParams.entries()) {
-      if (k.toLowerCase() === 'tab') continue;
+      if (k.toLowerCase() === ignoredParamLower) continue;
       params.push([k, v]);
     }
     params.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
     const q = params.length ? `?${params.map(([k, v]) => `${k}=${v}`).join('&')}` : '';
     return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${u.pathname}${q}`;
   } catch {
-    return noHash;
+    if (!fallbackStripRegex) return noHash;
+    return noHash.replace(fallbackStripRegex, (_, p1, p2) => (p1 === '?' && p2 ? '?' : p2 ? p1 : '')).replace(/[?&]$/, '');
   }
 }
 
+function normalizeDocUrlWithoutHashOrTab(rawUrl) {
+  return normalizeUrlStrippingParam(rawUrl, 'tab');
+}
+
 const SPA_CONV_PATH_RE = /^\/(?:c\/[0-9a-f-]{8,}\/?)?$/i;
+
+export function normalizeSwarmUrlKey(rawUrl) {
+  return normalizeUrlStrippingParam(rawUrl, 'conversationid', /([?&])conversationId=[^&#]*(&|$)/gi);
+}
+
+export function normalizeSwarmLogicalKey(rawUrl) {
+  return normalizeUrlStrippingParam(rawUrl, 'token', /([?&])token=[^&#]*(&|$)/gi);
+}
 
 /**
  * 判断两次 URL 变化是否属于同源 HTTP(S) SPA 内的普通对话切换（例如 /c/<id1> -> /c/<id2> 或 / <-> /c/<id>），
@@ -62,6 +75,10 @@ export function closeBrowserDiscovery(reg) {
     reg._discoverTimer = null;
   }
   reg._discoverTimerTargetAt = 0;
+  reg._swarmTargetUrls?.clear?.();
+  reg._swarmLogicalTargets?.clear?.();
+  reg._swarmTargetLogicalKeys?.clear?.();
+  reg._deps.onSwarmCloseAllLocal?.();
   if (reg.browserSession) {
     const bs = reg.browserSession;
     reg.browserSession = null;
@@ -108,10 +125,52 @@ export function scheduleImmediateTick(reg, delayMs = 45) {
   }
 }
 
+function deleteSwarmTargetTracking(reg, tid) {
+  if (!tid) return;
+  reg._swarmTargetUrls?.delete?.(tid);
+  const lk = reg._swarmTargetLogicalKeys?.get?.(tid);
+  if (lk) {
+    if (reg._swarmLogicalTargets?.get?.(lk) === tid) reg._swarmLogicalTargets.delete(lk);
+    reg._swarmTargetLogicalKeys.delete(tid);
+  } else if (reg._swarmLogicalTargets instanceof Map) {
+    for (const [k, mappedTid] of reg._swarmLogicalTargets.entries()) {
+      if (mappedTid === tid) reg._swarmLogicalTargets.delete(k);
+    }
+  }
+}
+
 export function handleBrowserTargetEvent(reg, params) {
   const info = params?.targetInfo;
   if (!info) return { handled: false, dirty: false };
   const tid = info.targetId || info.id || '';
+  const isSwarmInfo = Boolean(reg._deps.isSwarmTargetInfo?.(info));
+  const hasSwarm = Boolean(tid && reg._deps.hasSwarmSession?.(tid));
+  if (isSwarmInfo || hasSwarm) {
+    if (!(reg._swarmTargetUrls instanceof Map)) reg._swarmTargetUrls = new Map();
+    if (!(reg._swarmLogicalTargets instanceof Map)) reg._swarmLogicalTargets = new Map();
+    if (!(reg._swarmTargetLogicalKeys instanceof Map)) reg._swarmTargetLogicalKeys = new Map();
+    const normSwarmUrl = normalizeSwarmUrlKey(info.url);
+    const baseLogical = normalizeSwarmLogicalKey(info.url);
+    const winScope = String(info.browserContextId || info.openerId || '').trim();
+    const logicalKey = baseLogical ? `${winScope}::${baseLogical}` : '';
+    if (hasSwarm && isSwarmInfo && normSwarmUrl && reg._swarmTargetUrls.get(tid) === normSwarmUrl) {
+      return { handled: true, dirty: false, swarm: true, skipped: true };
+    }
+    if (tid) {
+      if (isSwarmInfo && logicalKey) {
+        const prevTid = reg._swarmLogicalTargets.get(logicalKey);
+        if (prevTid && prevTid !== tid) deleteSwarmTargetTracking(reg, prevTid);
+        reg._swarmLogicalTargets.set(logicalKey, tid);
+        reg._swarmTargetLogicalKeys.set(tid, logicalKey);
+      } else if (!isSwarmInfo) {
+        deleteSwarmTargetTracking(reg, tid);
+      }
+      if (isSwarmInfo && normSwarmUrl) reg._swarmTargetUrls.set(tid, normSwarmUrl);
+      else reg._swarmTargetUrls.delete(tid);
+    }
+    void reg._deps.onSwarmTargetEvent?.(info)?.catch?.(() => {});
+    return { handled: true, dirty: false, swarm: true };
+  }
   if (info.type !== 'page') return { handled: false, dirty: false };
 
   for (const existing of reg.sessions.values()) {
@@ -187,6 +246,10 @@ export async function ensureBrowserDiscovery(reg, port) {
         reg.browserPort = null;
         reg._browserDiscoverySubscribed = false;
         reg._lastListPagesAt = 0;
+        reg._swarmTargetUrls?.clear?.();
+        reg._swarmLogicalTargets?.clear?.();
+        reg._swarmTargetLogicalKeys?.clear?.();
+        reg._deps.onSwarmCloseAllLocal?.();
       }
     };
     const onTargetEvent = (params) => {
@@ -194,12 +257,30 @@ export async function ensureBrowserDiscovery(reg, port) {
     };
     bSession.on('Target.targetCreated', onTargetEvent);
     bSession.on('Target.targetInfoChanged', onTargetEvent);
+    bSession.on('Target.targetDestroyed', (params) => {
+      const tid = String(params?.targetId || '').trim();
+      if (tid) {
+        deleteSwarmTargetTracking(reg, tid);
+        reg._deps.onSwarmCleanupLocal?.(tid);
+      }
+    });
+    bSession.on('Target.detachedFromTarget', (params) => {
+      const tid = String(params?.targetId || '').trim();
+      if (tid && reg._deps.hasSwarmSession?.(tid)) {
+        deleteSwarmTargetTracking(reg, tid);
+        reg._deps.onSwarmCleanupLocal?.(tid);
+        return;
+      }
+      const sid = String(params?.sessionId || '').trim();
+      if (sid) reg._deps.onSwarmCleanupBySessionId?.(sid);
+    });
     const subOk = await bSession
       .send('Target.setDiscoverTargets', { discover: true }, 1500)
       .then(() => true)
       .catch(() => false);
     if (reg.browserSession === bSession && !bSession.closed && subOk) {
       reg._browserDiscoverySubscribed = true;
+      void reg._deps.onScanExistingSwarmTargets?.(bSession)?.catch?.(() => {});
     }
   } catch {}
 }

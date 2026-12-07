@@ -2699,8 +2699,23 @@ trackedWaitPanels.delete(panel);
  }
  const getDomBus = () => W.__agDomBus || W.__agPrismDomBus || null;
  const hasVisIo = () => Boolean(getDomBus()?.observeVisibility || typeof W.IntersectionObserver === 'function');
- let offVis = new WeakMap(), ioVis = new WeakMap(), offIo = null, ioFlushT = null;
+ let offVis = new WeakMap(), ioVis = new WeakMap(), offIo = null, ioFlushT = null, lastOffPruneAt = 0;
  const offUnsubs = new Map(), ioPP = new Set(), ioPT = new Set(), ioPC = new Set();
+ const pruneOffUnsubs = (force = false) => {
+ const now = nowMs();
+ if (!force && offUnsubs.size < 32 && now - lastOffPruneAt < 1000) return 0;
+ lastOffPruneAt = now;
+ let removed = 0;
+ if (offUnsubs.size) {
+ for (const [el, u] of [...offUnsubs.entries()]) {
+ if (!isConn(el)) { try { u(); } catch {} offUnsubs.delete(el); offVis.delete(el); ioVis.delete(el); removed++; }
+ }
+ }
+ for (const el of ioPP) if (!isConn(el)) ioPP.delete(el);
+ for (const el of ioPT) if (!isConn(el)) ioPT.delete(el);
+ for (const el of ioPC) if (!isConn(el)) ioPC.delete(el);
+ return removed;
+ };
  const clrVis = () => {
  if (ioFlushT) { clearTimeout(ioFlushT); ioFlushT = null; }
  for (const u of offUnsubs.values()) try { u(); } catch {}
@@ -2727,18 +2742,20 @@ trackedWaitPanels.delete(panel);
  scanToolSummaryContainers({ containers: cs, thoughtPanelSet: tps });
  }
  }
- if (ioPC.size) { ioPC.clear(); if (translateTitles) scanConversationTitles(); }
+ if (ioPC.size) { const hasLiveC = Array.from(ioPC).some(isConn); ioPC.clear(); if (hasLiveC && translateTitles) scanConversationTitles(); }
  };
  const onIoVis = (el) => {
- ioVis.set(el, true);
  const u = offUnsubs.get(el); if (u) { try { u(); } catch {} offUnsubs.delete(el); }
  const rec = offVis.get(el); offVis.delete(el);
+ if (!isConn(el)) { ioVis.delete(el); return; }
+ ioVis.set(el, true);
  if (!rec || currentMode === 'off') return;
  if (rec.k === 'p') ioPP.add(rec.b || el); else if (rec.k === 't') ioPT.add(el); else ioPC.add(el);
  if (!ioFlushT) { ioFlushT = setTimeout(flushIoRev, 20); ioFlushT?.unref?.(); }
  };
  const watchOff = (el, k = 'p', btn = null) => {
- if (!el) return;
+ if (!el || !isConn(el)) return;
+ pruneOffUnsubs(offUnsubs.size >= 32);
  if (hasVisIo()) ioVis.set(el, false);
  if (offVis.has(el)) return;
  const b = getDomBus();

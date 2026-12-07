@@ -6,19 +6,17 @@
 
   const RIM_PALETTES = Object.fromEntries(
     (
-      'default|0=rgba(255,255,255,.96)/.24=#4285F4/.5=#9B72CB/.74=#EA4335/.92=#FBBC04/1=rgba(251,188,4,0)|0=#2563EB/.32=#7C3AED/.64=#EA4335/.88=#D97706/1=rgba(217,119,6,0);' +
-      'warm|0=rgba(255,246,238,.95)/.26=#F6BD60/.54=#F0A37E/.82=#D97757/1=rgba(217,119,87,0)|0=#9A3412/.34=#C25934/.68=#D97757/.9=#D97706/1=rgba(217,119,6,0);' +
-      'cobalt|0=rgba(240,249,255,.96)/.26=#7CE2FF/.56=#4285F4/.86=#1B49B2/1=rgba(27,73,178,0)|0=#1D4ED8/.35=#2563EB/.7=#0284C7/.92=#38BDF8/1=rgba(56,189,248,0);' +
-      'iris|0=rgba(245,243,255,.95)/.26=#DDD6FE/.56=#A58AF8/.86=#6D28D9/1=rgba(109,40,217,0)|0=#5B21B6/.36=#7C3AED/.7=#8B5CF6/.92=#A855F7/1=rgba(168,85,247,0);' +
-      'amber|0=rgba(255,251,235,.95)/.26=#FDE68A/.56=#F2B84B/.86=#D97706/1=rgba(217,119,6,0)|0=#92400E/.36=#B45309/.7=#D97706/.92=#F59E0B/1=rgba(245,158,11,0);' +
-      'mono|0=rgba(248,250,252,.92)/.28=#E2E8F0/.6=#94A3B8/.88=#64748B/1=rgba(100,116,139,0)|0=#1E293B/.36=#334155/.7=#64748B/.92=#94A3B8/1=rgba(148,163,184,0)'
-    )
-      .split(';')
-      .map((b) => {
-        const [k, d, l] = b.split('|');
-        const p = (x) => x.split('/').map((t) => { const [u, v] = t.split('='); return [+u, v]; });
-        return [k, { dark: p(d), light: p(l) }];
-      })
+      'default|0=rgba(255,255,255,.96)/.24=#4285F4/.5=#9B72CB/.74=#EA4335/.92=#FBBC04/1=|0=#2563EB/.32=#7C3AED/.64=#EA4335/.88=#D97706/1=;' +
+      'warm|0=rgba(255,246,238,.95)/.26=#F6BD60/.54=#F0A37E/.82=#D97757/1=|0=#9A3412/.34=#C25934/.68=#D97757/.9=#D97706/1=;' +
+      'cobalt|0=rgba(240,249,255,.96)/.26=#7CE2FF/.56=#4285F4/.86=#1B49B2/1=|0=#1D4ED8/.35=#2563EB/.7=#0284C7/.92=#38BDF8/1=;' +
+      'iris|0=rgba(245,243,255,.95)/.26=#DDD6FE/.56=#A58AF8/.86=#6D28D9/1=|0=#5B21B6/.36=#7C3AED/.7=#8B5CF6/.92=#A855F7/1=;' +
+      'amber|0=rgba(255,251,235,.95)/.26=#FDE68A/.56=#F2B84B/.86=#D97706/1=|0=#92400E/.36=#B45309/.7=#D97706/.92=#F59E0B/1=;' +
+      'mono|0=rgba(248,250,252,.92)/.28=#E2E8F0/.6=#94A3B8/.88=#64748B/1=|0=#1E293B/.36=#334155/.7=#64748B/.92=#94A3B8/1='
+    ).split(';').map((b) => {
+      const [k, d, l] = b.split('|');
+      const p = (x) => { let q = ''; return x.split('/').map((t) => { const [u, v] = t.split('='); return [+u, v ? (q = v) : q + '00']; }); };
+      return [k, { dark: p(d), light: p(l) }];
+    })
   );
 
   const isFn = (v) => typeof v === 'function', mn = Math.min, mx = Math.max, T = (f) => { try { return f(); } catch {} };
@@ -35,7 +33,7 @@
     ctx.fillStyle = addS(ctx.createRadialGradient(cx, cy, 0, cx, cy, r), st);
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
   };
-  const PB = 'data-ag-cs-prism-box', PM = 'data-ag-cs-prism-mirror', RF = 'data-ag-cs-prism-reflect', CV_A = 'data-ag-cs-prism-cv', CV_C = 'ag-cs-prism-rim-cv', CV_S = '.' + CV_C;
+  const CS = 'data-ag-cs-prism-', PB = CS + 'box', PM = CS + 'mirror', RF = CS + 'reflect', CV_A = CS + 'cv', CV_C = 'ag-cs-prism-rim-cv', CV_S = '.' + CV_C;
   const CAP = { capture: true, passive: true };
 
   const parseAmbientScale = (r) =>
@@ -55,13 +53,13 @@
     let pBoxes = [], orchE = null, boxRo = null, spIoI = null, cSig = '0';
     const obsSet = new Set(), trkCvs = new Set(), spObs = new Set(), spVis = new Map(), spOn = new Set();
 
-    const getDoc = () => (typeof document !== 'undefined' ? document : null);
-    const winOf = (d) => (typeof window !== 'undefined' ? window : d?.defaultView);
+    const getDoc = () => (typeof document < 'u' ? document : null);
+    const winOf = (d) => (typeof window < 'u' ? window : d?.defaultView);
     const getHtml = () => getDoc()?.documentElement || null;
     const qsa = (s) => getDoc()?.querySelectorAll?.(s) || [];
-    const unobs = (o, s, e) => { if (s.has(e)) { try { o?.unobserve?.(e); } catch {} s.delete(e); } };
-    const clrOffs = (m) => { for (const f of m.values()) { try { f(); } catch {} } m.clear(); };
-    const zClr = (cv) => { try { const c = cv.getContext?.('2d'); if (c && cv.width > 0 && cv.height > 0) c.clearRect(0, 0, cv.width, cv.height); } catch {} };
+    const unobs = (o, s, e) => { if (s.has(e)) { T(() => o?.unobserve?.(e)); s.delete(e); } };
+    const clrOffs = (m) => { for (const f of m.values()) T(f); m.clear(); };
+    const zClr = (cv) => T(() => { const c = cv.getContext?.('2d'); if (c && cv.width > 0 && cv.height > 0) c.clearRect(0, 0, cv.width, cv.height); });
 
     const emitComp = (v) => {
       if (!isFn(onComposerRimUpdate)) return;
@@ -69,7 +67,7 @@
       const sig = on ? `1|${Math.round(v.localX / 24)}|${Math.round(v.strength * 6)}|${v.toneKey}|${v.dark ? 1 : 0}` : '0';
       if (sig === cSig) return;
       cSig = sig;
-      try { onComposerRimUpdate(on ? { active: true, ...v } : { active: false, localX: -9999, strength: 0, toneKey: 'default', dark: true }); } catch {}
+      T(() => onComposerRimUpdate(on ? { active: true, ...v } : { active: false, localX: -9999, strength: 0, toneKey: 'default', dark: true }));
     };
 
     const readAmb = () => parseAmbientScale(getAmbientIntensity ? getAmbientIntensity() : ga(getHtml(), 'data-ag-cs-ambient'));
@@ -475,11 +473,9 @@
         return [box, prev, br, sk ? null : (sp.rcs.get(box) || (allowRd && box.getBoundingClientRect ? box.getBoundingClientRect() : null))];
       });
       const oRect = trk && allowRd && !bus?.isSkipped?.(trk) && trk.getBoundingClientRect ? trk.getBoundingClientRect() : null;
+      const addObs = (el) => { nextObs.add(el); if (bus?.observeSize) { if (!szOffs.has(el)) T(() => szOffs.set(el, bus.observeSize(el, onResize))); } else if (ro && !obsSet.has(el)) T(() => { ro.observe(el); obsSet.add(el); }); };
       const mkEntry = (box, rect, prev, ip, br, mm = false, rb = false, rt = false) => {
-        nextObs.add(box);
-        if (bus?.observeSize) {
-          if (!szOffs.has(box)) T(() => szOffs.set(box, bus.observeSize(box, onResize)));
-        } else if (ro && !obsSet.has(box)) T(() => { ro.observe(box); obsSet.add(box); });
+        addObs(box);
         const reuse = !!(prev?.cv?.isConnected), rim = reuse ? prev : ensureCv(box);
         return {
           box, rect, cv: rim ? rim.cv : null, ctx: rim ? rim.ctx : null, ip, mm, rb, rt, br,
@@ -497,6 +493,7 @@
           next.push(mkEntry(box, rect, prev, pad, br, mM, rB, rT));
         }
         if (trk) nextO = mkEntry(trk, oRect, orchE?.box === trk ? orchE : null, 0, 999, false, false, false);
+        for (const lay of qsa('[data-testid="main-content-body"],[data-testid="conversation-view"]')) addObs(lay);
         for (const [oldEl, off] of [...szOffs]) if (!nextObs.has(oldEl)) { T(off); szOffs.delete(oldEl); }
         if (ro) for (const oldEl of [...obsSet]) if (!nextObs.has(oldEl)) unobs(ro, obsSet, oldEl);
         prOrp();
@@ -725,4 +722,4 @@
   const api = { createPrismRimCanvasController };
   if (typeof module === 'object' && module.exports) module.exports = api;
   G.__agPrismRimCanvas = api;
-})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);
+})(typeof globalThis < 'u' ? globalThis : typeof window < 'u' ? window : this);

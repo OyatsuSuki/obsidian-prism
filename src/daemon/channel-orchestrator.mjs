@@ -134,7 +134,7 @@ export class ChannelOrchestrator {
     const spec = this.getRegisteredChannel(id);
     const slot = this._getSlot(id);
     slot.expr = next;
-    slot.hashSrc = typeof next === 'string' ? next : '';
+    slot.hashSrc = '';
     slot.hash = typeof next === 'string' && next ? computeChannelHash(spec, next) : '';
     return next;
   }
@@ -148,11 +148,14 @@ export class ChannelOrchestrator {
   }
 
   getChannelHashSource(id) {
-    return this._getSlot(id).hashSrc;
+    const slot = this._getSlot(id);
+    return slot.hashSrc || slot.expr || '';
   }
 
   setChannelHashSource(id, src) {
-    this._getSlot(id).hashSrc = String(src || '');
+    const slot = this._getSlot(id);
+    const next = String(src || '');
+    slot.hashSrc = next === slot.expr ? '' : next;
   }
 
   getChannelExprHash(specOrId, exprOverride = undefined) {
@@ -161,10 +164,10 @@ export class ChannelOrchestrator {
     const slot = this._getSlot(spec.id);
     const str = typeof exprOverride === 'string' ? exprOverride : typeof slot.expr === 'string' ? slot.expr : '';
     if (!str) return '';
-    if (str === slot.hashSrc && slot.hash) return slot.hash;
+    if (slot.hash && (str === slot.expr || str === slot.hashSrc)) return slot.hash;
     const hash = computeChannelHash(spec, str);
     if (str === slot.expr) {
-      slot.hashSrc = str;
+      slot.hashSrc = '';
       slot.hash = hash;
     }
     return hash;

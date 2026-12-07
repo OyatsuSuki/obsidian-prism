@@ -363,8 +363,9 @@
       return szRo;
     }
     function pruneOffUnsubs(lazy = false) {
+      if (!szCbs.size && !vMap.size) return 0;
       const now = nowMs();
-      if (lazy && now - lastPruneAt < 3000) return 0;
+      if (lazy && szCbs.size + vMap.size < 32 && now - lastPruneAt < 1000) return 0;
       lastPruneAt = now;
       let removed = 0;
       for (const el of [...szCbs.keys()]) {
@@ -393,7 +394,7 @@
 
     function obsSz(el, cb) {
       if (!el || !isF(cb)) return noop;
-      if (szCbs.size >= 32) pruneOffUnsubs(true);
+      pruneOffUnsubs(true);
       let st = szCbs.get(el); const nw = !st;
       if (!st) { st = new Set(); szCbs.set(el, st); }
       st.add(cb);
@@ -452,7 +453,7 @@
     }
     function obsVis(el, cb, o) {
       if (!el || !isF(cb)) return noop;
-      if (vMap.size >= 32) pruneOffUnsubs(true);
+      pruneOffUnsubs(true);
       const cfg = isO(o) ? o : {};
       attachDv(cfg.doc);
       let r = vMap.get(el);
