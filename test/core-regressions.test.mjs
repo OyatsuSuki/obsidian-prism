@@ -1674,7 +1674,7 @@ test('overlay-scrollbar-clip clips overflowing viewport bars, ignores sidebar/co
   const registry = require(path.join(ROOT, 'src', 'channels', 'registry.cjs'));
   const teardown = require(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs'));
   const ch15 = registry.CHANNEL_STATIC_SPECS.find((c) => c.id === 'workbenchEnhancer');
-  assert.deepEqual([...ch15.files], ['src/runtime/overlay-scrollbar-clip.js', 'src/runtime/permission-icons.js', 'src/frontend/host-workbench-enhancer.js']);
+  assert.deepEqual([...ch15.files], ['src/runtime/overlay-scrollbar-clip.js', 'src/runtime/permission-icons.js', 'src/runtime/strict-input-focus.js', 'src/frontend/host-workbench-enhancer.js']);
   const expr = cdp.buildWorkbenchEnhancerChannelExpression({ workbenchEnhancer: 'on' });
   assert.ok(expr.includes('__agPrismScrollbarClip'));
   assert.ok(expr.includes('__agPrismPermIcons'));
