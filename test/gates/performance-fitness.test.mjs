@@ -1066,3 +1066,68 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
   assert.ok(miniGroup && miniGroup.children.length === 0, 'dual-mascot-rig miniCrabs must create strictly 0 <canvas> when disabled');
   stage.dispose();
 });
+
+// ── 9: 300Hz UX & Wave P3 Redlines (converted from AGENTS.md prose into executable gate) ──
+test('Performance Fitness 9 (300Hz UX & Wave P3): 0 steps() downgrade, 0 perf-busy/stream-active backdrop flicker, 0 default win-blur freeze, strict content-visibility allowlist & 0 dom-bus characterData', () => {
+  const cssPath = path.join(ROOT, 'src', 'frontend', 'style.css');
+  const rawCss = fs.readFileSync(cssPath, 'utf8');
+  const lines = rawCss.split(/\r?\n/);
+
+  // 9a) Zero steps(...) timing function in default stylesheet (blocks 6-15fps GPU animation downgrades)
+  const stepLines = [];
+  lines.forEach((line, idx) => {
+    if (/\bsteps\s*\(/i.test(line)) stepLines.push(`L${idx + 1}: ${line.trim().slice(0, 100)}`);
+  });
+  assert.deepEqual(stepLines, [], `src/frontend/style.css must contain 0 steps() animation downgrades: ${stepLines.join('; ')}`);
+
+  // 9b) Zero backdrop-filter:none toggled by data-ag-perf-busy or stream-active (blocks scroll/stream glass flicker)
+  const busyBlurHits = [];
+  lines.forEach((line, idx) => {
+    if (/(?:data-ag-perf-busy|stream-active)/i.test(line) && /backdrop-filter\s*:\s*none/i.test(line)) {
+      busyBlurHits.push(`L${idx + 1}: ${line.trim().slice(0, 120)}`);
+    }
+  });
+  assert.deepEqual(busyBlurHits, [], `src/frontend/style.css must never toggle backdrop-filter:none on perf-busy/stream-active: ${busyBlurHits.join('; ')}`);
+
+  // 9c) Zero animation-play-state:paused under win-blur outside performance tier
+  const blurPauseHits = [];
+  lines.forEach((line, idx) => {
+    if (/win-blur/i.test(line) && /animation-play-state\s*:\s*paused/i.test(line) && !/data-ag-perf\s*=\s*["']?performance/i.test(line)) {
+      blurPauseHits.push(`L${idx + 1}: ${line.trim().slice(0, 120)}`);
+    }
+  });
+  assert.deepEqual(blurPauseHits, [], `src/frontend/style.css must never freeze host spinners on default win-blur: ${blurPauseHits.join('; ')}`);
+
+  // 9d) content-visibility:auto strictly allowlisted to fixed-height rows (never conversation messages or code blocks)
+  const ALLOWED_CV_AUTO = [/conversation-row-history/, /changed-files-card/];
+  const badCvAuto = [];
+  lines.forEach((line, idx) => {
+    if (/content-visibility\s*:\s*auto/i.test(line)) {
+      const ok = ALLOWED_CV_AUTO.some((re) => re.test(line));
+      if (!ok) badCvAuto.push(`L${idx + 1}: ${line.trim().slice(0, 120)}`);
+    }
+  });
+  assert.deepEqual(badCvAuto, [], `content-visibility:auto is strictly allowlisted to fixed-height rows (never chat/code blocks): ${badCvAuto.join('; ')}`);
+
+  // 9e) Wave P3: Zero global dom-bus subscribers passing characterData: true across src/ and vendor/
+  const badDomBusCharData = [];
+  const walkJs = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'dist') continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walkJs(full);
+      else if (/\.(?:js|mjs|cjs)$/.test(ent.name)) {
+        const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+        if (rel === 'src/runtime/dom-bus.js') continue;
+        const src = fs.readFileSync(full, 'utf8');
+        if (/(?:domBus|__agPrismDomBus|bus)\.subscribe\s*\([^)]*characterData\s*:\s*true/s.test(src)) {
+          badDomBusCharData.push(rel);
+        }
+      }
+    }
+  };
+  walkJs(path.join(ROOT, 'src'));
+  walkJs(path.join(ROOT, 'vendor'));
+  assert.deepEqual(badDomBusCharData, [], `Global dom-bus subscribers must never enable characterData:true: ${badDomBusCharData.join(', ')}`);
+});

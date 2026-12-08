@@ -308,6 +308,22 @@ test('Law 2: Module size & monolith ratchet (new files <= 800 lines / 40 KB; leg
     }
   }
   assert.deepEqual(violations, [], `File size ratchet violations:\n${violations.join('\n')}`);
+
+  // Anti-golfing / readability ratchet (derived from recurring ablation failure mode:
+  // agents collapsing readable blocks into minified mega-lines to game Ch1/Ch15 budgets).
+  const MEGA_LINE_RATCHET = {
+    'src/frontend/host-workbench-enhancer.js': { maxLen: 260, maxCount: 3 },
+    'src/frontend/ui-runtime.js': { maxLen: 260, maxCount: 34 },
+  };
+  const golfViolations = [];
+  for (const [rel, cap] of Object.entries(MEGA_LINE_RATCHET)) {
+    const srcLines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split(/\r?\n/);
+    const over = srcLines.filter((l) => l.length > cap.maxLen).length;
+    if (over > cap.maxCount) {
+      golfViolations.push(`${rel}: ${over} lines > ${cap.maxLen} chars (ratchet cap <= ${cap.maxCount}; do not minify/golf source to game byte budgets)`);
+    }
+  }
+  assert.deepEqual(golfViolations, [], `Anti-golfing readability ratchet violations:\n${golfViolations.join('\n')}`);
 });
 
 test('Law 6a: src/frontend/style.css anti-rot gate (0 :has(, 100% ASCII, balanced delimiters, non-growing --_* / short CSS vars)', () => {

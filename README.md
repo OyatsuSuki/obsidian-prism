@@ -10,7 +10,7 @@
 
 Four dark & daylight themes · 2D Flat Periodic Model Picker (default) & 3D Mode · 512K context vial · Reasoning effort slider · Pixel companions · Custom Static / Video Wallpaper (Beta) · Chat Mode (Beta)
 
-[**Roadmap & Channel Registry**](./docs/ROADMAP.md) · [**Host Compatibility Matrix**](./docs/host-compat/matrix.md) · [**Changelog**](./CHANGELOG.md) · [**Releases**](https://github.com/RMvdesi/obsidian-prism/releases) · [**Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**Issues**](https://github.com/RMvdesi/obsidian-prism/issues)
+[**Contributing**](./.github/CONTRIBUTING.md) · [**Host Selectors**](./src/compat/host-selectors.cjs) · [**Changelog**](./CHANGELOG.md) · [**Releases**](https://github.com/RMvdesi/obsidian-prism/releases) · [**Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**Issues**](https://github.com/RMvdesi/obsidian-prism/issues)
 
 <p>
   <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
@@ -20,7 +20,7 @@ Four dark & daylight themes · 2D Flat Periodic Model Picker (default) & 3D Mode
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
 </p>
-<p><sub>🟡 <strong>v1.0.8 Release Stabilization</strong> — Bug fixes, host compatibility &amp; Class-A zero-degradation performance work only; new features target <code>v1.0.9-beta.1</code> · <a href="./docs/ROADMAP.md">Roadmap &amp; Channel Registry</a> · <a href="./docs/host-compat/matrix.md">Host Compatibility Matrix</a></sub></p>
+<p><sub><strong>Automated Fitness Gates</strong> — 29 executable architectural, security, budget, i18n &amp; 300Hz UX gates in <a href="./test/gates/">test/gates/</a> · <a href="./src/channels/registry.cjs">Channel Registry</a> · <a href="./src/compat/host-selectors.cjs">Host Selectors</a></sub></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-dark.webp" />
@@ -170,7 +170,7 @@ Then open **Settings → Appearance** in Antigravity to expand the **Obsidian Pr
 ## FAQ & `Antigravity v2.33.0+` Compatibility
 
 - **Which Antigravity host versions are verified?**
-  Supports **`Antigravity v2.33.0+`** (through `v2.36.0` / `Chrome/152`). See the [**Host Compatibility Matrix (`docs/host-compat/matrix.md`)**](./docs/host-compat/matrix.md) for per-version DOM/CSS/RPC changes and verified adaptation status.
+  Supports **`Antigravity v2.33.0+`** (through `v2.38.0` / `Chrome/152`). See [`src/compat/host-selectors.cjs`](./src/compat/host-selectors.cjs) and `npm run compat:probe` for live selector contracts and verification.
 - **Why did Kaspersky (or another antivirus) flag `obsidian-prism-installer.exe`?**
   Unsigned C# self-extracting executables that spawn background Node/Antigravity processes can trigger heuristic false positives in strict antivirus suites such as Kaspersky (free SignPath Foundation signing is planned for future official tagged releases per [`docs/CODE_SIGNING_POLICY.md`](./docs/CODE_SIGNING_POLICY.md)). **You do not need the `.exe` at all**: install cleanly via the **`.exe`-free Node CLI (`Option B`)** above (`git clone` + `npm run install:plugin`). Every line of source is pure, auditable JS/ESM with zero external npm dependencies and zero hidden PowerShell/WMI calls.
 - **Can I let the host AI agent inside Antigravity install Obsidian Prism for me?**
@@ -181,7 +181,7 @@ Then open **Settings → Appearance** in Antigravity to expand the **Obsidian Pr
   2. **One-Click Relaunch Recovery**: Whenever the daemon detects a running Antigravity instance launched without a local bridge port, it shows a **single non-repeating confirmation prompt** (at most once per host process lifetime) to gracefully close the current instance and relaunch with `--remote-debugging-port=0`; on macOS you can also launch via `open -a "/Applications/Antigravity.app" --args --remote-debugging-port=0`.
 - **Where should I share ideas, ask questions, or propose major features?**
   - **Questions, ideas, themes & wallpaper showcases**: Join [**GitHub Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions).
-  - **Major features (`> 3` files) or new on-demand channels (`Ch18+`)**: Read [**Roadmap & Channel Registry (`docs/ROADMAP.md`)**](./docs/ROADMAP.md) and align via an Issue / RFC before coding.
+  - **Major features (`> 3` files) or new on-demand channels**: Register channels in [`src/channels/registry.cjs`](./src/channels/registry.cjs) and align via an Issue / RFC before coding.
 
 <details>
 <summary><strong>CLI Utilities & Repository Structure (Click to expand)</strong></summary>
@@ -205,8 +205,8 @@ obsidian-prism/
 ├── LICENSE / NOTICE / CITATION.cff     # GPL-3.0 license, attribution terms & citation metadata
 ├── THIRD_PARTY_NOTICES.md              # Preserved copyright & license notices for MIT upstreams
 ├── assets/                             # Vector plugin icon & documentation screenshots
-├── docs/                               # README.zh-CN.md, ROADMAP.md, host-compat/matrix.md, CODE_SIGNING_POLICY.md, CONTRIBUTORS.md, adr/
-├── .github/                            # ARCHITECTURE.md, CONTRIBUTING.md, AI_POLICY.md, SECURITY.md, workflows & templates
+├── docs/                               # README.zh-CN.md, CODE_SIGNING_POLICY.md, CONTRIBUTORS.md
+├── .github/                            # CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, workflows & templates
 ├── cdp.js / inject.js / remove.js      # Zero-eval LZSS compiler, on-demand disk cache & attach/removal
 ├── style.css                           # Four themes, Smoked Obsidian surfaces & workbench styles
 ├── i18n-locales.js / i18n-core.js      # 9-language localization tables (zh-CN/zh-TW/en/ja/ko/es/fr/de/tr)
@@ -284,7 +284,7 @@ Absorbed and adapted third-party components were originally released under the *
 Heartfelt thanks to every community contributor whose Pull Requests, security hardening, performance profiling, and bug reports help shape Obsidian Prism!
 
 - **Full Hall of Contributors & Detailed Credits**: See [**`docs/CONTRIBUTORS.md`**](./docs/CONTRIBUTORS.md) (permanently crediting all PR authors and key issue reporters, alongside release notes in [`CHANGELOG.md`](./CHANGELOG.md)).
-- General questions, ideas, and showcase posts belong in [**Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions); bug reports and contributions via [Issues](https://github.com/RMvdesi/obsidian-prism/issues) and [Pull Requests](https://github.com/RMvdesi/obsidian-prism/pulls) are always welcome (please review [`.github/CONTRIBUTING.md`](./.github/CONTRIBUTING.md) and [`docs/ROADMAP.md`](./docs/ROADMAP.md) first).
+- General questions, ideas, and showcase posts belong in [**Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions); bug reports and contributions via [Issues](https://github.com/RMvdesi/obsidian-prism/issues) and [Pull Requests](https://github.com/RMvdesi/obsidian-prism/pulls) are always welcome (please review [`.github/CONTRIBUTING.md`](./.github/CONTRIBUTING.md) first).
 
 ---
 

@@ -7,15 +7,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [1.2.0-oyatsu.2] - 2026-12-08
 
-> **Oyatsu 精选维护版 `v1.2.0-oyatsu.2`**：新增「遥测弹窗样式」双模式切换（默认经典 512K 光学玻璃液柱浮卡 / 原生双栏极简融合，支持设置面板零重启实时切换），并修复从新建会话切入普通对话时 Overview Panel 右侧留白塌陷问题。
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.2`**：新增「遥测弹窗样式」双模式切换（默认经典 WebGL2 物理光学玻璃液柱浮卡 / 原生双栏极简融合 + 4 档零 RPC 配额节奏提示，支持设置面板零重启实时切换），升级基于近期真实消耗的滚动配额预估算法，修复从新建会话切入普通对话时 Overview Panel 右侧留白塌陷问题，并将 300Hz 体验红线与可读性防混淆棘轮固化为自动化门禁。
 
-### 遥测弹窗双样式切换（Channel 9 & Channel 13）
+### 遥测弹窗双样式切换与近期消耗配额预估（Channel 9 & Channel 13）
 - **新增 `telemetryPopoverStyle` 设置项（默认 `classic`）**：位于设置面板「模块」分组的底栏指标下方（`telemetryModule: 'off'` 时自动置灰），支持四语（中/英/日/德）、Windows C# / macOS Swift 安装器全链路对齐及实时热切换，无需重启。
-- **样式一：`classic`（经典液柱卡片，默认）**：完整还原独立浮窗 Shadow DOM 光学玻璃卡片（`#ag-prism-pulse-card-portal`），悬停底栏遥测条即平滑展开（含鼠标桥接与点击钉住、`Esc`/外部点击关闭），100% 不触碰宿主原生上下文圆环与弹窗。内含左侧 102px 512K 液柱画布（分层波动液面 + 85% 琥珀警戒虚线）、右侧上下文主读数与三段构成条、一体化三联 KPI（`速率｜首字｜缓存` + 输出/思考与子代理胶囊）、底部 5h / 周模型配额进度条（支持多模型组切换、节奏预测徽章与重置倒计时），以及 ≥85% `/compact` 快捷按钮与手动刷新按钮（仅开卡时按需拉取配额，后台维持零配额轮询）。
-- **样式二：`native`（原生双栏极简）**：回归纯粹的双列融合样式，仅点击底栏遥测条开关宿主原生上下文/用量弹窗并注入极简 `.ag-pt-row` 键值行（零液柱、零 `/compact`、零配额徽章、零额外配额 RPC）。
+- **样式一：`classic`（经典 WebGL2 液柱卡片，默认）**：完整还原独立 Shadow DOM 磨砂光学玻璃浮卡（`#ag-prism-pulse-card-portal`）与原版 WebGL2 硼硅玻璃物理液柱引擎（拆分为 `vial-shader.js`、`vial-2d.js`、`vial-core.js`，含 24 节点浅水波动、标题栏拖拽晃液、上升微气泡、`128k / 256k / 384k` 激光刻度及悬停分段高光）。采用底边锚定定位消除首开位置跳动、340ms 悬浮防误触延迟、`@keyframes ag-cc-in` / `ag-cc-out` 丝滑进出动画与关闭后先卸载 `<canvas>` 再释放 WebGL 上下文的零白屏销毁，100% 不触碰宿主原生上下文圆环与弹窗。
+- **样式二：`native`（原生双栏极简 + 4 档配额状态徽章）**：保持纯粹双栏 `.ag-pt-row` 键值遥测行（零液柱、零 `/compact`、零额外配额 RPC），并在右侧 `model-quota-panel` 各模型组标题空白处右对齐叠加与经典卡片完全一致的 4 档状态胶囊（`待命` / `充裕` / `偏紧` / `提前耗尽 · 约 X天Y时`，自动适配深/浅色主题对比度）。
+- **滚动近期消耗配额预估算法（经典 / 原生共用）**：以 `localStorage['ag_prism_quota_hist_v1']` 记录各组与周期（`5h` / `weekly`）滚动采样点，优先按近期真实消耗斜率与累计速率动态加权、静默期自动回落为 `充裕`、周窗口冷启动结合同组 `5h` 平稳态避免误报，并在预计提前耗尽时给出具体预估剩余时间。
 
-### 修复内容
-- **修复切入普通会话时右侧异常留白（Overview Panel `oYd` 失同步自愈）**：针对 Antigravity 宿主从新建会话切入已有对话时，外层网格已展开右侧 Overview 占位（`grid-cols-[1fr_minmax(320px,38%)]`）但内层面板（`oYd`）延迟挂载/脱节导致主对话被挤向左侧的问题，在 `src/runtime/host-workbench-enhancer.js`（Ch15）新增零侵入自愈守护，自动检测空白占位失同步并触发宿主安全挂载恢复居中布局。
+### 修复与工程门禁加固
+- **修复切入普通会话时右侧异常留白（Overview Panel `oYd` 失同步自愈）**：针对 Antigravity 宿主从新建会话切入已有对话时外层网格展开但内层面板（`oYd`）延迟挂载/脱节导致主对话偏左的问题，在 `src/frontend/host-workbench-enhancer.js`（Ch15）新增零侵入自愈守护。
+- **新增 300Hz 体验红线、防字节混淆棘轮与面向智能体文档精简**：在 `test/gates/performance-fitness.test.mjs` 新增第 29 项门禁（锁死 0 `steps()`、0 `perf-busy/stream-active` 毛玻璃闪屏、0 默认 `win-blur` 冻死、`content-visibility: auto` 严格白名单与 0 全局 `dom-bus characterData`）；在 `test/gates/architecture-fitness.test.mjs` 新增超长单行可读性棘轮；精简冗余/失真的面向智能体文档（`AGENTS.md` 锁定 `<= 2 KiB`）。
 
 ## [1.2.0-oyatsu.1] - 2026-12-08
 
@@ -123,7 +125,7 @@ Obsidian Prism `v1.0.9-beta.2` upgrades the Windows release pipeline to **SignPa
 
 ## [1.0.9-beta.1] - 2026-11-29
 
-> **Pre-release Beta Train (`v1.0.9-beta.1`)**: First batched Beta release of the `v1.0.9` transition cycle. Fixes Turkish host localization settings mounting ([#207](https://github.com/RMvdesi/obsidian-prism/issues/207)), hardens Windows sidecar offline archive fast-fail & cross-platform CI parity ([PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206)), and publishes the `v1.0.9` construction freeze zones & `Ch18+` reserved channel table ([`docs/ROADMAP.md`](./docs/ROADMAP.md)). **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package (stable releases only).
+> **Pre-release Beta Train (`v1.0.9-beta.1`)**: First batched Beta release of the `v1.0.9` transition cycle. Fixes Turkish host localization settings mounting ([#207](https://github.com/RMvdesi/obsidian-prism/issues/207)), hardens Windows sidecar offline archive fast-fail & cross-platform CI parity ([PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206)), and publishes the `v1.0.9` construction freeze zones & `Ch18+` reserved channel table (`docs/ROADMAP.md`). **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package (stable releases only).
 >
 > **预发布 Beta 班车（`v1.0.9-beta.1`）**：`v1.0.9` 架构转轨周期首趟 Beta 班车。根治土耳其语宿主本地化设置面板不挂载问题（[#207](https://github.com/RMvdesi/obsidian-prism/issues/207)），加固 Windows sidecar 无 Watcher 离线归档快速失败与跨平台 CI 一致性（[PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206)），并上线 `docs/ROADMAP.md` 施工冻结区与 `Ch18+` 通道预留表。**`v1.0.8` 仍为当前最新正式版**；按发版铁律，Beta 预发布版不构建 AGY Dock 托管 `.zip` 包。
 
@@ -139,7 +141,7 @@ Obsidian Prism `v1.0.9-beta.2` upgrades the Windows release pipeline to **SignPa
 
 ### Roadmap, Freeze Zones & Community Governance / 路线图、冻结区与社区治理
 
-- **`v1.0.9` Construction Freeze Zones & `Ch18+` Slot Registry ([`docs/ROADMAP.md`](./docs/ROADMAP.md) · [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205))**:
+- **`v1.0.9` Construction Freeze Zones & `Ch18+` Slot Registry (`docs/ROADMAP.md` · [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205))**:
   - Establishes the `v1.0.9` transition charter ("architecture realignment + honoring pre-`v1.0.8` scheduled backlog PRs" under default-off + hideable tab rules); freezes new features in legacy `settings-panel.js` (`Ch9`, critical bug fixes only) ahead of the unified right-hand Prism Sidebar Dock (`prismDock`); documents Wallpaper (`Ch7`) sidebar consolidation and future official DLC decoupling for heavy themes & the 3D periodic picker; locks `Ch18–Ch22+` reserved slots; and updates Issue/PR templates plus [`docs/CONTRIBUTORS.md`](./docs/CONTRIBUTORS.md).
   - **上线 `v1.0.9` 施工冻结区与 `Ch18+` 预留表（`docs/ROADMAP.md` · Discussions #205）**：确立 `v1.0.9`“架构转轨 + 守诺清旧账”周期定位，宣布旧版 `settings-panel.js`（`Ch9`）进入功能冻结（仅收关键修复），推进右侧统一可隐藏棱镜设置栏、Wallpaper 转正与重型主题/3D 周期表 DLC 剥离，公开锁定 `Ch18–Ch22+` 通道槽位并同步更新模板与贡献者致谢表。
 

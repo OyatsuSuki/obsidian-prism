@@ -226,10 +226,9 @@ test('scripts/probe-host-compat.mjs CLI 对 workbench/replica.html 与破损快�
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  // 4) package.json 已注册 compat:probe 且 docs/host-compat/matrix.md 存在且记录 v2.33/v2.34/v2.35
+  // 4) package.json 已注册 compat:probe 且 src/compat/host-selectors.cjs 覆盖 v2.33–v2.38 契约版本
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts['compat:probe'], 'node scripts/probe-host-compat.mjs');
-  const matrixDoc = fs.readFileSync(path.join(ROOT_DIR, 'docs', 'host-compat', 'matrix.md'), 'utf8');
-  assert.ok(matrixDoc.includes('v2.33') && matrixDoc.includes('v2.34') && matrixDoc.includes('v2.35'));
-  assert.ok(matrixDoc.includes('2 个次版本'));
+  const versions = new Set(selectorsMod.HOST_SELECTOR_CONTRACTS.map((c) => String(c.sinceHostVersion || '')));
+  assert.ok(versions.has('2.33.0') && versions.has('2.34.0') && versions.has('2.38.0'), `Expected host selector contracts to cover 2.33/2.34/2.38, got ${[...versions].join(', ')}`);
 });

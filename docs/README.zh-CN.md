@@ -10,7 +10,7 @@
 
 四套深浅配色 · 默认 2D 扁平周期表（可选 3D 键盘模式）· 会呼吸的 512K 上下文试管 · 推理等级滑块 · 像素伙伴 · 自定义动静态壁纸（Beta）· Chat 对话模式（Beta）
 
-[**路线图与通道预约 (Roadmap)**](./ROADMAP.md) · [**宿主兼容矩阵 (Host Matrix)**](./host-compat/matrix.md) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md) · [**下载安装包 (Releases)**](https://github.com/RMvdesi/obsidian-prism/releases) · [**社区讨论 (Discussions)**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**问题反馈 (Issues)**](https://github.com/RMvdesi/obsidian-prism/issues)
+[**贡献指南 (Contributing)**](../.github/CONTRIBUTING.md) · [**宿主选择器契约 (Host Selectors)**](../src/compat/host-selectors.cjs) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md) · [**下载安装包 (Releases)**](https://github.com/RMvdesi/obsidian-prism/releases) · [**社区讨论 (Discussions)**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**问题反馈 (Issues)**](https://github.com/RMvdesi/obsidian-prism/issues)
 
 <p>
   <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
@@ -20,7 +20,7 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="../NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
 </p>
-<p><sub>🟡 <strong>v1.0.8 正式版收口稳定期</strong> — 当前仅接收 Bug 修复、宿主兼容与 A 类零降质性能减负；新功能统一排入 <code>v1.0.9-beta.1</code> · <a href="./ROADMAP.md">路线图与通道预约</a> · <a href="./host-compat/matrix.md">宿主版本兼容矩阵</a></sub></p>
+<p><sub><strong>自动化适应度门禁</strong> — <a href="../test/gates/">test/gates/</a> 内置 29 项架构、安全、预算、4 语种与 300Hz 体验门禁 · <a href="../src/channels/registry.cjs">通道注册表</a> · <a href="../src/compat/host-selectors.cjs">宿主选择器契约</a></sub></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screenshots/hero-dark.webp" />
@@ -170,7 +170,7 @@ node tools/install-plugin.cjs --status
 ## 常见问题与 `Antigravity v2.33.0+` 兼容说明 (FAQ)
 
 - **当前已验证兼容哪些 Antigravity 宿主版本？**
-  支持自 **`Antigravity v2.33.0+`**（含 `v2.36.0` / `Chrome/152`）起的客户端版本；各版本 DOM / CSS / RPC 已知变更与实测适配状态见 [**宿主版本兼容矩阵 (`docs/host-compat/matrix.md`)**](./host-compat/matrix.md)。
+  支持自 **`Antigravity v2.33.0+`**（含 `v2.38.0` / `Chrome/152`）起的客户端版本；弹性选择器契约与实时探针见 [`src/compat/host-selectors.cjs`](../src/compat/host-selectors.cjs) 与 `npm run compat:probe`。
 - **为什么卡巴斯基（Kaspersky）或其他杀毒软件会误报 `obsidian-prism-installer.exe`？**
   未商业 EV 签名的 C# 自解压安装包在拉起后台 Node/Antigravity 进程时，容易触发卡巴斯基等严格安全软件的启发式误报（正式开源代码签名待 SignPath 管道启用后生效，见 [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md)）。**遇到误报无需冒险加白 `.exe`**：直接采用上方 **方式二（免 `.exe` 纯 Node CLI 安装：`git clone` + `npm run install:plugin`）**，全仓 100% 开源 JS/ESM 可审计，零二进制可执行文件、零外部 npm 依赖、零隐藏 PowerShell/WMI 调用。
 - **可以让 Antigravity 里面的 AI 助手直接帮我安装 Obsidian Prism 吗？**
@@ -181,7 +181,7 @@ node tools/install-plugin.cjs --status
   2. **在线更新裸启一键恢复**：当守护进程检测到运行中的客户端未开启本地桥接端口时，会弹出**单次确认提示框**（同一客户端进程生命周期最多提示 1 次），确认后自动带 `--remote-debugging-port=0` 重新打开恢复全套界面；macOS 用户亦可执行 `open -a "/Applications/Antigravity.app" --args --remote-debugging-port=0`。
 - **想法建议、壁纸展示或提交大功能 PR 该去哪里？**
   - **日常提问、早期想法、壁纸与样式展示**：欢迎前往 [**GitHub Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions)；
-  - **大功能或新按需通道（`Ch18+`）**：动工前请先阅读 [**路线图与通道预约 (`docs/ROADMAP.md`)**](./ROADMAP.md) 并通过 Issue / RFC 领号对齐。
+  - **大功能或新按需通道**：动工前请核对 [`src/channels/registry.cjs`](../src/channels/registry.cjs) 并通过 Issue / RFC 对齐。
 
 <details>
 <summary><strong>命令行维护工具与仓库目录结构（点击展开）</strong></summary>
@@ -205,8 +205,8 @@ obsidian-prism/
 ├── LICENSE / NOTICE / CITATION.cff     # GPL-3.0 许可证、附加署名声明与仓库引用元数据
 ├── THIRD_PARTY_NOTICES.md              # 吸收整合的上游 MIT 项目完整版权与许可声明
 ├── assets/                             # 插件矢量图标与说明文档截图资源
-├── docs/                               # README.zh-CN.md, ROADMAP.md, host-compat/matrix.md, CODE_SIGNING_POLICY.md, CONTRIBUTORS.md, adr/
-├── .github/                            # ARCHITECTURE.md, CONTRIBUTING.md, AI_POLICY.md, SECURITY.md, 工作流与模板
+├── docs/                               # README.zh-CN.md, CODE_SIGNING_POLICY.md, CONTRIBUTORS.md
+├── .github/                            # CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, 工作流与模板
 ├── cdp.js / inject.js / remove.js      # 零-eval LZSS 打包器、按需分块磁盘缓存与注入卸载协议
 ├── style.css                           # 四套深浅主题、Smoked Obsidian 切面与宿主表面样式表
 ├── i18n-locales.js / i18n-core.js      # 9 语种多语言词条模块（简中/繁中/英/日/韩/西/法/德/土）
