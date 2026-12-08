@@ -5,6 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.5] - 2026-12-09
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.5`**：修复 Fork 会话（含顶部「Forked from ...」横幅）中「回到底部」按钮（`.agy-scroll-bottom`）与滚动视口向下溢出 29px 并被输入框遮挡错位的问题。
+
+### Fork 会话「回到底部」按钮错位修复（Channel 1 CSS）
+- **滚动舞台容器纵向 Flex 布局修正**：在 `src/frontend/style.css` 中将 `[data-testid="conversation-view"] > div.self-stretch.min-h-0` 从块级布局改为纵向 Flex 布局（`display: flex; flex-flow: column`），顶部横幅保持 `flex-shrink: 0`，滚动视口包裹层（`[data-autoscroll-overlay-host]` / `[data-ag-cs-vp-wrap="1"]`）改为 `height: auto; flex: 1` 精确占满剩余高度，彻底消除 Fork 会话下 `h-full` 视口向下溢出 29px 导致 `.agy-scroll-bottom` 沉入输入框后方与底部内容被裁切的问题，零 `:has()`、零通配符 `*`、非 Fork 会话零视觉变化。
+
 ## [1.2.0-oyatsu.4] - 2026-12-08
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.4`**：修复 Antigravity v2.38+ 首页「模型配额」因移除 `ls.retrieveUserQuotaSummary` 导致长期降级、缺失周配额并凭空拆出独立 Argon 池的问题；并为首页「模型」标签页新增鼠标悬停预览与点击锁定高亮、其余模型显灰及逐日用量提示词联动功能。

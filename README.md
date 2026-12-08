@@ -14,7 +14,7 @@ Four dark & daylight themes · 2D Flat Periodic Model Picker (default) & 3D Mode
 
 <p>
   <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/Version-1.2.0--oyatsu.4-0f172a?style=flat-square" alt="Version 1.2.0-oyatsu.4" />
+  <img src="https://img.shields.io/badge/Version-1.2.0--oyatsu.5-0f172a?style=flat-square" alt="Version 1.2.0-oyatsu.5" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
   <a href="https://github.com/RMvdesi/obsidian-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/RMvdesi/obsidian-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
@@ -25,7 +25,7 @@ Four dark & daylight themes · 2D Flat Periodic Model Picker (default) & 3D Mode
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/hero-light.webp" />
-  <img src="assets/screenshots/hero-dark.webp" width="100%" alt="Obsidian Prism v1.2.0-oyatsu.4 showcase" />
+  <img src="assets/screenshots/hero-dark.webp" width="100%" alt="Obsidian Prism v1.2.0-oyatsu.5 showcase" />
 </picture>
 
 <sub>Footage is rendered frame by frame by an offline stage that runs this repository's front-end source directly. All workspaces and conversations shown are fictional.</sub>
@@ -106,7 +106,7 @@ Off by default — enable it under **Settings → Appearance → Beta**. A switc
 <details>
 <summary><strong>Technical details: performance, security, telemetry & configuration (click to expand)</strong></summary>
 
-**Obsidian Prism (`v1.2.0-oyatsu.4`)** provides Smoked Obsidian dark/daylight themes, host workbench & inline diff enhancements, a built-in side-pane browser and streaming multi-format file viewer, live quota telemetry, chain-of-thought translation, and experimental static/video wallpapers (Beta) for the Antigravity desktop client through a modular on-demand local plugin architecture — without altering host business logic or conflicting with external plugins:
+**Obsidian Prism (`v1.2.0-oyatsu.5`)** provides Smoked Obsidian dark/daylight themes, host workbench & inline diff enhancements, a built-in side-pane browser and streaming multi-format file viewer, live quota telemetry, chain-of-thought translation, and experimental static/video wallpapers (Beta) for the Antigravity desktop client through a modular on-demand local plugin architecture — without altering host business logic or conflicting with external plugins:
 
 - **Four Dark/Daylight Themes & Fine-Grained Controls**: Includes two dark palettes (**Obsidian Dark** & **Warm Charcoal**) and two daylight presets (**Daylight Crystal** & **Warm Alabaster**) with automatic host light/dark tracking, unified Smoked Obsidian faceted surfaces (message bubbles, file-change strips, Artifact cards, graphite keycaps, and single-frame inline file chips), plus 5 accent tones (Follow Model, Cobalt, Iris, Amber, and Graphite Monochrome `mono`), 3 corner radius scales, 4 code monospace font stacks with ligature toggle, and ambient glow intensity controls.
 - **Wave P3 300Hz Zero-Degradation Pipeline, 5-Step Ink Streaming & `0fps` Semantic Afterglow**: Achieves full `300.0 fps` mouse-sweep responsiveness without stripping frosted glass (`backdrop-filter`) or visual polish: eliminates interactive layout thrashing via scoped `WeakMap` visibility caching and `ResizeObserver`, expands top-level `:is()` selectors at load time (`230 → 0` `universal-via-:is` rules, `-85.93%` total universal rules), isolates `overview-panel` backdrop blur onto a static `::before` layer, uses linear-light `lmix()` + 3-channel TPDF shader dithering to eliminate 8-bit banding, renders streaming responses with `CSS.highlights` **5-step ink fade-in** (zero wrapper nodes, zero forced layout reflow across `34k+`-node sessions), caps steady-state background aurora to `~30fps`, and enters `0fps` idle sleep `1.2s` after activity ends.
@@ -201,7 +201,7 @@ npm run build:macos            # Build standalone macOS Universal bundle (.dmg)
 #### Core Repository Layout
 ```text
 obsidian-prism/
-├── plugin.json                         # Antigravity native plugin manifest (obsidian-prism@1.2.0-oyatsu.4)
+├── plugin.json                         # Antigravity native plugin manifest (obsidian-prism@1.2.0-oyatsu.5)
 ├── LICENSE / NOTICE / CITATION.cff     # GPL-3.0 license, attribution terms & citation metadata
 ├── THIRD_PARTY_NOTICES.md              # Preserved copyright & license notices for MIT upstreams
 ├── assets/                             # Vector plugin icon & documentation screenshots
@@ -255,7 +255,7 @@ Any fork, modification, port, or redistribution must comply with all three requi
   author       = {RMvdesi},
   title        = {{Obsidian Prism: Modular Optical UI, Workbench Enhancements, Omni File Viewer, Quota Telemetry & Thought Translator for Antigravity}},
   year         = {2026},
-  version      = {1.2.0-oyatsu.4},
+  version      = {1.2.0-oyatsu.5},
   license      = {GPL-3.0-only},
   url          = {https://github.com/RMvdesi/obsidian-prism}
 }

@@ -5077,3 +5077,14 @@ describe("model-selector-resilience", () => {
   });
 });
 
+test('Forked conversation scroll stage uses flex-column so .agy-scroll-bottom never overflows behind composer', () => {
+  const css = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'frontend', 'style.css'), 'utf8');
+  const stageRule = css.split('\n').find((l) => l.includes('[data-testid="conversation-view"]{')) || '';
+  assert.ok(stageRule.includes('&>div.self-stretch.min-h-0{'), 'style.css must target conversation scroll stage directly inside conversation-view');
+  assert.ok(stageRule.includes('display:flex!important;flex-flow:column!important;'), 'Scroll stage must be a vertical flex column');
+  assert.ok(stageRule.includes('&>div{flex-shrink:0!important}'), 'Forked banner / in-flow top siblings must not shrink');
+  assert.ok(stageRule.includes('&>:is([data-autoscroll-overlay-host],[data-ag-cs-vp-wrap="1"]){height:auto!important;flex:1!important}'), 'Viewport overlay host must flex-fill remaining height instead of overflowing with h-full');
+  assert.equal(stageRule.includes(':has('), false, 'Must not use :has()');
+});
+
+

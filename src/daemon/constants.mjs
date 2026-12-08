@@ -18,7 +18,7 @@ export const PKG_VERSION = (() => {
     const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '1.2.0-oyatsu.4';
+  return '1.2.0-oyatsu.5';
 })();
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
