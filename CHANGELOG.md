@@ -5,6 +5,22 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.3] - 2026-12-08
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.3`**：完成全应用 13 处隐式状态机的显式有限状态机（Explicit FSM）重构，同步提升交互可靠性（UX）、可维护性（DX）与运行时可观测性（AX）；顺手修复悬浮经典卡片拖出边界误关、壁纸快速切换旧 Blob 竞态覆盖与努力滑块卸载后残留按键响应等隐性缺陷，并在全部 12 通道预算内实现 `Ch1[auto]` 净缩减 61 字节。
+
+### 全应用显式状态机重构（13/13 子系统，UX + DX + AX 协同升级）
+- **交互浮层与硬件渲染核心（Ch13 / Ch7 / Ch1）**：
+  - **经典遥测浮卡（`telemetry-popover-fusion.js`）**：收敛 32 种原始布尔组合为 7 态显式 FSM（`CLOSED → OPENING → HOVER_OPEN ⇄ PINNED ⇄ DRAGGING → CLOSING → CLOSED` + 终态 `DISPOSED`），修复未钉住悬浮卡片拖动越过边缘时误触发关闭计时器的交互缺陷，并暴露 `data-fsm-state` 与 `getFsmState()`。
+  - **WebGL2 物理液柱（`vial-core.js`）**：收敛为 6 态显式 FSM（`INIT → WEBGL_ACTIVE ⇄ WEBGL_SETTLED → CONTEXT_LOST → FALLBACK_2D → DISPOSED`），彻底锁死销毁后迟到调用。
+  - **壁纸媒体与 Blob 降级（新增 `vendor/wallpaper/wallpaper-fsm.js` + 重构 `wallpaper-client.js`）**：引入单调代际号 `mediaGen` 与 7 态显式 FSM，根除快速切换壁纸时旧 `getMediaBlob` 异步回写覆盖新壁纸的竞态，同时将 `wallpaper-client.js` 体积缩减 25%。
+  - **OffscreenCanvas 波纹/光晕 Worker（`ripple-worker.js`）与 Ch1/Ch10 GPU 渲染器（`home-ripple-host.js`、`conv-aura.js`、`dual-mascot-rig.js`）**：消除 7 个零散通道/渲染布尔标记并暴露统一 `getFsmState()` / `fsmState`，同时使 `Ch1[auto]` 净缩减 61 B。
+- **高频交互模块与守护协调器（Ch6 / Ch11 / Ch14 / Ch9 / Ch15 / Ch12 / Ch5 / Ch2 / L3）**：
+  - **行内 Diff 预览（`inline-diff-client.js`）**：双层客户端 + 卡片显式 FSM，关闭动画期间重开可精确恢复 `open`/`expanded` 态并拦截过期 RPC。
+  - **幽灵提示词建议器（`suggester-client.js`）与推理努力滑块（`upstream-client.js`）**：收敛 `OFF / IDLE / SETTLING / FETCHING / SHOWING_GHOST / DISPOSED` 与 `IDLE / DRAGGING / SNAPPING / DISPOSED`，补齐滑块卸载后按键/指针拦截。
+  - **守护进程更新协调器（新增 `src/daemon/repo-update-fsm.mjs` + `repo-update-coordinator.mjs`）**：对齐 `session-fsm.mjs` 架构，引入 9 态显式更新状态机与单调 `checkGen` 防过期检查覆写。
+  - **设置面板（`settings-panel.js`）、工作台大纲（`host-workbench-enhancer.js`）、Studio 首页（`home-studio-panel.js`）、思考翻译（`thought-client.js`）与 Omni 预览（`omni-client.js`）**：以统一 `actionFsm`（含软/硬失败 `'error'` 收敛）替代 5 个分散 `*Busy` 布尔锁，并全面接入 `getFsmState()` 与 `data-fsm-state`；新增领域测试套件 `test/explicit-fsms.test.mjs`（9/9 PASS）。
+
 ## [1.2.0-oyatsu.2] - 2026-12-08
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.2`**：新增「遥测弹窗样式」双模式切换（默认经典 WebGL2 物理光学玻璃液柱浮卡 / 原生双栏极简融合 + 4 档零 RPC 配额节奏提示，支持设置面板零重启实时切换），升级基于近期真实消耗的滚动配额预估算法，修复从新建会话切入普通对话时 Overview Panel 右侧留白塌陷问题，并将 300Hz 体验红线与可读性防混淆棘轮固化为自动化门禁。

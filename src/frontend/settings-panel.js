@@ -611,9 +611,20 @@
 
     ap(view, hdr, hintEl, stageFrame, dockGrid, presetRow);
 
-    // 舞台状态
+    // 舞台显式 FSM: CLOSED -> OPEN_2D / OPEN_WEBGL -> CLOSED -> DISPOSED
+    const STAGE_STATES = Object.freeze({ CLOSED: 'CLOSED', OPEN_2D: 'OPEN_2D', OPEN_WEBGL: 'OPEN_WEBGL', DISPOSED: 'DISPOSED' });
+    let stageFsm = STAGE_STATES.CLOSED;
     let isOpen = false;
     let disposed = false;
+    const setStageFsm = (next) => {
+      if (stageFsm === STAGE_STATES.DISPOSED) return stageFsm;
+      stageFsm = next;
+      isOpen = next === STAGE_STATES.OPEN_2D || next === STAGE_STATES.OPEN_WEBGL;
+      disposed = next === STAGE_STATES.DISPOSED;
+      sa(view, 'data-fsm-state', next.toLowerCase());
+      return stageFsm;
+    };
+    sa(view, 'data-fsm-state', 'closed');
     let rafId = 0;
     let lastDrawAt = 0;
     let lastStepAt = 0;
@@ -914,6 +925,7 @@
         webglStage = null;
       }
       renderBackend = 'canvas2d';
+      if (isOpen) setStageFsm(STAGE_STATES.OPEN_2D);
       swapToFreshCanvas();
       if (isOpen && !doc.hidden) drawStageFrame(nowMs(), true);
     };
@@ -932,6 +944,7 @@
         if (inst) {
           webglStage = inst;
           renderBackend = 'webgl2';
+          if (isOpen) setStageFsm(STAGE_STATES.OPEN_WEBGL);
           webglStage.setPointer(ptrNormX, ptrNormY, ptrInside);
           return webglStage;
         }
@@ -1374,7 +1387,7 @@
 
     const openStage = () => {
       if (disposed || isOpen) return;
-      isOpen = true;
+      setStageFsm(webglStage ? STAGE_STATES.OPEN_WEBGL : STAGE_STATES.OPEN_2D);
       clrRect();
       win?.addEventListener?.('resize', clrRect, { passive: true });
       for (const blk of getMainBlocks()) {
@@ -1398,7 +1411,8 @@
 
     const closeStage = () => {
       if (!isOpen) return;
-      isOpen = false; hoveredSlot = -1; ptrInside = false;
+      setStageFsm(STAGE_STATES.CLOSED);
+      hoveredSlot = -1; ptrInside = false;
       clrRect();
       win?.removeEventListener?.('resize', clrRect);
       stopDetachObserver();
@@ -1420,7 +1434,7 @@
       closeStage();
       win?.removeEventListener?.('resize', clrRect);
       stopDetachObserver();
-      disposed = true;
+      setStageFsm(STAGE_STATES.DISPOSED);
       unbindCanvasEvents(canvas);
       reclaimStageVram();
     };
@@ -1439,6 +1453,7 @@
       dispose: disposeStage,
       sync: syncStageControls,
       isOpen: () => isOpen,
+      getFsmState: () => stageFsm,
       getActiveRafId: () => rafId,
       getFrameCount: () => frameCount,
       getBackend: () => renderBackend,
@@ -1494,7 +1509,7 @@
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
   };
 
-  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.2.0-oyatsu.2') => {
+  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.2.0-oyatsu.3') => {
     const settings = {};
     for (const [k, spec] of O.entries(PRISM_SETTINGS_SCHEMA)) {
       if (k === 'language' && String(currentSettings[k] ?? '').trim().toLowerCase() === 'auto') {
@@ -1504,7 +1519,7 @@
       const c = sanitizeKeyVal(k, currentSettings[k]);
       settings[k] = c.valid ? c.value : spec.default;
     }
-    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.2.0-oyatsu.2'), exportedAt: new Date().toISOString(), settings };
+    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.2.0-oyatsu.3'), exportedAt: new Date().toISOString(), settings };
     const tSrc = isObj(rawThoughtCfg) && isObj(rawThoughtCfg.config) ? rawThoughtCfg.config : rawThoughtCfg;
     if (isObj(tSrc) && !isArr(tSrc) && !isFn(tSrc.then) && tSrc.ok !== false) {
       out.thought = {
@@ -3069,8 +3084,25 @@
           const syncBtn = mkB('ag-cs-repo-sync-btn', U('aboutRepoSyncBtn', 'Sync'), 'data-ag-cs-repo-sync');
           sa(syncBtn, 'data-tone', 'secondary');
 
+          // 统一异步动作状态机 (idle | running | ok | error)，替代 5 个分散 *Busy 布尔锁
+          const actionFsm = { repo: 'idle', update: 'idle', storage: 'idle', gomem: 'idle', uninstall: 'idle' };
+          sec.__agSettingsActionFsm = () => ({ ...actionFsm });
+          const runAction = (slot, btns, task, keepDis) => {
+            if (actionFsm[slot] === 'running') return false;
+            actionFsm[slot] = 'running';
+            runGuardedMut(() => { for (const b of btns) { b.disabled = true; sa(b, 'data-fsm-state', 'running'); } });
+            void Promise.resolve().then(task).then(
+              (res) => { actionFsm[slot] = res && res.ok === false ? 'error' : 'ok'; },
+              () => { actionFsm[slot] = 'error'; }
+            ).finally(() => {
+              runGuardedMut(() => {
+                for (const b of btns) if (b[K_IC]) { b.disabled = Boolean(keepDis?.()); sa(b, 'data-fsm-state', actionFsm[slot]); }
+              });
+            });
+            return true;
+          };
+
           let repoProbedOnce = false;
-          let repoSyncBusy = false;
           const applyRepoStatusView = (res, isPull) => {
             if (!repoChip[K_IC]) return;
             runGuardedMut(() => {
@@ -3085,35 +3117,24 @@
             });
           };
           const probeRepoStatusSilently = () => {
-            if (repoProbedOnce || repoSyncBusy) return;
+            if (repoProbedOnce || actionFsm.repo === 'running') return;
             repoProbedOnce = true;
             void invokePrismRepoAction('status', version).then((st) => st && applyRepoStatusView(st, false));
             probeStorageSilently();
           };
           probeRepoRef = probeRepoStatusSilently;
           onClk(syncBtn, () => {
-            if (repoSyncBusy) return;
-            repoSyncBusy = true;
-            repoProbedOnce = true;
-            runGuardedMut(() => {
-              syncBtn.disabled = true;
-              setChip(repoChip, 'idle', U('aboutRepoChecking', '...'));
-            });
-            void invokePrismRepoAction('status', version)
-              .then((st) => {
+            runAction('repo', [syncBtn], () => {
+              repoProbedOnce = true;
+              runGuardedMut(() => setChip(repoChip, 'idle', U('aboutRepoChecking', '...')));
+              return invokePrismRepoAction('status', version).then((st) => {
                 if (!(st && !st.noRemote && st.hasRemote !== false && st.remoteUrl)) {
                   applyRepoStatusView(st || { noRemote: true, branch: 'local' }, false);
                   return null;
                 }
-                return invokePrismRepoAction('pull', version).then((p) => {
-                  applyRepoStatusView({ ...st, ...p }, true);
-                  return p;
-                });
-              })
-              .finally(() => {
-                repoSyncBusy = false;
-                runGuardedMut(() => { if (syncBtn[K_IC]) syncBtn.disabled = false; });
+                return invokePrismRepoAction('pull', version).then((p) => { applyRepoStatusView({ ...st, ...p }, true); return p; });
               });
+            });
           });
           ap(aboutBox, ap(mkEl('div', 'ag-cs-about-repo-row'), repoInfo, syncBtn));
 
@@ -3130,7 +3151,6 @@
           sa(updNote, 'data-ag-cs-update-note', '1');
           ap(aboutBox, updNote, ap(mkEl('div', CARD_CLS), buildRow(rowDefs.autoUpdate), buildRow(rowDefs.updateChannel)));
 
-          let updBusy = false;
           const isSafeGhUrl = (u) => typeof u === 'string' && /^https:\/\/github\.com\/(?:OyatsuSuki|RMvdesi)\/obsidian-prism(?:\/|$)/i.test(u.trim());
           const applyUpdateView = (st) => {
             if (!updChip[K_IC] || !st || st.offline || st.timeout) return;
@@ -3174,38 +3194,20 @@
           };
           applyUpdateViewRef = applyUpdateView;
           onClk(checkUpdBtn, () => {
-            if (updBusy) return;
-            updBusy = true;
-            runGuardedMut(() => {
-              checkUpdBtn.disabled = true;
-              setChip(updChip, 'idle', U('aboutRepoChecking', '...'));
+            runAction('update', [checkUpdBtn], () => {
+              runGuardedMut(() => setChip(updChip, 'idle', U('aboutRepoChecking', '...')));
+              return invokePrismRepoAction('check-update', version, { force: true, manual: true })
+                .then((st) => { if (st) applyUpdateView(st); return st; })
+                .catch((e) => { applyUpdateView({ ok: false, error: String(e?.message || e) }); throw e; });
             });
-            void invokePrismRepoAction('check-update', version, { force: true, manual: true })
-              .then((st) => st && applyUpdateView(st))
-              .catch((e) => applyUpdateView({ ok: false, error: String(e?.message || e) }))
-              .finally(() => {
-                updBusy = false;
-                runGuardedMut(() => { if (checkUpdBtn[K_IC]) checkUpdBtn.disabled = false; });
-              });
           });
           onClk(applyUpdBtn, () => {
-            if (updBusy) return;
-            updBusy = true;
-            runGuardedMut(() => {
-              applyUpdBtn.disabled = true;
-              checkUpdBtn.disabled = true;
-              setChip(updChip, 'idle', (uiText(getLang()) || ui).updUpdating || '...');
+            runAction('update', [applyUpdBtn, checkUpdBtn], () => {
+              runGuardedMut(() => setChip(updChip, 'idle', (uiText(getLang()) || ui).updUpdating || '...'));
+              return invokePrismRepoAction('apply-update', version, { confirm: true })
+                .then((st) => { if (st) applyUpdateView(st); return st; })
+                .catch((e) => { applyUpdateView({ ok: false, error: String(e?.message || e) }); throw e; });
             });
-            void invokePrismRepoAction('apply-update', version, { confirm: true })
-              .then((st) => st && applyUpdateView(st))
-              .catch((e) => applyUpdateView({ ok: false, error: String(e?.message || e) }))
-              .finally(() => {
-                updBusy = false;
-                runGuardedMut(() => {
-                  if (applyUpdBtn[K_IC]) applyUpdBtn.disabled = false;
-                  if (checkUpdBtn[K_IC]) checkUpdBtn.disabled = false;
-                });
-              });
           });
 
           const wbInitUi = getStorageWbUi(lang), storageChip = mkChip(U('storageHealthIdle', 'DB'), 'data-ag-cs-storage-status');
@@ -3241,7 +3243,7 @@
           goMemSel.value = '2GiB';
           const goMemApplyBtn = mkB('ag-cs-repo-sync-btn', U('goMemLimitApplyBtn', 'Apply'), 'data-ag-cs-gomemlimit-apply'), goMemClearBtn = mkSB(U('goMemLimitClearBtn', 'Clear'), 'data-ag-cs-gomemlimit-clear');
 
-          let storageBusy = false, goMemBusy = false, detailLoaded = false, selectedBatchName = '', cachedBatches = [];
+          let detailLoaded = false, selectedBatchName = '', cachedBatches = [];
           const fmtMbShort = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
           const toggleConfirmBox = (t) => { const bs = [archConfirmBox, restoreConfirmBox, oldMainConfirmBox], o = Boolean(t && t.hidden); runGuardedMut(() => { for (const b of bs) setVis(b, b === t ? o : false); }); return o; };
           const syncRestoreDesc = () => {
@@ -3303,22 +3305,18 @@
             });
           };
           const probeStorageSilently = () => {
-            if (storageBusy) return;
+            if (actionFsm.storage === 'running') return;
             void invokePrismRepoAction('storage-health', version, { lang: getLang() }).then((st) => st && applyStorageView(st, false)).catch((e) => applyStorageView({ ok: false, error: String(e?.message || e) }, false));
             void invokePrismRepoAction('gomemlimit-status', version).then((st) => st && applyGoMemView(st)).catch(() => {});
           };
           probeStorageRef = probeStorageSilently;
           const runStorage = (btn, action, payload, onOk, keepDis) => {
-            if (storageBusy) return;
-            storageBusy = true;
-            runGuardedMut(() => { btn.disabled = true; });
-            void invokePrismRepoAction(action, version, payload)
-              .then(onOk)
-              .catch((err) => applyStorageView({ ok: false, error: String(err?.message || err) }, false))
-              .finally(() => {
-                storageBusy = false;
-                runGuardedMut(() => { if (btn[K_IC]) btn.disabled = Boolean(keepDis?.()); });
-              });
+            runAction('storage', [btn], () =>
+              invokePrismRepoAction(action, version, payload)
+                .then((st) => { onOk?.(st); return st; })
+                .catch((err) => { applyStorageView({ ok: false, error: String(err?.message || err) }, false); throw err; }),
+              keepDis
+            );
           };
           const handleConfirmRes = (r, okKey, box) => {
             if (!archActionChip[K_IC]) return;
@@ -3334,7 +3332,7 @@
             });
           };
           const loadStorageDetail = (force) => {
-            if (storageBusy) return;
+            if (actionFsm.storage === 'running') return;
             const wl = getStorageWbUi(getLang());
             if (!detailLoaded) runGuardedMut(() => { stPre[K_TC] = wl.loading; });
             runStorage(stRefBtn, 'storage-detail', { lang: getLang(), ...(force ? { force: true } : null) }, (st) => st && applyStorageView(st, false));
@@ -3373,7 +3371,7 @@
           onClk(archRestartBtn, () => toggleConfirmBox(archConfirmBox));
           onClk(archConfirmCancel, () => runGuardedMut(() => setVis(archConfirmBox, false)));
           onClk(archConfirmOk, () => {
-            if (storageBusy) return;
+            if (actionFsm.storage === 'running') return;
             const u = uiText(getLang()) || ui;
             runGuardedMut(() => { setVis(archActionChip, true); setChip(archActionChip, 'idle', u.storageArchiveRestartRunning || '...'); });
             runStorage(archConfirmOk, 'archive-and-restart', { confirm: true }, (r) => handleConfirmRes(r, 'storageArchiveRestartScheduled', archConfirmBox));
@@ -3395,18 +3393,9 @@
             runStorage(restoreConfirmOk, 'restore-archive', { confirm: true, batchName: selectedBatchName }, (r) => handleConfirmRes(r, 'storageRestoreScheduled', restoreConfirmBox), () => !selectedBatchName);
           });
           const runGoMem = (action, payload) => {
-            if (goMemBusy) return;
-            goMemBusy = true;
-            runGuardedMut(() => { goMemApplyBtn.disabled = true; goMemClearBtn.disabled = true; });
-            void invokePrismRepoAction(action, version, payload)
-              .then((st) => st && applyGoMemView(st))
-              .finally(() => {
-                goMemBusy = false;
-                runGuardedMut(() => {
-                  if (goMemApplyBtn[K_IC]) goMemApplyBtn.disabled = false;
-                  if (goMemClearBtn[K_IC]) goMemClearBtn.disabled = false;
-                });
-              });
+            runAction('gomem', [goMemApplyBtn, goMemClearBtn], () =>
+              invokePrismRepoAction(action, version, payload).then((st) => st && applyGoMemView(st))
+            );
           };
           onClk(goMemApplyBtn, () => runGoMem('gomemlimit-set', { value: goMemSel.value }));
           onClk(goMemClearBtn, () => runGoMem('gomemlimit-clear'));
@@ -3499,33 +3488,22 @@
           mountThoughtUiIfReady();
           try { sec.__prismMountSg?.(lang); } catch {}
 
-          let uBusy = false;
           onClk(uBtn, () => runGuardedMut(() => setVis(uBox, !!(uBox.hidden))));
           onClk(uCancel, () => runGuardedMut(() => setVis(uBox, false)));
           onClk(uConfirm, () => {
-            if (uBusy) return;
-            uBusy = true;
-            const purgeData = !!(uCb.checked);
-            if (purgeData) clearPrismLocalStorage();
-            runGuardedMut(() => { uConfirm.disabled = true; });
-            void invokePrismRepoAction('uninstall', version, { confirm: true, purgeData })
-              .then((r) => {
+            runAction('uninstall', [uConfirm], () => {
+              const purgeData = !!(uCb.checked);
+              if (purgeData) clearPrismLocalStorage();
+              return invokePrismRepoAction('uninstall', version, { confirm: true, purgeData }).then((r) => {
                 if (!uChip[K_IC]) return;
                 const u = uiText(getLang()) || ui;
                 runGuardedMut(() => {
                   setVis(uChip, true);
-                  if (r && r.ok !== false && !r.offline) {
-                    setChip(uChip, 'ok', u.uninstallDone || 'OK');
-                    setVis(uBox, false);
-                  } else {
-                    setChip(uChip, 'error', r?.error || 'Err');
-                  }
+                  if (r && r.ok !== false && !r.offline) { setChip(uChip, 'ok', u.uninstallDone || 'OK'); setVis(uBox, false); }
+                  else setChip(uChip, 'error', r?.error || 'Err');
                 });
-              })
-              .finally(() => {
-                uBusy = false;
-                runGuardedMut(() => { if (uConfirm[K_IC]) uConfirm.disabled = false; });
               });
+            });
           });
 
           const cfgFooter = mkEl('div', 'ag-cs-cfg-footer');

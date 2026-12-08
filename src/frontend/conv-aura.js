@@ -457,6 +457,7 @@
       let frameWanted = false, drawnOnce = false, lastGpuDrawAt = 0, forceImmediateDraw = false;
       let bkRel = false, pendingW = 0, pendingH = 0, hasPendingResize = false, lastRoAt = -1;
       let gLost = false, recTries = 0, workerFailed = false, lastPerfKey = getPerfMode();
+      const mkGlow = rippleCore?.mountBrandHorizonGlow;
 
       const RESIZE_DEBOUNCE_MS = 120;
       const RESIZE_BURST_WINDOW_MS = 180;
@@ -503,15 +504,15 @@
           });
         } else {
           const mk = (u) => {
-            if (!rippleCore?.mountBrandHorizonGlow) return NOOP_GLOW;
+            if (!mkGlow) return NOOP_GLOW;
             if (!u) { glowCanvas.addEventListener?.('webglcontextlost', onLost); return rippleCore.mountBrandHorizonGlow(glowCanvas, { width: 0, height: 0 }); }
-            return rippleCore.mountBrandHorizonGlow(glowCanvas, { prefer2D: true, antialias: false, width: 0, height: 0, onContextLost: onLost });
+            return mkGlow(glowCanvas, { prefer2D: true, antialias: false, width: 0, height: 0, onContextLost: onLost });
           };
           g = mk(p2d);
-          if (rippleCore?.mountBrandHorizonGlow && g?.mode === 'none' && !p2d && !isPerf()) { try { g.dispose?.(true); } catch {} swapCv(); g = mk(1); }
+          if (mkGlow && g?.mode === 'none' && !p2d && !isPerf()) { try { g.dispose?.(true); } catch {} swapCv(); g = mk(1); }
         }
         state.glow = g; gLost = false;
-        if (glowCanvas?.style) glowCanvas.style.display = (!rippleCore?.mountBrandHorizonGlow || g?.mode !== 'none') ? '' : 'none';
+        if (glowCanvas?.style) glowCanvas.style.display = (!mkGlow || g?.mode !== 'none') ? '' : 'none';
       }
 
       function recoverLost() {
@@ -530,8 +531,14 @@
 
       mountGlow(0, 0);
 
-      const clearResizeTimer = () => { if (state.resizeTimer) { clearTimeout(state.resizeTimer); state.resizeTimer = 0; } };
+      const clrT = (k) => { if (state[k]) { clearTimeout(state[k]); state[k] = 0; } };
       const clrPend = () => { hasPendingResize = false; pendingW = pendingH = 0; };
+      const syncDimsAndWake = (w, h) => {
+        const prevW = state.width, prevH = state.height;
+        if (w > 0 && h > 0) applySize(w, h);
+        else layout(true);
+        if (state.width !== prevW || state.height !== prevH) wake(true);
+      };
 
       function flushPendingResize() {
         state.resizeTimer = 0;
@@ -541,14 +548,11 @@
         if (!hasPendingResize) return;
         const tw = pendingW, th = pendingH;
         clrPend();
-        const prevW = state.width, prevH = state.height;
-        if (tw > 0 && th > 0) applySize(tw, th);
-        else layout(true);
-        if (state.width !== prevW || state.height !== prevH) wake(true);
+        syncDimsAndWake(tw, th);
       }
 
       function releaseBacking() {
-        clearResizeTimer();
+        clrT('resizeTimer');
         clrPend();
         enterAuraSleep('hidden');
         if (bkRel && !hasCvBuf()) return;
@@ -574,7 +578,7 @@
         const h = parentH > 0 ? M.max(1, M.round(parentH * CONV_AURA_HEIGHT_RATIO)) : 0;
         const pm = getPerfMode(), pmChg = pm !== lastPerfKey, dpr = isPerf(pm) ? 0.4 : CONV_GLOW_SCALE;
         lastPerfKey = pm;
-        if (pmChg && rippleCore?.mountBrandHorizonGlow && (isPerf(pm) ? state.glow?.mode === '2d' : state.glow?.mode === 'none')) { mountGlow(0, 1); drawnOnce = false; }
+        if (pmChg && mkGlow && (isPerf(pm) ? state.glow?.mode === '2d' : state.glow?.mode === 'none')) { mountGlow(0, 1); drawnOnce = false; }
         const need = bkRel || (w > 0 && h > 0 && !hasCvBuf());
         if (!need && w === state.width && h === state.height && dpr === state.dpr) return;
         state.width = w; state.height = h; state.dpr = dpr;
@@ -596,7 +600,7 @@
       }
 
       function enterAuraSleep(reason = 'settled') {
-        if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
+        clrT('timer');
         if (state.rafId && isF(G.cancelAnimationFrame)) { cancelAnimationFrame(state.rafId); state.rafId = 0; }
         frameWanted = false;
         state.sleeping = true;
@@ -610,7 +614,7 @@
         frameWanted = false;
         if (isDestroyed() || convAura !== state) return;
         if (isH()) { releaseBacking(); return; }
-        if (rippleCore?.mountBrandHorizonGlow && state.glow?.mode === 'none') { enterAuraSleep('settled'); return; }
+        if (mkGlow && state.glow?.mode === 'none') { enterAuraSleep('settled'); return; }
 
         const ambient = resolveAmbient();
         if (ambient <= 0) {
@@ -745,14 +749,16 @@
         if (cv && cv !== preferredView) { preferredView = cv; if (convAura && convAura.convView !== cv) sync(false); }
       };
       const capOpt = { capture: true, passive: true };
-      docRef.addEventListener('visibilitychange', onVis);
-      if (!extPane) {
-        docRef.addEventListener('focusin', onPaneAct, capOpt);
-        docRef.addEventListener('pointerdown', onPaneAct, capOpt);
-      }
       const wRef = typeof window !== 'undefined' ? window : null;
-      wRef?.addEventListener?.('blur', onBlur);
-      wRef?.addEventListener?.('focus', onFocus);
+      const bindEvs = (add) => {
+        const m = add ? 'addEventListener' : 'removeEventListener', d = add ? docRef : getD();
+        if (d) {
+          d[m]('visibilitychange', onVis);
+          if (!extPane) { d[m]('focusin', onPaneAct, capOpt); d[m]('pointerdown', onPaneAct, capOpt); }
+        }
+        wRef?.[m]?.('blur', onBlur); wRef?.[m]?.('focus', onFocus);
+      };
+      bindEvs(1);
       let bMo = null, unBus = null;
       const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus), aF = [WB, PP_OPEN, PM_A, CA_A];
       const onAttr = () => { if (!isAB()) wb = false; onVis(); };
@@ -762,15 +768,7 @@
       if (!unBus && isF(G.MutationObserver) && getHtml()) {
         try { bMo = new MutationObserver(onAttr); bMo.observe(getHtml(), { attributes: true, attributeFilter: aF }); } catch {}
       }
-      state.uW = () => {
-        const d = getD();
-        if (d) {
-          d.removeEventListener('visibilitychange', onVis);
-          if (!extPane) { d.removeEventListener('focusin', onPaneAct, capOpt); d.removeEventListener('pointerdown', onPaneAct, capOpt); }
-        }
-        wRef?.removeEventListener?.('blur', onBlur); wRef?.removeEventListener?.('focus', onFocus);
-        unBus?.(); bMo?.disconnect();
-      };
+      state.uW = () => { bindEvs(0); unBus?.(); bMo?.disconnect(); };
       if (isF(G.ResizeObserver)) {
         state.ro = new ResizeObserver((entries) => {
           if (isH()) return releaseBacking();
@@ -781,13 +779,11 @@
           lastRoAt = now;
           if (defer) {
             hasPendingResize = true; pendingW = hasCr ? nextW : 0; pendingH = hasCr ? nextH : 0;
-            clearResizeTimer(); state.resizeTimer = setTimeout(flushPendingResize, RESIZE_DEBOUNCE_MS);
+            clrT('resizeTimer'); state.resizeTimer = setTimeout(flushPendingResize, RESIZE_DEBOUNCE_MS);
             return;
           }
-          clearResizeTimer(); clrPend();
-          const prevW = state.width, prevH = state.height;
-          if (hasCr) applySize(nextW, nextH); else layout(true);
-          if (state.width !== prevW || state.height !== prevH) wake(true);
+          clrT('resizeTimer'); clrPend();
+          syncDimsAndWake(hasCr ? nextW : 0, hasCr ? nextH : 0);
         });
         state.ro.observe(seatParent);
       }
@@ -810,30 +806,35 @@
       return convAura?.convView || (isValidConvView(preferredView) ? preferredView : null);
     }
 
-    function triggerStart(target = null) {
-      if (isDestroyed() || !isAuraEnabled()) return;
+    const ensureAura = (target) => {
       if (target) { const cv = resolveConvViewTarget(target); if (cv) preferredView = cv; }
       if (!convAura || (preferredView && convAura.convView !== preferredView)) sync();
-      if (!convAura) return;
+      return convAura;
+    };
+    const wakeNow = (a) => { a.sleepReason = ''; a.wake(true); };
+
+    function triggerStart(target = null) {
+      if (isDestroyed() || !isAuraEnabled()) return;
+      const a = ensureAura(target);
+      if (!a) return;
       const now = readNowMs();
-      detFW(convAura);
-      convAura.decisionHolding = convAura.unfocusedHold = false; convAura.sleepReason = '';
-      if (!convAura.runStartedAt) convAura.runStartedAt = now;
-      if (convAura.phase !== 'start' || now - convAura.phaseAt > 240) setPh(convAura, 'start', now);
-      convAura.wake(true);
+      detFW(a);
+      a.decisionHolding = a.unfocusedHold = false;
+      if (!a.runStartedAt) a.runStartedAt = now;
+      if (a.phase !== 'start' || now - a.phaseAt > 240) setPh(a, 'start', now);
+      wakeNow(a);
     }
 
     function triggerLiftoffEbb(now = readNowMs(), target = null) {
       pendingLiftAt = now;
-      if (target) { const cv = resolveConvViewTarget(target); if (cv) preferredView = cv; }
-      if (!convAura || (preferredView && convAura.convView !== preferredView)) sync();
+      const a = ensureAura(target);
       pendingLiftAt = 0;
-      if (convAura) { convAura.liftoffAt = now; convAura.sleepReason = ''; convAura.wake(true); }
+      if (a) { a.liftoffAt = now; wakeNow(a); }
     }
 
     function setAmbientIntensity(val) {
       overrideAmbient = val === null || val === undefined ? null : clamp01(val, 1);
-      if (convAura) { convAura.sleepReason = ''; convAura.wake(true); }
+      if (convAura) wakeNow(convAura);
     }
 
     function setSpectrumMode(mode) {
@@ -847,35 +848,32 @@
       if (patch.hasError === true) externalErrorPending = true;
       if (convAura) {
         const prev = convAura.phase, next = advancePhase(readNowMs());
-        if (next !== prev || externalErrorPending) { convAura.sleepReason = ''; convAura.wake(true); }
+        if (next !== prev || externalErrorPending) wakeNow(convAura);
       }
     }
 
     function triggerErrorHalted(now = readNowMs()) {
       externalErrorPending = true;
-      if (!convAura) sync();
-      if (convAura) { advancePhase(now); convAura.wake(true); }
+      const a = ensureAura();
+      if (a) { advancePhase(now); a.wake(true); }
     }
 
     function triggerLongTaskComplete(now = readNowMs()) {
-      if (!convAura) sync();
-      if (convAura) {
-        detFW(convAura);
-        convAura.wasRunning = convAura.decisionHolding = convAura.unfocusedHold = false;
-        convAura.runStartedAt = 0; convAura.sleepReason = '';
-        setPh(convAura, 'long-task-complete', now);
-        convAura.wake(true);
+      const a = ensureAura();
+      if (a) {
+        detFW(a);
+        a.wasRunning = a.decisionHolding = a.unfocusedHold = false;
+        a.runStartedAt = 0;
+        setPh(a, 'long-task-complete', now);
+        wakeNow(a);
       }
     }
 
-    function refreshTheme() { convAura?.refreshTheme?.(); }
-    function wake(immediate = false) { convAura?.wake?.(immediate); }
-    function getInstance() { return convAura; }
-
     return {
-      prime, sync, unmount, wake, setActiveView, getActiveView, triggerStart, triggerLiftoffEbb,
-      advancePhase, refreshTheme, setAmbientIntensity, setSpectrumMode, setSemanticState,
-      triggerErrorHalted, triggerLongTaskComplete, getInstance,
+      prime, sync, unmount, wake: (imm = false) => convAura?.wake?.(imm), setActiveView, getActiveView, triggerStart, triggerLiftoffEbb,
+      advancePhase, refreshTheme: () => convAura?.refreshTheme?.(), setAmbientIntensity, setSpectrumMode, setSemanticState,
+      triggerErrorHalted, triggerLongTaskComplete, getInstance: () => convAura,
+      getFsmState: () => (!convAura ? 'unmounted' : convAura.parked ? 'parked' : convAura.backingReleased ? 'reclaimed' : convAura.sleeping ? 'sleeping' : (convAura.phase || 'active')),
     };
   }
 

@@ -100,10 +100,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
   const createHomeStudioPanelController = (cfg) => {
     const { usageCore, storageUsageCacheKey = 'ag-prism:trajRollup.v1', waitTickMs = 120, getHomeLayout, getLang, uiText, getDisplayName, ensureHooks, canMountRealCanvas, setAttrIfChanged, runGuardedMut } = cfg;
     const scOpt = cfg.scopeKey || '', isHostDead = cfg.isDestroyed;
-    let disposed = false;
+    let disposed = false, usageLoading = false, usageHasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false;
     const isDestroyed = () => disposed || !!isHostDead?.(), usageRecords = new Map(), replacedGreetings = new Map(), stApi = getStoreApi();
     const isColdRec = (id, r) => (stApi ? stApi.isColdId(id, r) : !!r?._cold);
-    let usageLoading = false, usageHasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false;
     let lastUsageFetchAt = 0, lastQuotaFetchAt = 0, lastQuotaFailAt = 0, lastQuotaTabTriggerAt = 0, lastManualRefreshAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, quotaBindingSeq = 0, usageDataEpoch = 0, deferredUsageTimer = 0, heatTipRaf = 0;
     let liveQuotaSnap = null, quotaPending = null, cachedAggData = null, panelSeat = null, panelEl = null, panelBody = null, heatTipEl = null, shownHeatCell = null, pendingHeatCell = null, pendingHeatGrid = null;
     let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local';
@@ -207,7 +206,8 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       return latestWs;
     };
     const inCooldown = (at, ms, now = Date.now()) => at > 0 && now >= at && now - at < ms;
-    const hasUsableQuotas = (s) => Array.isArray(s?.groups) && s.groups.some((g) => g && (!usageCore?.quotaWindows || usageCore.quotaWindows(g).length > 0));
+    const validQuotaGrp = (g) => Boolean(g && (!usageCore?.quotaWindows || usageCore.quotaWindows(g).length > 0));
+    const hasUsableQuotas = (s) => Array.isArray(s?.groups) && s.groups.some(validQuotaGrp);
     const withTimeout = (fn, ms, onT) => new Promise((res) => {
       let s = 0, t = sT(() => { try { onT?.(); } catch {} d(null); }, ms), d = (v) => { if (!s) { s = 1; cT(t); res(v); } };
       Promise.resolve().then(fn).then((v) => d(v || null), () => d(null));
@@ -401,9 +401,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             await Promise.all(staleIds.slice(i, i + CONC).map(async ([id, sum, m]) => {
               const prev = usageRecords.get(id);
               if (!isFn(fn) || m.stepCount > 240) return deferRec(id, prev, sum);
-              let tId = null;
               try {
-                const res = await Promise.race([fn.call(h.svc, { cascadeId: id }), new Promise((_, rej) => { tId = sT(() => rej(new Error('timeout')), 2800); })]).finally(() => cT(tId));
+                const res = await withTimeout(() => fn.call(h.svc, { cascadeId: id }), 2800);
+                if (!res) throw 0;
                 applyRecord(id, sum, prev, usageCore.analyzeTrajectoryForUsage(res, sum, id), m);
               } catch { deferRec(id, prev, sum); }
             }));
@@ -482,11 +482,11 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       if (d?.head && (!st || st.textContent !== STUDIO_EXTRA_CSS)) runGuardedMut(() => { if (st) st.textContent = STUDIO_EXTRA_CSS; else { const s = mk('style', '', STUDIO_EXTRA_CSS, { 'data-ag-owned': '1' }); s.id = STUDIO_STYLE_ID; ap(d.head, s); } });
       const home = d?.querySelector('.agy-home');
       if (!home) { parkPanelSeat(); return null; }
-      const greeting = home.querySelector('[data-testid="home-greeting"]');
-      if (!greeting?.parentElement) return null;
+      const greeting = home.querySelector('[data-testid="home-greeting"]'), gp = greeting?.parentElement;
+      if (!gp) return null;
       if (!panelBody) { panelSeat = markNoTr(dv(HC + 'panel-seat', { 'data-ag-owned': '1' })); panelEl = mk('section', HC + 'panel'); panelBody = dv(HC + 'panel-body'); ap(panelSeat, panelEl); }
       if (panelBody.parentElement !== panelEl) ap(panelEl, panelBody);
-      if (!panelSeat.isConnected || panelSeat.parentElement !== greeting.parentElement || panelSeat.previousSibling !== greeting) greeting.parentElement.insertBefore(panelSeat, greeting.nextSibling);
+      if (!panelSeat.isConnected || panelSeat.parentElement !== gp || panelSeat.previousSibling !== greeting) gp.insertBefore(panelSeat, greeting.nextSibling);
       return panelBody;
     };
 
@@ -502,7 +502,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       });
       refreshBtn.disabled = !!quotaPending;
       ap(wrap, ap(dv(QC + 'toolbar'), sp('', ui.quotaPoolsTitle || 'Model Quota Pools Remaining'), refreshBtn));
-      const groups = (liveQuotaSnap?.groups || []).filter((g) => g && (!qWin || qWin(g).length > 0));
+      const groups = (liveQuotaSnap?.groups || []).filter(validQuotaGrp);
       if (!groups.length) return ap(panel, ap(wrap, dv(HC + 'models-empty', quotaPending ? ui.quotaLoading || 'Loading…' : ui.quotaEmptyHint || 'Waiting for live quota snapshot…')));
       const grid = dv(QC + 'grid'), qUsage = liveQuotaSnap?.usage?.quotaWindows, qFb = studioFb(lang);
       for (const grp of groups) {
@@ -551,7 +551,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       let focusSel = '';
       if (ae && panel.contains?.(ae)) for (const a of ['data-ag-scope-toggle', 'data-tab', 'data-range', 'data-ag-cs-ws-filter']) { const v = ae.getAttribute?.(a); if (v != null) { focusSel = a === 'data-ag-scope-toggle' ? `[${a}]` : `[${a}="${v}"]`; break; } }
 
-      const clrEl = (e) => { if (G.__agPrismSvgUtil) G.__agPrismSvgUtil.mount(e); else if (e.replaceChildren) e.replaceChildren(); else while (e.firstChild || e.children?.[0]) { const c = e.firstChild || e.children[0]; if (e.removeChild) e.removeChild(c); else { e.children.length = 0; break; } } };
+      const clrEl = (e) => { if (G.__agPrismSvgUtil) G.__agPrismSvgUtil.mount(e); else if (e.replaceChildren) e.replaceChildren(); else while (e.firstChild) e.removeChild(e.firstChild); };
       runGuardedMut(() => { clrEl(panel);
 
         const headLeft = dv(HC + 'head-left'), tabs = dv(HC + 'tabs');
@@ -564,7 +564,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
         }
         ap(headLeft, tabs);
         const scopeLabel = formatScopeBadge(curScope);
-        if (scopeLabel) { const badge = markNoTr(sp('ag-cs-home-scope-badge', scopeLabel, { 'data-scope': curScope, 'data-scope-kind': curScope.startsWith('ssh:') ? 'ssh' : 'remote' })); badge.title = scopeLabel; ap(headLeft, badge); }
+        if (scopeLabel) { const badge = markNoTr(sp(HC + 'scope-badge', scopeLabel, { 'data-scope': curScope, 'data-scope-kind': curScope.startsWith('ssh:') ? 'ssh' : 'remote' })); badge.title = scopeLabel; ap(headLeft, badge); }
 
         const scL = 'homeScopeAll,homeScopeActive,homeScopeActiveCount,homeScopeArchivedCount,homeLocalOnlyTag,homeLocalScopeNote'.split(',').map((k, i) => ui[k] || fb[11 + i]);
         const headRight = dv(HC + 'head-right');
@@ -692,12 +692,14 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const dispose = () => {
       if (disposed) return;
       flushUsageCacheNow();
-      disposed = true; unmountPanelSeat(); restoreGreetings(); usageRecords.clear();
+      disposed = true; usageLoading = false; unmountPanelSeat(); restoreGreetings(); usageRecords.clear();
       cachedAggData = null; clearQuota();
     };
 
+    const S_L = 'loading', S_I = 'idle';
+    const getFsmState = () => ({ life: disposed ? 'disposed' : 'active', usage: usageLoading ? S_L : S_I, quota: quotaPending ? S_L : liveQuotaSnap ? 'ok' : S_I });
     return {
-      scheduleUsageRollupRefresh, refreshUsageRollup, refreshLiveTelemetrySnapshot, syncGreeting, restoreGreetings, parkPanelSeat, unmountPanelSeat, renderHomePanel, flushUsageCacheNow, clearQuota, dispose,
+      scheduleUsageRollupRefresh, refreshUsageRollup, refreshLiveTelemetrySnapshot, syncGreeting, restoreGreetings, parkPanelSeat, unmountPanelSeat, renderHomePanel, flushUsageCacheNow, clearQuota, dispose, getFsmState,
       wasHero: () => wasHero, getScopeKey: () => curScope,
       getUsageRecordsCount: () => cacheStore?.n() ?? usageRecords.size,
       hasConnectedPanel: () => !!(panelEl && panelEl.isConnected),

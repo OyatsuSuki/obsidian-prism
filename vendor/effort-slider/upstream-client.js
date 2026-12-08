@@ -1034,7 +1034,17 @@ claudeCanvasEl.height = 28;
 var knobEl = _ce("div", "ces-knob", "knob", trackEl);
 _ce("div", "ces-knob-notch", null, knobEl);
 container.appendChild(rootEl);
-var destroyed = false, rafId = null, lastFrameMs = 0, claudeRafId = null, _clTm = null, _dLW = 0, claudeAnimStart = 0, claudeFlowTime = 0, claudeLastTs = 0, claudeIntensity = 0, claudeSpeed = 0, dragging = false, buttonDown = false, draftPct = null, draftIndex = null, snapIndex = null, detentIndex = -1, _lastCmtIdx = -1, lastPtrPct = null, lastPtrMs = 0, ptrSpeed = 0, motionState = null, tickNodes = [], _lastTicks = -1, _lastEng = -1, _lastSlow = -1, dragTrackRect = null, dragSnap = null, dragRafId = null, lastSnap = null, _lastShownIdx = -1, _lastFillCss = "", _lastFillBg = "", _knobTf = false;
+var SLIDER_STATES = Object.freeze({ IDLE: "IDLE", DRAGGING: "DRAGGING", SNAPPING: "SNAPPING", DISPOSED: "DISPOSED" });
+var destroyed = false, slideFsm = SLIDER_STATES.IDLE, rafId = null, lastFrameMs = 0, claudeRafId = null, _clTm = null, _dLW = 0, claudeAnimStart = 0, claudeFlowTime = 0, claudeLastTs = 0, claudeIntensity = 0, claudeSpeed = 0, dragging = false, buttonDown = false, draftPct = null, draftIndex = null, snapIndex = null, detentIndex = -1, _lastCmtIdx = -1, lastPtrPct = null, lastPtrMs = 0, ptrSpeed = 0, motionState = null, tickNodes = [], _lastTicks = -1, _lastEng = -1, _lastSlow = -1, dragTrackRect = null, dragSnap = null, dragRafId = null, lastSnap = null, _lastShownIdx = -1, _lastFillCss = "", _lastFillBg = "", _knobTf = false;
+function setSlideFsm(next) {
+if (slideFsm === SLIDER_STATES.DISPOSED) return slideFsm;
+slideFsm = next;
+destroyed = next === SLIDER_STATES.DISPOSED;
+dragging = next === SLIDER_STATES.DRAGGING;
+_sa(rootEl, "data-fsm-state", next.toLowerCase());
+return slideFsm;
+}
+_sa(rootEl, "data-fsm-state", "idle");
 var _rAF = function (f) { return win && win.requestAnimationFrame ? win.requestAnimationFrame(f) : null; };
 var _cAF = function (id) { if (id !== null && win && win.cancelAnimationFrame) win.cancelAnimationFrame(id); };
 var _st = function (f, ms) { return (win && win.setTimeout || setTimeout)(f, ms); }, _ct = function (id) { if (id) (win && win.clearTimeout || clearTimeout)(id); };
@@ -1290,7 +1300,7 @@ applyVisualPct(snap, m.x, currentShownIndex(snap));
 if (!motionSettled(m, params)) startFrames();
 else {
 m.x = clamp01(m.target); m.v = m.a = 0;
-if (!dragging) snapIndex = null;
+if (!dragging) { snapIndex = null; setSlideFsm(SLIDER_STATES.IDLE); }
 applyVisualPct(snap, m.x, currentShownIndex(snap));
 }
 }
@@ -1375,9 +1385,11 @@ var m = ensureMotion(snap), tgt = pctFromIndex(idx, snap.count);
 m.target = tgt;
 if (imm) {
 m.x = tgt; m.v = m.a = 0; snapIndex = null; stopFrames();
+if (!dragging) setSlideFsm(SLIDER_STATES.IDLE);
 applyVisualPct(snap, m.x, idx);
 } else {
 if (typeof startX === "number") { m.x = startX; m.v = m.a = 0; }
+if (!dragging) setSlideFsm(SLIDER_STATES.SNAPPING);
 applyVisualPct(snap, m.x, idx);
 startFrames();
 }
@@ -1395,7 +1407,8 @@ var mode = motionMode(win, null, doc), finalIndex;
 if (mode === "fast") finalIndex = detentTargetIndex(detentIndex >= 0 && detentIndex < snap.count ? detentIndex : snap.officialIndex, ptrPct, snap.count);
 else if (mode === "quick") finalIndex = indexFromPct(ptrPct, snap.count);
 else finalIndex = releaseIndexFor(ptrPct, ptrSpeed, lastPtrMs > 0 ? Math.max(0, (nowMs() - lastPtrMs) / 1000) : 1, snap.count);
-dragging = buttonDown = false;
+buttonDown = false;
+setSlideFsm(mode === "quick" ? SLIDER_STATES.IDLE : SLIDER_STATES.SNAPPING);
 rootEl.removeAttribute?.("data-ces-dragging");
 dragTrackRect = dragSnap = draftPct = draftIndex = lastPtrPct = null;
 _dLW = 0;
@@ -1407,12 +1420,13 @@ _settle(readSeatSnapshot(), finalIndex, mode === "quick", ptrPct);
 }
 function swallowEvent(ev) { if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation(); }
 function onPointerDown(ev) {
-if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+if (destroyed || (ev && typeof ev.button === "number" && ev.button !== 0)) return;
 var snap = readSeatSnapshot();
 if (snap.locked || snap.count <= 1) return;
 swallowEvent(ev);
 if (typeof ev.preventDefault === "function") ev.preventDefault();
-dragging = buttonDown = true;
+buttonDown = true;
+setSlideFsm(SLIDER_STATES.DRAGGING);
 _sa(rootEl, "data-ces-dragging", "1");
 dragSnap = snap;
 dragTrackRect = trackEl.getBoundingClientRect ? trackEl.getBoundingClientRect() : null;
@@ -1442,6 +1456,7 @@ buttonDown = false;
 endDrag();
 }
 function onKeyDown(ev) {
+if (destroyed) return;
 var snap = readSeatSnapshot();
 if (snap.locked || snap.count <= 1) return;
 var key = ev && ev.key, curIdx = currentShownIndex(snap), nextIdx = null;
@@ -1487,7 +1502,7 @@ initMotion.target = initMotion.x;
 applyVisualPct(initSnap, initMotion.x, initSnap.officialIndex);
 return {
 unmount: function () {
-destroyed = true;
+setSlideFsm(SLIDER_STATES.DISPOSED);
 rootEl.removeAttribute?.("data-ces-dragging");
 stopFrames();
 _cancelDragRaf();
@@ -1515,7 +1530,8 @@ container.removeChild(rootEl);
 },
 refresh: function () {
 syncFromExternal();
-}
+},
+getFsmState: function () { return slideFsm; }
 };
 }
 function installMenuObserver(options) {

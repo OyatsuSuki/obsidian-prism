@@ -26,12 +26,13 @@ const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
 function createStudioChannelBuilders({ rootDir, readConfig, bundleCache }) {
   function readCompiledWallpaperAssets(opts = null) {
+    const fsmPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-fsm.js');
     const clientPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-client.js');
     const settingsUiPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-settings-ui.js');
-    if (!fs.existsSync(clientPath) || !fs.existsSync(settingsUiPath)) {
+    if (!fs.existsSync(fsmPath) || !fs.existsSync(clientPath) || !fs.existsSync(settingsUiPath)) {
       return { sig: '', minClient: '', minSettingsUi: '', codeHash: '' };
     }
-    const sig = `${getFileSig(clientPath)}|${getFileSig(settingsUiPath)}`;
+    const sig = `${getFileSig(fsmPath)}|${getFileSig(clientPath)}|${getFileSig(settingsUiPath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('wallpaper');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
@@ -41,12 +42,14 @@ function createStudioChannelBuilders({ rootDir, readConfig, bundleCache }) {
       channelName: 'wallpaper',
       sig,
       fileEntries: [
+        { rel: 'vendor/wallpaper/wallpaper-fsm.js', fullPath: fsmPath },
         { rel: 'vendor/wallpaper/wallpaper-client.js', fullPath: clientPath },
         { rel: 'vendor/wallpaper/wallpaper-settings-ui.js', fullPath: settingsUiPath },
       ],
       opts,
       compileFn: () => {
-        const minClient = minifySingleSource(fs.readFileSync(clientPath, 'utf8'), { allowMemberProps: false });
+        const minFsm = minifySingleSource(fs.readFileSync(fsmPath, 'utf8'), { allowMemberProps: false });
+        const minClient = `${minFsm}\n${minifySingleSource(fs.readFileSync(clientPath, 'utf8'), { allowMemberProps: false })}`;
         const minSettingsUi = minifySingleSource(fs.readFileSync(settingsUiPath, 'utf8'), { allowMemberProps: false });
         const codeHash = computeHash(`${minClient}\n${minSettingsUi}`);
         return { minClient, minSettingsUi, codeHash };

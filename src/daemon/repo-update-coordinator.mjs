@@ -7,6 +7,15 @@ import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { copyUpdatedRuntimeFromRepo } from '../platform/repo-sync.cjs';
 import { PKG_VERSION } from './constants.mjs';
 import { execGit, sanitizeGitRemoteUrl } from './fs-atomic.mjs';
+import {
+  REPO_UPDATE_STATES,
+  bumpRepoCheckGen,
+  classifyUpdateOutcome,
+  ensureRepoUpdateFsm,
+  getRepoUpdateFsmSnapshot,
+  transitionRepoUpdateFsm,
+} from './repo-update-fsm.mjs';
+export { REPO_UPDATE_STATES, getRepoUpdateFsmSnapshot };
 
 export function resolveGitRepoDir(upd) {
   const candidates = [];
@@ -182,6 +191,7 @@ function getChannelIdsSig(cdpMod) {
 export async function executeGitPullHotReload(upd, gitState, actionName = 'pull') {
   const { repoDir, repoPath, branch, remoteBranch, commit: prevCommit, dirty, remoteName, remoteUrl, netGitCfg } = gitState;
   const cdp = upd.getCdp();
+  transitionRepoUpdateFsm(upd, REPO_UPDATE_STATES.PULLING, `git-${actionName}`);
   try {
     const prevFullSha = await execGit(['rev-parse', 'HEAD'], repoDir, 5000).catch(() => '');
     const pullBranch = remoteBranch && remoteBranch !== 'HEAD' ? remoteBranch : branch;
@@ -245,9 +255,17 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
       daemonRestartScheduled = Boolean(restartRes?.scheduled);
     }
 
+    const finalFsmState = daemonRestartScheduled
+      ? REPO_UPDATE_STATES.RESTART_SCHEDULED
+      : hotReloaded
+        ? REPO_UPDATE_STATES.HOT_RELOADED
+        : REPO_UPDATE_STATES.UP_TO_DATE;
+    transitionRepoUpdateFsm(upd, finalFsmState, updated ? 'git-updated' : 'git-up-to-date');
+
     return {
       ok: true,
       action: actionName,
+      fsmState: finalFsmState,
       isGitRepo: true,
       repoPath,
       branch,
@@ -275,9 +293,11 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
     };
   } catch (err) {
     const safeErr = sanitizeSecretText(err?.message || 'git pull --ff-only failed');
+    transitionRepoUpdateFsm(upd, REPO_UPDATE_STATES.ERROR, 'git-pull-failed');
     return {
       ok: false,
       action: actionName,
+      fsmState: REPO_UPDATE_STATES.ERROR,
       isGitRepo: true,
       repoPath,
       branch,
@@ -383,6 +403,7 @@ export function buildCombinedUpdateStatus(
     behind: Number(gitState?.behind || 0),
     branch: gitState?.branch || 'standalone',
     commit: gitState?.commit || currentVersion,
+    fsmState: ensureRepoUpdateFsm(upd).state,
   };
 }
 
@@ -408,6 +429,11 @@ export async function runUpdateCheck(upd, { force = false, manual = false, allow
   if (upd._updateCheckInFlight && !channelChanged && upd._updateCheckInFlightChannel === activeChannel) {
     return upd._updateCheckInFlight;
   }
+  const runGen = bumpRepoCheckGen(upd, activeChannel);
+  transitionRepoUpdateFsm(upd, REPO_UPDATE_STATES.CHECKING, manual ? 'manual-check' : 'auto-check', {
+    channel: activeChannel,
+    checkGen: runGen,
+  });
   const run = async () => {
     try {
       const gitState = await upd.inspectGitRepoState({ fetchRemote: true });
@@ -425,6 +451,14 @@ export async function runUpdateCheck(upd, { force = false, manual = false, allow
           ok: false,
           lastError: String(err?.message || err || 'check_failed'),
         };
+      }
+      const outcomeState = classifyUpdateOutcome({
+        gitState,
+        hasUpdate: Boolean((gitState?.hasRemote && gitState.behind > 0) || relState?.hasUpdate),
+        lastError: relState?.lastError || relState?.error || null,
+      });
+      if (ensureRepoUpdateFsm(upd).checkGen === runGen) {
+        transitionRepoUpdateFsm(upd, outcomeState, 'check-settled', { channel: activeChannel });
       }
       const combined = buildCombinedUpdateStatus(upd, {
         relState,
@@ -641,7 +675,8 @@ export async function executeRepoAction(upd, rawInput = {}, secondArg = undefine
       : syncUpdateServiceChannel(upd);
     const gitState = await upd.inspectGitRepoState({ fetchRemote: false });
     if (gitState.blockedUnc) {
-      return { ok: false, action: 'apply-update', error: 'Remote UNC Git paths are blocked' };
+      transitionRepoUpdateFsm(upd, REPO_UPDATE_STATES.BLOCKED_UNC, 'apply-blocked-unc', { channel });
+      return { ok: false, action: 'apply-update', fsmState: REPO_UPDATE_STATES.BLOCKED_UNC, error: 'Remote UNC Git paths are blocked' };
     }
     if (gitState.hasRemote) {
       const pullRes = await executeGitPullHotReload(upd, gitState, 'apply-update');
@@ -691,9 +726,11 @@ export async function executeRepoAction(upd, rawInput = {}, secondArg = undefine
     };
   }
   if (gitState.blockedUnc) {
+    transitionRepoUpdateFsm(upd, REPO_UPDATE_STATES.BLOCKED_UNC, `${action}-blocked-unc`);
     return {
       ok: false,
       action,
+      fsmState: REPO_UPDATE_STATES.BLOCKED_UNC,
       isGitRepo: true,
       repoPath: gitState.repoPath,
       branch: gitState.branch,

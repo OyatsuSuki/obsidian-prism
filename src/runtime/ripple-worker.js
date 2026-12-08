@@ -136,9 +136,10 @@
     if (!pCache.ok) { if (pCache.retryable && isF(o.onProbeReady)) schedRetry(ro, o.onProbeReady); return false; }
     return true;
   }
+  const CH_NAMES = 'boot,ready,failed,lost,disposed'.split(','), GL_NAMES = 'active,sleeping,paused,dead'.split(',');
   function mkChan(ref, o, hk) {
     const iMs = M.max(20, Number(o.initTimeoutMs) || INIT_TIMEOUT_MS);
-    let w = null, url = '', tm = 0, ready = false, failed = false, disposed = false, contextLost = false, notified = false, postMessageCount = 0;
+    let w = null, url = '', tm = 0, st = 0, postMessageCount = 0; // 0:boot 1:ready 2:failed 3:lost 4:disposed
     const drop = () => {
       if (tm) { clearTimeout(tm); tm = 0; }
       if (w) { try { w.onmessage = w.onerror = null; w.terminate(); } catch {} w = null; }
@@ -146,13 +147,14 @@
       active.delete(ref);
     };
     const fail = (rsn, err) => {
-      if (failed || disposed) return;
-      failed = true; ready = false; if (rsn === 'contextlost') contextLost = true;
+      if (st > 1) return;
+      st = rsn === 'contextlost' ? 3 : 2;
       fallbacks += 1; drop(); hk.onFail?.(rsn);
-      if (!notified) { notified = true; try { o.onFallback?.(rsn, err); } catch {} if (rsn === 'contextlost') try { o.onContextLost?.({ reason: rsn, fromWorker: true }); } catch {} }
+      try { o.onFallback?.(rsn, err); } catch {}
+      if (st === 3) try { o.onContextLost?.({ reason: rsn, fromWorker: true }); } catch {}
     };
     const post = (m, xf) => {
-      if (!w || disposed || failed) return false;
+      if (!w || st > 1) return false;
       try { xf ? w.postMessage(m, xf) : w.postMessage(m); postMessageCount += 1; return true; }
       catch (e) { fail('post-error', e); return false; }
     };
@@ -161,19 +163,28 @@
         const off = cv.transferControlToOffscreen(), cr = mkBlobW(RENDER_WORKER_SRC);
         w = cr.worker; url = cr.url; active.add(ref);
         w.onmessage = (e) => {
-          const d = e?.data; if (!d || disposed || failed) return;
-          if (d.type === 'ready') { if (tm) { clearTimeout(tm); tm = 0; } ready = true; hk.onReady?.(); }
+          const d = e?.data; if (!d || st > 1) return;
+          if (d.type === 'ready') { if (tm) { clearTimeout(tm); tm = 0; } st = 1; hk.onReady?.(); }
           else if (d.type === 'slept') hk.onSlept?.();
           else if (d.type === 'contextlost' || d.type === 'error') fail(d.type === 'contextlost' ? 'contextlost' : d.reason || 'worker-error');
         };
         w.onerror = (e) => fail('worker-onerror', e);
-        tm = setTimeout(() => { if (!ready && !disposed && !failed) fail('init-timeout'); }, iMs);
+        tm = setTimeout(() => { if (!st) fail('init-timeout'); }, iMs);
         post({ ...msg, canvas: off }, [off]);
         return true;
       } catch (e) { fail('transfer-or-construct-error', e); return false; }
     };
-    const dispose = () => { if (disposed) return; disposed = true; if (w && !failed) try { w.postMessage({ type: 'dispose' }); } catch {} drop(); };
-    return { start, post, dispose, state: () => ({ ready, failed, disposed, contextLost, postMessageCount }) };
+    const dispose = () => {
+      if (st === 4) return;
+      const live = w && st < 2;
+      st = 4;
+      if (live) try { w.postMessage({ type: 'dispose' }); } catch {}
+      drop();
+    };
+    return {
+      start, post, dispose, dead: () => st > 1, ok: () => st === 1,
+      state: () => ({ fsmState: CH_NAMES[st], ready: st === 1, failed: st === 2 || st === 3, disposed: st === 4, contextLost: st === 3, postMessageCount }),
+    };
   }
 
   function mountGlowWorker(cv, o = {}) {
@@ -182,41 +193,40 @@
     const fs = ws?.glowFs || core?.HORIZON_FRAGMENT_SHADER || core?.GLOW_FRAG_SHADER, vs = ws?.glowVs || core?.GLOW_VERT_SHADER;
     if (!fs || !vs || !isF(core?.mountBrandHorizonGlow) || !checkProbe(o)) return null;
     const doc = cv.ownerDocument || getDoc(o.doc), iMs = M.max(200, Number(o.idleTimeoutMs) || IDLE_SLEEP_MS);
-    let paused = false, sleeping = false, pR = null, pD = null, cW = M.max(0, Number(o.width ?? 0)), cH = M.max(0, Number(o.height ?? 0));
+    let gs = 0, pR = null, pD = null, cW = M.max(0, Number(o.width ?? 0)), cH = M.max(0, Number(o.height ?? 0)); // 0:active 1:sleeping 2:paused 3:dead
     let dpr = cl(o.dpr || 1, 0.5, 2), pw = cW > 0 ? M.max(1, M.round(cW * dpr)) : 0, ph = cH > 0 ? M.max(1, M.round(cH * dpr)) : 0;
     const ext = { mode: 'worker-webgl2' };
     const ch = mkChan(ext, o, {
-      onFail: () => { sleeping = paused = true; },
-      onSlept: () => { sleeping = true; },
-      onReady: () => { if (pR) { ch.post(pR); pR = null; } if (pD && !paused) { ch.post(pD); pD = null; } if (paused) ch.post({ type: 'sleep' }); },
+      onFail: () => { gs = 3; },
+      onSlept: () => { if (!gs) gs = 1; },
+      onReady: () => { if (pR) { ch.post(pR); pR = null; } if (pD && gs < 2) { ch.post(pD); pD = null; } if (gs === 2) ch.post({ type: 'sleep' }); },
     });
-    const ok = () => { const s = ch.state(); return s.ready && !s.disposed && !s.failed; };
-    const setPaused = (flag) => { const s = ch.state(); if (s.disposed || s.failed) return; if (flag) { if (!paused) { paused = sleeping = true; if (s.ready) ch.post({ type: 'sleep' }); } } else paused = false; };
+    const setPaused = (flag) => { if (ch.dead()) return; if (flag) { if (gs !== 2) { gs = 2; if (ch.ok()) ch.post({ type: 'sleep' }); } } else if (gs === 2) gs = 1; };
     Object.assign(ext, {
-      isContextLost: () => { const s = ch.state(); return s.contextLost || s.failed; },
-      isSleeping: () => sleeping || paused, getBufferSize: () => ({ width: pw, height: ph, dpr }),
-      canDraw: () => { const s = ch.state(); if (isHostPaused(doc)) { setPaused(true); return false; } return !s.disposed && !s.failed && pw > 0 && ph > 0; },
+      isContextLost: () => ch.state().failed,
+      isSleeping: () => gs > 0, getBufferSize: () => ({ width: pw, height: ph, dpr }),
+      canDraw: () => { if (isHostPaused(doc)) { setPaused(true); return false; } return !ch.dead() && pw > 0 && ph > 0; },
       resize(nw, nh, nd) {
         const npw = nw > 0 ? M.max(1, M.round(nw * nd)) : 0, nph = nh > 0 ? M.max(1, M.round(nh * nd)) : 0;
         if (nw === cW && nh === cH && nd === dpr && npw === pw && nph === ph) return false;
         cW = nw; cH = nh; dpr = nd; pw = npw; ph = nph;
         const m = { type: 'resize', pw, ph, dpr, syncDraw: true };
-        if (ok()) ch.post(m); else pR = m;
+        if (ch.ok()) ch.post(m); else pR = m;
         return true;
       },
-      clear() { sleeping = paused = true; if (ok()) ch.post({ type: 'clear' }); },
-      releaseBackingStore() { pw = ph = 0; sleeping = paused = true; pR = pD = null; if (ok()) ch.post({ type: 'release' }); },
+      clear() { gs = 2; if (ch.ok()) ch.post({ type: 'clear' }); },
+      releaseBackingStore() { pw = ph = 0; gs = 2; pR = pD = null; if (ch.ok()) ch.post({ type: 'release' }); },
       draw(_w, _h, _d, timeSec, dark, intensity, presence, reach, prism, surge, speed, spec, sem, meta) {
-        sleeping = Boolean(meta?.still); if (!sleeping) paused = false;
+        const still = Boolean(meta?.still); gs = still ? 1 : 0;
         const hu = core.computeHorizonUniforms?.(Boolean(dark), presence, prism, surge, speed, spec, sem, meta?.mist ? 1 : 0) || null;
-        const m = { type: 'draw', dark: Boolean(dark), intensity, presence, reach, prism, surge, speed, spec, sem, hu, timeSec, still: sleeping, anim: Boolean(!sleeping && o.workerAutoLoop === true), continuous: Boolean(meta?.continuous), maxFps: getPerfProfile(doc).maxFps };
-        if (ch.state().ready) ch.post(m); else pD = m;
+        const m = { type: 'draw', dark: Boolean(dark), intensity, presence, reach, prism, surge, speed, spec, sem, hu, timeSec, still, anim: Boolean(!still && o.workerAutoLoop === true), continuous: Boolean(meta?.continuous), maxFps: getPerfProfile(doc).maxFps };
+        if (ch.ok()) ch.post(m); else pD = m;
       },
-      dispose() { sleeping = paused = true; ch.dispose(); },
+      dispose() { gs = 3; ch.dispose(); },
     });
     if (!ch.start(cv, { type: 'init', mode: 'glow', vs, fs, pw, ph, dpr, idleTimeoutMs: iMs, maxFps: getPerfProfile(doc).maxFps })) return null;
     const sess = core.mountBrandHorizonGlow(cv, { ...o, externalRenderer: ext });
-    sess.setPaused = setPaused; sess.getStats = () => ({ ...ch.state(), paused, sleeping });
+    sess.setPaused = setPaused; sess.getStats = () => ({ ...ch.state(), glowState: GL_NAMES[gs], paused: gs > 1, sleeping: gs > 0 });
     return sess;
   }
 
@@ -263,22 +273,22 @@
     const ext = { mode: 'worker-webgl2', gpuIdleMod: true, data };
     const ch = mkChan(ext, o, { onReady: () => { if (pR) { ch.post(pR); pR = null; } if (pD) { const b = pD.cellsBuf; ch.post(pD, b ? [b] : undefined); pD = null; } } });
     Object.assign(ext, {
-      isContextLost: () => { const s = ch.state(); return s.contextLost || s.failed; },
+      isContextLost: () => ch.state().failed,
       getBufferSize: () => ({ width: pw, height: ph, dpr }),
-      releaseBackingStore() { pw = ph = 0; pR = pD = null; if (ch.state().ready) ch.post({ type: 'release' }); },
+      releaseBackingStore() { pw = ph = 0; pR = pD = null; if (ch.ok()) ch.post({ type: 'release' }); },
       resize(nc, nr, nd) {
-        const s = ch.state(); if (s.disposed || s.failed || nc <= 0 || nr <= 0) return false;
+        if (ch.dead() || nc <= 0 || nr <= 0) return false;
         cN = nc; rN = nr; if (nd > 0) dpr = cl(nd, 0.5, 2);
         pw = M.round(cN * R.cellWidth * dpr); ph = M.round(rN * R.cellHeight * dpr);
         data = ext.data = new Uint8Array(cN * rN * 4);
         const m = { type: 'resize', cols: cN, rows: rN, pw, ph, dpr };
-        if (s.ready) ch.post(m); else pR = m;
+        if (ch.ok()) ch.post(m); else pR = m;
         return true;
       },
       draw(pal, d, upload) {
-        const s = ch.state(); if (s.disposed || s.failed || pw <= 0 || ph <= 0) return;
+        if (ch.dead() || pw <= 0 || ph <= 0) return;
         const buf = upload !== false ? data.slice().buffer : null, m = { type: 'draw', params: core.packFieldDrawParams(pal, d > 0 ? d : dpr), cellsBuf: buf };
-        if (s.ready) ch.post(m, buf ? [buf] : undefined); else pD = m;
+        if (ch.ok()) ch.post(m, buf ? [buf] : undefined); else pD = m;
       },
       dispose() { ch.dispose(); },
     });

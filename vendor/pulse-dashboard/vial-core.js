@@ -39,6 +39,23 @@
     return prog;
   }
 
+  const VIAL_STATES = Object.freeze({
+    INIT: 'INIT',
+    WEBGL_ACTIVE: 'WEBGL_ACTIVE',
+    WEBGL_SETTLED: 'WEBGL_SETTLED',
+    CONTEXT_LOST: 'CONTEXT_LOST',
+    FALLBACK_2D: 'FALLBACK_2D',
+    DISPOSED: 'DISPOSED',
+  });
+  const VIAL_TRANSITIONS = Object.freeze({
+    INIT: Object.freeze(['WEBGL_ACTIVE', 'FALLBACK_2D', 'DISPOSED']),
+    WEBGL_ACTIVE: Object.freeze(['WEBGL_SETTLED', 'CONTEXT_LOST', 'FALLBACK_2D', 'DISPOSED']),
+    WEBGL_SETTLED: Object.freeze(['WEBGL_ACTIVE', 'CONTEXT_LOST', 'FALLBACK_2D', 'DISPOSED']),
+    CONTEXT_LOST: Object.freeze(['FALLBACK_2D', 'WEBGL_ACTIVE', 'DISPOSED']),
+    FALLBACK_2D: Object.freeze(['WEBGL_ACTIVE', 'DISPOSED']),
+    DISPOSED: Object.freeze([]),
+  });
+
   /**
    * 挂载 1:1 物理反重力 512K 光学水试管渲染器到指定 <canvas>
    */
@@ -46,6 +63,15 @@
     const cssW = 96;
     const cssH = 220;
     const reduceMotion = Boolean(options.reduceMotion);
+    let fsmState = VIAL_STATES.INIT, fsmPrev = VIAL_STATES.INIT, fsmReason = 'init', fsmUpdatedAt = 0;
+    const transitionVial = (next, reason = '') => {
+      if (fsmState === next) { fsmReason = reason || fsmReason; return true; }
+      const allowed = VIAL_TRANSITIONS[fsmState];
+      if (!allowed || !allowed.includes(next)) return false;
+      fsmPrev = fsmState; fsmState = next; fsmReason = String(reason || ''); fsmUpdatedAt = Date.now();
+      return true;
+    };
+    const isDisposed = () => fsmState === VIAL_STATES.DISPOSED;
     let ctx2d = null;
     let manualFill = clampFillVal(options.fill ?? 0.46);
     let useManualFill = false;
@@ -195,19 +221,22 @@
     };
 
     const onGlLost = (ev) => {
+      if (isDisposed()) return;
       if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
       glContextLost = true; glState = null; dirtyRender = true; lastScaleSig = '';
-      ensure2dFallback();
+      transitionVial(VIAL_STATES.CONTEXT_LOST, 'webglcontextlost');
+      if (ensure2dFallback()) transitionVial(VIAL_STATES.FALLBACK_2D, 'contextlost-2d');
       if (typeof options.onWake === 'function') { try { options.onWake(); } catch {} }
     };
 
     const onGlRestored = () => {
-      if (!glCanvas) return;
+      if (isDisposed() || !glCanvas) return;
       try {
         const gl = glCanvas.getContext('webgl2', glOpts());
         if (gl) {
           restoreGlCanvas();
           glState = buildGlState(gl); glContextLost = false; dirtyRender = true; lastScaleSig = '';
+          transitionVial(VIAL_STATES.WEBGL_ACTIVE, 'webglcontextrestored');
           if (typeof options.onWake === 'function') { try { options.onWake(); } catch {} }
         }
       } catch { glState = null; }
@@ -218,6 +247,7 @@
         const gl = canvas.getContext('webgl2', glOpts());
         if (gl) {
           glState = buildGlState(gl);
+          transitionVial(VIAL_STATES.WEBGL_ACTIVE, 'webgl2-ready');
           if (typeof canvas.addEventListener === 'function') {
             canvas.addEventListener('webglcontextlost', onGlLost);
             canvas.addEventListener('webglcontextrestored', onGlRestored);
@@ -232,10 +262,13 @@
         if (typeof console !== 'undefined') console.warn('[vial-core] WebGL2 不可用，降级 2D：', err && err.message);
         glState = null;
       }
-      if (!glState) ensure2dFallback();
+      if (!glState) {
+        ensure2dFallback();
+        transitionVial(VIAL_STATES.FALLBACK_2D, 'webgl2-unavailable');
+      }
     }
 
-    const getRendererMode = () => (glState && !glContextLost ? 'webgl2' : '2d');
+    const getRendererMode = () => (glState && !glContextLost && fsmState !== VIAL_STATES.DISPOSED ? 'webgl2' : '2d');
     let lastPointer = null;
     let elapsedTime = 0;
     let settleClock = 0;
@@ -255,7 +288,9 @@
       `${st.isDark ? 1 : 0}|${st.lightPreset}|${st.camp}|${st.critical ? 1 : 0}|${st.hoveredSlice}|${st.maxTokens}|${st.fill.toFixed(4)}|${st.accentTone}`;
 
     const notifyWake = () => {
+      if (isDisposed()) return;
       dirtyRender = true;
+      if (fsmState === VIAL_STATES.WEBGL_SETTLED) transitionVial(VIAL_STATES.WEBGL_ACTIVE, 'wake');
       if (typeof options.onWake === 'function') {
         try {
           options.onWake();
@@ -319,7 +354,7 @@
     const drawFallback2D = createFallback2DRenderer(phys, snapBuf);
 
     const stepInternal = (dtSec, isInitBoot) => {
-      if (!glState && !ctx2d) return;
+      if (isDisposed() || (!glState && !ctx2d)) return;
       const dt = Math.max(0.001, Math.min(MAX_FRAME_DT, Number(dtSec || 0.016)));
       const st = resolveEffectiveState();
       phys.setStreaming(Boolean(st.streaming));
@@ -354,7 +389,8 @@
         glContextLost = true;
         glState = null;
         lastScaleSig = '';
-        ensure2dFallback();
+        transitionVial(VIAL_STATES.CONTEXT_LOST, 'gl-context-lost');
+        if (ensure2dFallback()) transitionVial(VIAL_STATES.FALLBACK_2D, 'contextlost-2d');
       }
 
       if (glAlive && glState) {
@@ -447,41 +483,55 @@
     const step = (dtSec) => stepInternal(dtSec, false);
 
     const isSettled = () => {
+      if (isDisposed()) return true;
       if (dirtyRender) return false;
       const st = resolveEffectiveState();
       if (buildVisualSig(st) !== renderedSig) return false;
-      if (reduceMotion) return true;
+      if (reduceMotion) {
+        if (fsmState === VIAL_STATES.WEBGL_ACTIVE) transitionVial(VIAL_STATES.WEBGL_SETTLED, 'reduced-motion');
+        return true;
+      }
       if (st.streaming) return false;
       if (settleClock < SETTLE_MIN_AGE_SEC) return false;
       const snap = phys.readSnapshotInto(snapBuf);
       if (Math.abs(st.fill - snap.fill) >= 0.001) return false;
-      return phys.isSettled();
+      const settled = phys.isSettled();
+      if (settled && fsmState === VIAL_STATES.WEBGL_ACTIVE) transitionVial(VIAL_STATES.WEBGL_SETTLED, 'settled');
+      return settled;
     };
+
+    const getFsmState = () => ({ state: fsmState, prev: fsmPrev, reason: fsmReason, updatedAt: fsmUpdatedAt });
 
     stepInternal(0.016, true);
 
     return {
       step,
       isSettled,
+      getFsmState,
       setLevel(nextFill) {
+        if (isDisposed()) return;
         manualFill = clampFillVal(nextFill);
         useManualFill = true;
         phys.setTargetFill(manualFill);
         notifyWake();
       },
       agitate(strength = 1.6) {
+        if (isDisposed()) return;
         phys.injectSlosh(strength);
         notifyWake();
       },
       impulse(strength = 1.6) {
+        if (isDisposed()) return;
         phys.injectSlosh(strength);
         notifyWake();
       },
       tilt(angleOrImpulse = 0.18) {
+        if (isDisposed()) return;
         phys.injectTilt(angleOrImpulse);
         notifyWake();
       },
       setTheme(isDark) {
+        if (isDisposed()) return;
         manualDark = Boolean(isDark);
         notifyWake();
       },
@@ -489,13 +539,16 @@
         notifyWake();
       },
       spawnDroplet() {
+        if (isDisposed()) return;
         phys.spawnDropletNow();
         notifyWake();
       },
       getDebugState() {
         return {
           rendererMode: getRendererMode(),
-          zeroCopy: Boolean(glState && !glContextLost),
+          fsmState,
+          fsmReason,
+          zeroCopy: Boolean(glState && !glContextLost && !isDisposed()),
           singleCanvas: true,
           settled: isSettled(),
           settleClock: Number(settleClock.toFixed(3)),
@@ -503,6 +556,8 @@
         };
       },
       dispose() {
+        if (isDisposed()) return;
+        transitionVial(VIAL_STATES.DISPOSED, 'dispose');
         if (ptrToggle) {
           ptrToggle(canvas, false);
           if (glCanvas && glCanvas !== canvas) ptrToggle(glCanvas, false);
@@ -541,6 +596,8 @@
     RC_OUT,
     RC_IN,
     SETTLE_MIN_AGE_SEC,
+    VIAL_STATES,
+    VIAL_TRANSITIONS,
     createWaterVialPhysics,
     mountPhysicalWaterVial,
   };

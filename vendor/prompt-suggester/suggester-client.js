@@ -25,17 +25,6 @@
     '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="agent-loading"], [data-testid="thinking-collapsible-trigger"][data-op-thought-state="streaming"]';
 
   // 浮层与阻断式交互面板选择器（严格排除模型菜单、全能菜单、对话框与设置面板）
-  const BLOCKING_UI_SEL = [
-    '[data-testid="interaction-takeover-card"]',
-    '[data-testid="slash-command-menu"]',
-    '[id^="typeahead-item-"][role="option"]',
-    'html[data-ag-cs-model-menu]',
-    '[data-testid="model-selector-panel"]',
-    '.ag-omni-menu',
-    '[role="dialog"]',
-    '#ag-cs-settings-sec',
-  ].join(', ');
-
   const BLOCKING_CONTAINER_SEL = [
     '[data-testid="model-selector-panel"]',
     '.ag-omni-menu',
@@ -44,6 +33,7 @@
     '[data-testid="slash-command-menu"]',
     '[data-testid="interaction-takeover-card"]',
   ].join(', ');
+  const BLOCKING_UI_SEL = `${BLOCKING_CONTAINER_SEL}, [id^="typeahead-item-"][role="option"], html[data-ag-cs-model-menu]`;
 
   const NO_TR_ATTRS = [
     ['translate', 'no'],
@@ -153,12 +143,7 @@
 
     const dispose = () => {
       disposed = true;
-      for (const [, entry] of pending.entries()) {
-        clearTimeout(entry.timer);
-        try {
-          entry.resolve({ ok: false, reason: 'bridge-disposed' });
-        } catch {}
-      }
+      for (const [, entry] of pending.entries()) { clearTimeout(entry.timer); try { entry.resolve({ ok: false, reason: 'bridge-disposed' }); } catch {} }
       pending.clear();
     };
 
@@ -402,8 +387,19 @@
     const computeTurnSig = (turns) =>
       turns.map((t) => `${t.role}:${t.text.length}:${t.text.slice(-48)}`).join('|');
 
-    let destroyed = false;
-    let runtimeActive = false;
+    const SUGGESTER_STATES = Object.freeze({ OFF: 'OFF', IDLE: 'IDLE', SETTLING: 'SETTLING', FETCHING: 'FETCHING', SHOWING_GHOST: 'SHOWING_GHOST', DISPOSED: 'DISPOSED' });
+    const _ACT = ['OFF', 'IDLE', 'SETTLING', 'FETCHING', 'SHOWING_GHOST', 'DISPOSED'];
+    const SUGGESTER_TRANSITIONS = Object.freeze({ OFF: ['IDLE', 'DISPOSED'], IDLE: _ACT, SETTLING: _ACT, FETCHING: _ACT, SHOWING_GHOST: _ACT, DISPOSED: [] });
+    let fsmState = SUGGESTER_STATES.OFF, fsmReason = 'init';
+    const setFsm = (next, reason = '') => {
+      if (fsmState === SUGGESTER_STATES.DISPOSED) return fsmState;
+      if (fsmState === next) { if (reason) fsmReason = reason; return fsmState; }
+      if ((SUGGESTER_TRANSITIONS[fsmState] || []).includes(next)) { fsmState = next; fsmReason = reason || ''; }
+      return fsmState;
+    };
+    const isDisposed = () => fsmState === SUGGESTER_STATES.DISPOSED;
+    const isRuntimeActive = () => fsmState !== SUGGESTER_STATES.OFF && fsmState !== SUGGESTER_STATES.DISPOSED;
+    let destroyed = false, runtimeActive = false;
     let config = { enabled: false, ttlMinutes: 15 };
     let backendMeta = { aiReady: false, engine: 'unconfigured', profileName: '', model: '' };
     let reqCounter = 0;
@@ -570,56 +566,20 @@
 
     const cancelMountRaf = () => {
       if (!mountRaf) return;
-      const id = mountRaf;
-      const isTimeout = mountRafUsesTimeout;
-      mountRaf = 0;
-      mountRafUsesTimeout = false;
-      try {
-        if (!isTimeout && typeof win?.cancelAnimationFrame === 'function') {
-          win.cancelAnimationFrame(id);
-        } else {
-          clearTimeout(id);
-        }
-      } catch {
-        try {
-          clearTimeout(id);
-        } catch {}
-      }
+      const id = mountRaf, isTimeout = mountRafUsesTimeout;
+      mountRaf = 0; mountRafUsesTimeout = false;
+      try { if (!isTimeout && typeof win?.cancelAnimationFrame === 'function') win.cancelAnimationFrame(id); else clearTimeout(id); }
+      catch { try { clearTimeout(id); } catch {} }
     };
 
-    const clearTtlTimer = () => {
-      if (ttlExpiryTimer) {
-        clearTimeout(ttlExpiryTimer);
-        ttlExpiryTimer = null;
-      }
-    };
-
-    const clearComposerSyncTimer = () => {
-      if (composerSyncTimer) {
-        clearTimeout(composerSyncTimer);
-        composerSyncTimer = null;
-      }
-    };
-
+    const clearTtlTimer = () => { if (ttlExpiryTimer) { clearTimeout(ttlExpiryTimer); ttlExpiryTimer = null; } };
+    const clearComposerSyncTimer = () => { if (composerSyncTimer) { clearTimeout(composerSyncTimer); composerSyncTimer = null; } };
     const scheduleComposerOverlaySync = (delayMs = 20) => {
       clearComposerSyncTimer();
-      composerSyncTimer = setTimeout(() => {
-        composerSyncTimer = null;
-        if (!destroyed && config.enabled) {
-          syncOverlayForActiveCascade();
-        }
-      }, delayMs);
-      if (composerSyncTimer && typeof composerSyncTimer.unref === 'function') composerSyncTimer.unref();
+      composerSyncTimer = setTimeout(() => { composerSyncTimer = null; if (!destroyed && config.enabled) syncOverlayForActiveCascade(); }, delayMs);
+      composerSyncTimer?.unref?.();
     };
-
-    const clearSettleTimer = () => {
-      if (settleTimer) {
-        clearTimeout(settleTimer);
-        settleTimer = null;
-      }
-      settleCascadeId = '';
-      settleCompletedAt = 0;
-    };
+    const clearSettleTimer = () => { if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; } settleCascadeId = ''; settleCompletedAt = 0; };
 
     const getCaretHost = (edEl) => {
       if (!edEl) return null;
@@ -627,8 +587,15 @@
     };
 
     const drainMutObserver = () => { if (mutObserver && typeof mutObserver.takeRecords === 'function') try { mutObserver.takeRecords(); } catch {} };
+    const syncActiveSubstate = (reason = '') => {
+      if (!isRuntimeActive()) return;
+      if (currentCascadeId && inflightByCascade.has(currentCascadeId)) setFsm(SUGGESTER_STATES.FETCHING, reason || 'fetching');
+      else if (settleTimer) setFsm(SUGGESTER_STATES.SETTLING, reason || 'settling');
+      else setFsm(SUGGESTER_STATES.IDLE, reason || 'idle');
+    };
     const removeOverlayDom = () => {
       lastOverlayHost = null; lastOverlaySig = '';
+      if (fsmState === SUGGESTER_STATES.SHOWING_GHOST) syncActiveSubstate('overlay-removed');
       if (!doc.querySelectorAll) return;
       const ov = doc.querySelectorAll(`[data-testid="${OVERLAY_TESTID}"]`), hs = doc.querySelectorAll(`[${GHOST_ACTIVE_ATTR}]`);
       if (!ov.length && !hs.length) return;
@@ -695,6 +662,8 @@
         host.appendChild(overlay);
       }
       overlay.setAttribute('data-cascade-owner', offered.cascadeId);
+      overlay.setAttribute('data-fsm-state', 'showing_ghost');
+      setFsm(SUGGESTER_STATES.SHOWING_GHOST, 'ghost-mounted');
       while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
       const textSpan = doc.createElement('span');
       textSpan.className = 'ag-prism-ghost-text';
@@ -795,6 +764,7 @@
       touchSessionEntry(targetCascadeId, { sampledSig: sigNow });
       const requestId = `sg_${++reqCounter}_${Date.now().toString(36)}`;
       inflightByCascade.set(targetCascadeId, requestId);
+      setFsm(SUGGESTER_STATES.FETCHING, 'rpc-suggest');
       if (snap.cascadeId === targetCascadeId) removeOverlayDom();
 
       const res = await bridge.call(
@@ -813,6 +783,7 @@
         return { ok: false, cancelled: true };
       }
       inflightByCascade.delete(targetCascadeId);
+      syncActiveSubstate('rpc-settled');
 
       const single =
         typeof res?.suggestion === 'string' && res.suggestion.trim() ? res.suggestion.trim() : '';
@@ -933,8 +904,10 @@
       clearSettleTimer();
       settleCascadeId = cid;
       settleCompletedAt = completedAtTs > 0 ? completedAtTs : nowMs();
+      if (isRuntimeActive() && fsmState !== SUGGESTER_STATES.FETCHING) setFsm(SUGGESTER_STATES.SETTLING, 'settle-armed');
       settleTimer = setTimeout(() => {
         settleTimer = null;
+        if (fsmState === SUGGESTER_STATES.SETTLING) syncActiveSubstate('settle-fired');
         const targetCid = settleCascadeId;
         const targetCompletedAt = settleCompletedAt;
         settleCascadeId = '';
@@ -1086,8 +1059,9 @@ clearMutDebounce();
 mutDebounceTimer = setTimeout(() => { mutDebounceTimer = 0; scheduleMountCheck(); }, 120);
 };
 const activateRuntime = () => {
-if (destroyed || runtimeActive) return;
+if (isDisposed() || runtimeActive) return;
 runtimeActive = true;
+setFsm(SUGGESTER_STATES.IDLE, 'activate');
 ensureStyle();
 const initSnap = getActiveMainCascade(doc);
 currentCascadeId = initSnap.cascadeId;
@@ -1174,36 +1148,15 @@ if (domBus?.subscribe) mutObserver = { disconnect: domBus.subscribe('suggester-d
 else { mutObserver = new win.MutationObserver(onMut); mutObserver.observe(doc.documentElement, obsOpts); }
 }
 };
-const deactivateRuntime = () => {
-runtimeActive = false;
-clearSettleTimer();
-clearTtlTimer();
-clearComposerSyncTimer();
-clearMutDebounce();
-cancelMountRaf();
-      isComposing = false;
-      suppressUntilMs = 0;
-      lastOverlayHost = null; lastOverlaySig = ''; pendingHiddenCheck = false;
-      if (mutObserver) {
-        try {
-          mutObserver.disconnect();
-        } catch {}
-        mutObserver = null;
-      }
-      while (listeners.length) {
-        const off = listeners.pop();
-        try {
-          off();
-        } catch {}
-      }
-      for (const [, rid] of inflightByCascade.entries()) {
-        void bridge.call('cancel', { requestId: rid }, 2000).catch(() => {});
-      }
-      inflightByCascade.clear();
-      sessionStore.clear();
-      runningByCascade.clear();
-      sidebarRunningByCascade.clear();
-      bgCompletedAtByCascade.clear();
+    const deactivateRuntime = () => {
+      runtimeActive = false;
+      if (!isDisposed()) setFsm(SUGGESTER_STATES.OFF, 'deactivate');
+      clearSettleTimer(); clearTtlTimer(); clearComposerSyncTimer(); clearMutDebounce(); cancelMountRaf();
+      isComposing = false; suppressUntilMs = 0; lastOverlayHost = null; lastOverlaySig = ''; pendingHiddenCheck = false;
+      if (mutObserver) { try { mutObserver.disconnect(); } catch {} mutObserver = null; }
+      while (listeners.length) { const off = listeners.pop(); try { off(); } catch {} }
+      for (const [, rid] of inflightByCascade.entries()) void bridge.call('cancel', { requestId: rid }, 2000).catch(() => {});
+      inflightByCascade.clear(); sessionStore.clear(); runningByCascade.clear(); sidebarRunningByCascade.clear(); bgCompletedAtByCascade.clear();
       currentCascadeId = '';
       removeOverlayDom();
       doc.getElementById?.(SUGGESTER_STYLE_ID)?.remove?.();
@@ -1254,8 +1207,9 @@ cancelMountRaf();
     };
 
     const destroy = () => {
-      if (destroyed) return;
+      if (isDisposed()) return;
       destroyed = true;
+      setFsm(SUGGESTER_STATES.DISPOSED, 'destroy');
       deactivateRuntime();
       removeLegacyButtons();
       doc.getElementById?.(SUGGESTER_STYLE_ID)?.remove?.();
@@ -1264,11 +1218,20 @@ cancelMountRaf();
       bridge.dispose();
     };
 
+    const getFsmState = () => ({
+      state: fsmState,
+      reason: fsmReason,
+      cascadeId: currentCascadeId,
+      inflight: inflightByCascade.size,
+    });
+
     const getDebugState = () => {
       const offered = getOfferedSuggestionForActiveCascade();
       return {
         destroyed,
         active: runtimeActive,
+        fsmState,
+        fsmReason,
         observerActive: Boolean(mutObserver),
         listenerCount: listeners.length,
         config: { ...config },
@@ -1297,8 +1260,11 @@ cancelMountRaf();
         const snap = getActiveMainCascade(doc);
         return snap.view ? extractTurnsFromView(snap.view) : [];
       },
+      getFsmState,
       getDebugState,
       destroy,
+      SUGGESTER_STATES,
+      SUGGESTER_TRANSITIONS,
     };
   }
 

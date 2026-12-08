@@ -465,6 +465,7 @@
       });
     }
     mountR(st, mode, tr); rm = st; layout();
+    st.getFsmState = () => (st.parked ? 'parked' : shrunk ? 'reclaimed' : (fLost || gLost) ? 'lost' : slp ? 'sleeping' : 'active');
     st.refreshTheme = () => { if (pMode() !== lastPM) layout(); tok = sampleTok(cv || gc || host); f1 = true; invAll(); d.hidden ? reclaim() : wake(); };
     wake();
   }
@@ -482,7 +483,7 @@
     tideAt = nowOf(); rm.aura.reach = 0.2; rm.aura.strength = 0.32;
     T(() => { rm.field?.triggerTideSwell?.(); rm.field?.invalidate?.(); rm.wake?.(); });
   }
-  return { sync: syncRipple, park: parkRipple, unmount: unmountRipple, refreshTheme, triggerLiftoffBurst, triggerTideSwell, getMount: () => rm };
+  return { sync: syncRipple, park: parkRipple, unmount: unmountRipple, refreshTheme, triggerLiftoffBurst, triggerTideSwell, getMount: () => rm, getFsmState: () => (rm ? rm.getFsmState() : 'unmounted') };
   }
   const api = { createHomeRippleController };
   if (typeof module === 'object' && module.exports) module.exports = api;

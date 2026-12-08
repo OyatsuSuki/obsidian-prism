@@ -42,6 +42,21 @@
   let visBound = false;
   let scrollTimer = null;
   let scanTimer = null;
+  const THOUGHT_STATES = Object.freeze({ OFF: 'OFF', IDLE: 'IDLE', SCAN_SCHEDULED: 'SCAN_SCHEDULED', SCANNING: 'SCANNING', TRANSLATING: 'TRANSLATING', DISPOSED: 'DISPOSED' });
+  let thoughtFsm = THOUGHT_STATES.OFF, thoughtFsmReason = 'init';
+  const setThoughtFsm = (next, reason = '') => {
+    thoughtFsm = next;
+    if (reason) thoughtFsmReason = reason;
+    return thoughtFsm;
+  };
+  const syncThoughtFsm = (reason = '') => {
+    if (thoughtFsm === THOUGHT_STATES.DISPOSED) return thoughtFsm;
+    if (currentMode === 'off') return setThoughtFsm(THOUGHT_STATES.OFF, reason || 'off');
+    if (scanSliceState) return setThoughtFsm(THOUGHT_STATES.SCANNING, reason || 'scanning');
+    if (inflightBySig.size > 0) return setThoughtFsm(THOUGHT_STATES.TRANSLATING, reason || 'translating');
+    if (scanTimer) return setThoughtFsm(THOUGHT_STATES.SCAN_SCHEDULED, reason || 'scheduled');
+    return setThoughtFsm(THOUGHT_STATES.IDLE, reason || 'idle');
+  };
   let scanBusSeq = 0, scanBusArmedAt = 0, scanBusDelay = 0, scanReschedOnAbort = false, scanReschedDelay = 55;
   let scanSliceGen = 0, scanSliceRaf = 0, scanSliceTimer = null, scanSliceState = null;
   let streamingWatchTimer = null;
@@ -3666,15 +3681,16 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  if (st.gen !== scanSliceGen) return;
  const preToolTargets = st.preToolTargets;
  scanSliceState = null;
+ syncThoughtFsm('slice-done');
  if (translateToolSummaries) scanToolSummaryContainers(preToolTargets);
  if (translateTitles) scanConversationTitles();
  }
  function scanNow() {
  scanTimer = null; scanReschedOnAbort = false;
  cancelScanSlice();
- if (currentMode === 'off') return;
+ if (currentMode === 'off') { syncThoughtFsm('scan-off'); return; }
  const triggers = queryTriggers();
- if (!triggers.length) { if (translateToolSummaries) scanToolSummaryContainers(); if (translateTitles) scanConversationTitles(); return; }
+ if (!triggers.length) { syncThoughtFsm('scan-empty'); if (translateToolSummaries) scanToolSummaryContainers(); if (translateTitles) scanConversationTitles(); return; }
  const convRoot = isConn(cachedConvRoot) ? cachedConvRoot : (typeof document !== 'undefined' && document.querySelector ? document.querySelector('[data-testid="conversation-view"]') : null);
  const gen = ++scanSliceGen;
  scanSliceState = {
@@ -3682,6 +3698,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  triggers: Array.from(triggers), lastIdx: triggers.length - 1, idx: 0, phase: 'collect',
  candidates: [], activePanelSet: new Set(), vp: readViewportDims(), sawOffscreenLazy: false, preToolTargets: null,
  };
+ setThoughtFsm(THOUGHT_STATES.SCANNING, 'scan-start');
  runScanSlice(gen);
  }
  function scheduleScan(delayMs = 55) {
@@ -3722,13 +3739,14 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  }
  return;
  }
- if (!scanTimer) scanTimer = setTimeout(scanNow, delayMs);
+ if (!scanTimer) { scanTimer = setTimeout(scanNow, delayMs); syncThoughtFsm('timer-scheduled'); }
  }
  const clrScan = () => {
  scanBusSeq++; scanReschedOnAbort = false; cancelScanSlice();
  if (scanTimer === 'bus') getDomBus()?.cancelTask?.('conv:thought-scan');
  else if (scanTimer) clearTimeout(scanTimer);
  scanTimer = null;
+ syncThoughtFsm('scan-cleared');
  };
  const brCall = (action, inp) => {
  const br = getBridge();
@@ -3756,7 +3774,8 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const nextProxyMode = typeof cfg.proxyMode === 'string' ? cfg.proxyMode.trim().toLowerCase() : '';
  const proxyModeChanged = Boolean(nextProxyMode && nextProxyMode !== currentProxyMode && syncedOnce);
  if (nextProxyMode) currentProxyMode = nextProxyMode;
- if (nextMode === 'off') { clrScan(); clearAllFailCooldowns(); currentMode = 'off'; syncedOnce = false; releasePrismOverlays(); return; }
+ if (nextMode === 'off') { clrScan(); clearAllFailCooldowns(); currentMode = 'off'; syncedOnce = false; setThoughtFsm(THOUGHT_STATES.OFF, 'sync-off'); releasePrismOverlays(); return; }
+ if (thoughtFsm === THOUGHT_STATES.DISPOSED) setThoughtFsm(THOUGHT_STATES.IDLE, 're-sync');
  if (triggerTiming === 'expand' && prevTrigger !== 'expand') cancelCollapsedInflightRequests();
  else if (triggerTiming === 'expand') clearAllWaitTimers(true);
  const changed = currentMode !== nextMode, hadPrevEngine = currentMode !== 'off';
@@ -3839,11 +3858,14 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  diagnose: (input) => brCall('diagnose', input),
  __memCache: memCache, __toolSummaryRecords: toolSummaryRecords, __toolSummaryFailedUntil: toolSummaryFailedUntil,
  __titleRecords: titleRecords, __titleFailedUntil: titleFailedUntil, __observedTitleRoots: observedTitleRoots,
+ THOUGHT_STATES,
+ getFsmState() { syncThoughtFsm(); return { state: thoughtFsm, reason: thoughtFsmReason, mode: currentMode, scanPhase: scanSliceState?.phase || null, inflight: inflightBySig.size }; },
  destroy() {
  currentMode = 'off'; syncedOnce = hasOffscreenLazyPanels = hasOffscreenTitles = false;
  clrScan(); getDomBus()?.cancelGroup?.('conv:thought'); clrVis(); stopTitleObserver();
  if (cacheDirty || persistTimer || persistIdle || memCache.size > storedCount) flushLocalStorageCacheNow();
  releasePrismOverlays(); hlBks = null;
+ setThoughtFsm(THOUGHT_STATES.DISPOSED, 'destroy');
  },
  };
  W.__agPrismThought = api;

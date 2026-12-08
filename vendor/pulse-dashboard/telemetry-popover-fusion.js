@@ -14,13 +14,50 @@
 
  const activeCards = new Set();
 
+ const CARD_STATES = Object.freeze({
+  CLOSED: 'CLOSED',
+  OPENING: 'OPENING',
+  HOVER_OPEN: 'HOVER_OPEN',
+  PINNED: 'PINNED',
+  DRAGGING: 'DRAGGING',
+  CLOSING: 'CLOSING',
+  DISPOSED: 'DISPOSED',
+ });
+ const CARD_TRANSITIONS = Object.freeze({
+  CLOSED: Object.freeze(['OPENING', 'HOVER_OPEN', 'PINNED', 'DISPOSED']),
+  OPENING: Object.freeze(['HOVER_OPEN', 'PINNED', 'DRAGGING', 'CLOSING', 'CLOSED', 'DISPOSED']),
+  HOVER_OPEN: Object.freeze(['PINNED', 'DRAGGING', 'CLOSING', 'CLOSED', 'DISPOSED']),
+  PINNED: Object.freeze(['DRAGGING', 'CLOSING', 'CLOSED', 'DISPOSED']),
+  DRAGGING: Object.freeze(['HOVER_OPEN', 'PINNED', 'CLOSING', 'CLOSED', 'DISPOSED']),
+  CLOSING: Object.freeze(['OPENING', 'HOVER_OPEN', 'PINNED', 'CLOSED', 'DISPOSED']),
+  DISPOSED: Object.freeze([]),
+ });
+
  function createClassicCard(opts = {}) {
   const win = opts.win || (typeof window !== 'undefined' ? window : G);
   const doc = opts.doc || (typeof document !== 'undefined' ? document : null);
   const onRefresh = typeof opts.onRefresh === 'function' ? opts.onRefresh : null;
   let portal = null, sr = null, card = null, refs = null, vial = null;
-  let openState = false, pinned = false, hovering = false, closeTm = 0, openRaf = 0, rafId = 0, lastRafTs = 0, dead = false;
-  let anchorEl = null, selectedGroupId = null, lastPayload = null, dragging = false, dragX = 0;
+  let fsmState = CARD_STATES.CLOSED, fsmPrev = CARD_STATES.CLOSED, fsmReason = 'init', fsmUpdatedAt = 0;
+  let pendingPin = false, dragReturnState = CARD_STATES.HOVER_OPEN, hovering = false;
+  let closeTm = 0, openRaf = 0, rafId = 0, lastRafTs = 0;
+  let anchorEl = null, selectedGroupId = null, lastPayload = null, dragX = 0;
+
+  const isDisposed = () => fsmState === CARD_STATES.DISPOSED;
+  const isCardOpen = () => fsmState === CARD_STATES.OPENING || fsmState === CARD_STATES.HOVER_OPEN || fsmState === CARD_STATES.PINNED || fsmState === CARD_STATES.DRAGGING;
+  const isCardPinned = () => fsmState === CARD_STATES.PINNED || (fsmState === CARD_STATES.OPENING && pendingPin) || (fsmState === CARD_STATES.DRAGGING && dragReturnState === CARD_STATES.PINNED);
+  const syncFsmAttr = () => { if (card) card.setAttribute('data-fsm-state', fsmState); };
+  const transitionCard = (next, reason = '') => {
+   if (fsmState === next) { fsmReason = reason || fsmReason; syncFsmAttr(); return true; }
+   const allowed = CARD_TRANSITIONS[fsmState];
+   if (!allowed || !allowed.includes(next)) return false;
+   fsmPrev = fsmState;
+   fsmState = next;
+   fsmReason = String(reason || '');
+   fsmUpdatedAt = Date.now();
+   syncFsmAttr();
+   return true;
+  };
 
   const vSt = {
    isDark: true, lightPreset: 'crystal', accentTone: 'cobalt', palette: 'obsidian',
@@ -53,7 +90,7 @@
   const rAF = () => win?.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
   const rafTick = (ts) => {
    rafId = 0;
-   if (dead || !openState || !vial || !portal || portal.isConnected === false || doc?.hidden) { lastRafTs = 0; return; }
+   if (isDisposed() || !isCardOpen() || !vial || !portal || portal.isConnected === false || doc?.hidden) { lastRafTs = 0; return; }
    const vis = readHostVisuals(doc);
    const minInt = vis.fps === '60' ? 15.2 : vis.fps === '120' ? 7.5 : vis.fps === 'native' ? 0 : 4.8;
    if (lastRafTs > 0 && minInt > 0 && ts - lastRafTs < minInt) {
@@ -67,14 +104,14 @@
    if (fn && !vial.isSettled()) rafId = fn(rafTick); else lastRafTs = 0;
   };
   const wakeVial = (forceWake = false) => {
-   if (dead || !openState || !vial) return;
+   if (isDisposed() || !isCardOpen() || !vial) return;
    if (forceWake) try { vial.wake(); } catch {}
    const fn = rAF();
    if (fn && !rafId && (forceWake || !vial.isSettled())) rafId = fn(rafTick);
   };
 
   const mountVial = () => {
-   if (dead || !refs?.vslot) return;
+   if (isDisposed() || !refs?.vslot) return;
    if (vial && refs.vslot.querySelector?.('canvas[data-vial-canvas="true"]')) { wakeVial(false); return; }
    disposeVial();
    const cv = mk(doc, 'canvas', 'pv-cv vcv');
@@ -186,8 +223,11 @@
 
    // Grab-heading horizontal slosh interaction (authentic cd2519a physics!)
    hd.addEventListener('pointerdown', (ev) => {
-    if (ev?.target?.closest?.('button')) return;
-    dragging = true; dragX = Number(ev?.clientX) || 0;
+    if (ev?.target?.closest?.('button') || !isCardOpen()) return;
+    dragReturnState = isCardPinned() ? CARD_STATES.PINNED : CARD_STATES.HOVER_OPEN;
+    clrClose();
+    transitionCard(CARD_STATES.DRAGGING, 'header-drag-start');
+    dragX = Number(ev?.clientX) || 0;
     hd.setAttribute('data-dragging', '1');
     wakeVial(true);
    });
@@ -261,8 +301,9 @@
    doc.body.appendChild(portal);
 
    card.addEventListener('pointerenter', () => { hovering = true; clrClose(); try { vial?.impulse?.(0.08); wakeVial(false); } catch {} });
-   card.addEventListener('pointerleave', () => { hovering = false; if (!pinned) scheduleClose(180); });
+   card.addEventListener('pointerleave', () => { hovering = false; if (fsmState === CARD_STATES.HOVER_OPEN) scheduleClose(180); });
    card.addEventListener('pointerdown', (ev) => { ev?.stopPropagation?.(); });
+   syncFsmAttr();
 
    refs = { rail, vCap, vPct, vslot, vft, hd, mtitle, cmpBtn, refBtn, mtxt, pctEl, subEl, tokEl, bw, segs, tlL, tlR, kpiCells, pillsEl, qsec, qtitle, qpace, qtabs, qrows };
   };
@@ -366,9 +407,9 @@
   };
 
   const update = (payload) => {
-   if (dead || !payload) return;
+   if (isDisposed() || !payload) return;
    lastPayload = payload;
-   if (!openState) return;
+   if (!isCardOpen()) return;
    ensureDom();
    if (!refs || !card) return;
    const { snap, lang, kpis = [], pills = [], pct: fallbackPct, fmtCompact } = payload;
@@ -476,14 +517,14 @@
   };
 
   const onDocDown = (ev) => {
-   if (!openState) return;
+   if (!isCardOpen()) return;
    const path = typeof ev?.composedPath === 'function' ? ev.composedPath() : [];
    if ((portal && (path.includes(portal) || ev?.target === portal)) || (anchorEl && (path.includes(anchorEl) || anchorEl.contains?.(ev?.target)))) return;
    close(false);
   };
-  const onDocKey = (ev) => { if (openState && ev?.key === 'Escape') close(false); };
+  const onDocKey = (ev) => { if (isCardOpen() && ev?.key === 'Escape') close(false); };
   const onWinMove = (ev) => {
-   if (!dragging || !vial) return;
+   if (fsmState !== CARD_STATES.DRAGGING || !vial) return;
    const nx = Number(ev?.clientX) || 0;
    const dx = nx - dragX; dragX = nx;
    if (Math.abs(dx) >= 1) {
@@ -491,11 +532,13 @@
    }
   };
   const onWinUp = () => {
-   if (!dragging) return;
-   dragging = false;
+   if (fsmState !== CARD_STATES.DRAGGING) return;
    refs?.hd?.removeAttribute?.('data-dragging');
+   const ret = dragReturnState === CARD_STATES.PINNED ? CARD_STATES.PINNED : CARD_STATES.HOVER_OPEN;
+   transitionCard(ret, 'header-drag-end');
+   if (ret === CARD_STATES.HOVER_OPEN && !hovering) scheduleClose(180);
   };
-  const onWinResize = () => { if (openState) positionToAnchor(); };
+  const onWinResize = () => { if (isCardOpen()) positionToAnchor(); };
 
   let docBound = false;
   const bindDoc = (on) => {
@@ -511,15 +554,21 @@
   };
 
   const open = (anchor, payload, pin = false) => {
-   if (dead || !doc?.body) return;
+   if (isDisposed() || !doc?.body) return;
    clrClose();
    clrOpenRaf();
    anchorEl = anchor || anchorEl;
-   if (pin) pinned = true;
+   const nextPinned = Boolean(pin) || isCardPinned();
+   pendingPin = nextPinned;
+   const steadyState = nextPinned ? CARD_STATES.PINNED : CARD_STATES.HOVER_OPEN;
    ensureDom();
    if (!portal || !card) return;
-   const wasOpenVis = openState && portal.hidden === false && card.getAttribute('data-state') === 'open';
-   openState = true;
+   const wasOpenVis = isCardOpen() && portal.hidden === false && card.getAttribute('data-state') === 'open';
+   if (wasOpenVis) {
+    transitionCard(steadyState, pin ? 'pin' : 'refresh');
+   } else {
+    transitionCard(rAF() ? CARD_STATES.OPENING : steadyState, pin ? 'open-pin' : 'open-hover');
+   }
    positionToAnchor();
    portal.hidden = false;
    update(payload || lastPayload);
@@ -532,7 +581,10 @@
     if (fn) {
      openRaf = fn(() => {
       openRaf = 0;
-      if (!dead && openState && card) card.setAttribute('data-state', 'open');
+      if (fsmState === CARD_STATES.OPENING && card) {
+       card.setAttribute('data-state', 'open');
+       transitionCard(pendingPin ? CARD_STATES.PINNED : CARD_STATES.HOVER_OPEN, 'raf-enter');
+      }
      });
     } else {
      card.setAttribute('data-state', 'open');
@@ -544,12 +596,12 @@
   const close = (immediate = false) => {
    clrClose();
    clrOpenRaf();
-   pinned = false; hovering = false; dragging = false; vSt.hoveredSlice = -1;
+   pendingPin = false; hovering = false; vSt.hoveredSlice = -1;
    refs?.hd?.removeAttribute?.('data-dragging');
-   if (!openState && (!portal || portal.hidden)) return;
-   openState = false;
+   if (!isCardOpen() && fsmState !== CARD_STATES.CLOSING && (!portal || portal.hidden)) return;
    bindDoc(false);
-   if (immediate || !rAF()) {
+   if (immediate || !rAF() || isDisposed()) {
+    if (!isDisposed()) transitionCard(CARD_STATES.CLOSED, 'close-immediate');
     if (card) card.removeAttribute('data-state');
     if (portal) portal.hidden = true;
     disposeVial();
@@ -558,11 +610,13 @@
    // Present a fresh frame before starting 150ms ag-cc-out glide-down fade so WebGL never blanks mid-fade
    if (vial) { try { vial.step(0.004); } catch {} }
    stopRaf();
+   transitionCard(CARD_STATES.CLOSING, 'close-animated');
    if (card) card.setAttribute('data-state', 'closing');
    if (portal) {
     closeTm = setTimeout(() => {
      closeTm = 0;
-     if (!openState && portal) {
+     if (fsmState === CARD_STATES.CLOSING && portal) {
+      transitionCard(CARD_STATES.CLOSED, 'close-anim-done');
       if (card) card.removeAttribute('data-state');
       portal.hidden = true;
       disposeVial();
@@ -572,20 +626,20 @@
   };
 
   const scheduleClose = (ms = 180) => {
-   if (!openState || pinned || hovering) return;
+   if (fsmState !== CARD_STATES.HOVER_OPEN || hovering) return;
    clrClose();
-   closeTm = setTimeout(() => { closeTm = 0; if (!pinned && !hovering) close(false); }, ms);
+   closeTm = setTimeout(() => { closeTm = 0; if (fsmState === CARD_STATES.HOVER_OPEN && !hovering) close(false); }, ms);
   };
 
   const togglePin = (anchor, payload) => {
-   if (openState && pinned && (!anchor || anchor === anchorEl)) { close(false); return false; }
+   if (isCardOpen() && isCardPinned() && (!anchor || anchor === anchorEl)) { close(false); return false; }
    open(anchor, payload, true);
    return true;
   };
 
   const destroy = () => {
-   if (dead) return;
-   dead = true;
+   if (isDisposed()) return;
+   transitionCard(CARD_STATES.DISPOSED, 'destroy');
    close(true);
    disposeVial();
    try { portal?.remove?.(); } catch {}
@@ -595,7 +649,9 @@
 
   const api = {
    open, update, close, scheduleClose, cancelClose: clrClose, togglePin,
-   isOpen: () => openState, isPinned: () => pinned, getPortal: () => portal, getVial: () => vial, destroy,
+   isOpen: isCardOpen, isPinned: isCardPinned,
+   getFsmState: () => ({ state: fsmState, prev: fsmPrev, reason: fsmReason, updatedAt: fsmUpdatedAt }),
+   getPortal: () => portal, getVial: () => vial, destroy,
   };
   activeCards.add(api);
   return api;
@@ -610,7 +666,7 @@
  };
 
  const api = {
-  PORTAL_ID, CARD_ATTR, CARD_CSS,
+  PORTAL_ID, CARD_ATTR, CARD_CSS, CARD_STATES, CARD_TRANSITIONS,
   createClassicCard, computeForecast, chooseQuotaGroup, computeLayerRatios, triggerCompactInsert, syncNativeQuotaAlerts, clearNativeQuotaAlerts, cleanup,
  };
  if (typeof module === 'object' && module.exports) { module.exports = api; return; }

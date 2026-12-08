@@ -191,8 +191,15 @@
     const cAF = (id) => { if (id && win?.cancelAnimationFrame) try { win.cancelAnimationFrame(id); } catch {} return 0; };
     const cTO = (id) => { if (id) clearTimeout(id); return 0; };
 
-    let localDestroyed = false;
-    const isDead = () => localDestroyed || extIsDestroyed();
+    const S_CL = 'closed', S_OG = 'opening', S_OP = 'open', S_CG = 'closing', S_DS = 'disposed';
+    let outlineOpen = false, outlineFsm = S_CL;
+    const isDead = () => outlineFsm === S_DS || extIsDestroyed();
+    const setOutFsm = (st) => {
+      if (outlineFsm === S_DS) return;
+      outlineFsm = st;
+      outlineOpen = st === S_OP || st === S_CG;
+      if (outlinePopover) sa(outlinePopover, 'data-fsm-state', st);
+    };
 
     // ── Internal State & Cleanups ──────────────────────────────────────────
     let cachedAttrKey = '';
@@ -232,7 +239,6 @@
     let outlineTitleEl = null;
     let outlineFoldBtn = null;
     let outlineFilterText = '';
-    let outlineOpen = false;
     let lastOutlineStructSig = '';
     let lastOutlineActiveIdx = -1;
     let activeOutlineBtn = null;
@@ -861,16 +867,17 @@ return true;
       return lastOutModRes;
     }
 
-    function cancelOpenOutlineRaf() { openOutlineRaf = cAF(openOutlineRaf); pendingOpenRail = null; }
+    function cancelOpenOutlineRaf() { openOutlineRaf = cAF(openOutlineRaf); pendingOpenRail = null; if (outlineFsm === S_OG) setOutFsm(S_CL); }
     function scheduleOpenNavOutline(rail) {
       if (isDead() || !doc) return;
       cancelHideOutlineTimer();
       if (typeof win?.requestAnimationFrame !== 'function') { openNavOutline(rail); return; }
       pendingOpenRail = rail;
+      if (!outlineOpen) setOutFsm(S_OG);
       if (!openOutlineRaf) openOutlineRaf = win.requestAnimationFrame(() => { const r = pendingOpenRail; openOutlineRaf = 0; pendingOpenRail = null; if (!isDead()) openNavOutline(r); });
     }
-    const cancelHideOutlineTimer = () => { hideOutlineTimer = cTO(hideOutlineTimer); };
-    function scheduleHideOutline() { cancelOpenOutlineRaf(); cancelHideOutlineTimer(); hideOutlineTimer = setTimeout(() => { hideOutlineTimer = 0; closeNavOutline(); }, OUTLINE_HIDE_DELAY_MS); }
+    const cancelHideOutlineTimer = () => { hideOutlineTimer = cTO(hideOutlineTimer); if (outlineFsm === S_CG) setOutFsm(S_OP); };
+    function scheduleHideOutline() { cancelOpenOutlineRaf(); cancelHideOutlineTimer(); if (outlineOpen) setOutFsm(S_CG); hideOutlineTimer = setTimeout(() => { hideOutlineTimer = 0; closeNavOutline(); }, OUTLINE_HIDE_DELAY_MS); }
 
     function ensureOutlinePopover(hostParent) {
       if (outlinePopover && outlinePopover.parentElement === hostParent) return outlinePopover;
@@ -988,12 +995,12 @@ return true;
       activeNavRail = navRail;
       const pop = renderOutlinePopover();
       if (!pop) return false;
-      outlineOpen = true;
+      setOutFsm(S_OP);
       mut(() => { pop.hidden = false; sa(pop, 'data-open', '1'); });
       return true;
     }
     function closeNavOutline() {
-      cancelOpenOutlineRaf(); cancelHideOutlineTimer(); outlineOpen = false;
+      cancelOpenOutlineRaf(); cancelHideOutlineTimer(); setOutFsm(S_CL);
       if (!outlinePopover) return;
       mut(() => { ra(outlinePopover, 'data-open'); outlinePopover.hidden = true; });
     }
@@ -1047,12 +1054,11 @@ return true;
           if (!isHostGroupCardVisible()) scheduleOpenNavOutline(rail);
         };
         const onLeave = () => { lHT = null; lHTy = ''; scheduleHideOutline(); };
-        rail.addEventListener('pointerenter', onPointerHover, PO);
-        rail.addEventListener('pointerover', onPointerHover, PO);
-        rail.addEventListener('pointerleave', onLeave, PO);
+        const railEvs = [['pointerenter', onPointerHover], ['pointerover', onPointerHover], ['pointerleave', onLeave]];
+        for (const [ev, fn] of railEvs) rail.addEventListener(ev, fn, PO);
         navRailUnsubscribers.push({
           el: rail,
-          unsub: () => { try { rail.removeEventListener('pointerenter', onPointerHover, PO); rail.removeEventListener('pointerover', onPointerHover, PO); rail.removeEventListener('pointerleave', onLeave, PO); trigBtn?.remove?.(); } catch {} },
+          unsub: () => { try { for (const [ev, fn] of railEvs) rail.removeEventListener(ev, fn, PO); trigBtn?.remove?.(); } catch {} },
         });
       }
       if (outlineOpen && outlinePopover && outlinePopover.isConnected !== false) {
@@ -1160,15 +1166,14 @@ function syncSubagentRunningAmbient(force = false, scanScopes = null) {
   });
 }
 function cancelScrollGlide() {
-if (scrollGlideRaf && win?.cancelAnimationFrame) { try { win.cancelAnimationFrame(scrollGlideRaf); } catch {} }
-scrollGlideRaf = 0;
+      scrollGlideRaf = cAF(scrollGlideRaf);
 if (typeof scrollGlideCleanup === 'function') { try { scrollGlideCleanup(); } catch {} scrollGlideCleanup = null; }
 }
 const isReducedMotionNow = () => {
-if ((getConfig() || {}).motionLevel === 'off' || ga(doc?.documentElement, 'data-ag-cs-motion') === 'off') return true;
+const de = doc?.documentElement;
+if ((getConfig() || {}).motionLevel === 'off' || ga(de, 'data-ag-cs-motion') === 'off') return true;
 if (typeof win?.__agPrismReducedMotion === 'function') return Boolean(win.__agPrismReducedMotion(doc, win));
-if (ga(doc?.documentElement, 'data-ag-cs-ignore-rm') === '1') return false;
-return Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+return ga(de, 'data-ag-cs-ignore-rm') !== '1' && Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 };
 function findLocalScrollViewport(btnEl) {
 for (let cur = btnEl?.parentElement; cur && cur !== doc.body && cur !== doc.documentElement; cur = cur.parentElement) {
@@ -1196,11 +1201,10 @@ const dur = Math.max(340, Math.min(540, Math.round(250 + Math.sqrt(dist) * 6.5))
 const nowFn = typeof win.performance?.now === 'function' ? () => win.performance.now() : getNow;
 const t0 = nowFn();
 sa(btnEl, 'data-ag-scrolling', '1');
-const stop = () => cancelScrollGlide();
 const EVS = ['wheel', 'pointerdown', 'touchstart'];
-for (const ev of EVS) vp.addEventListener?.(ev, stop, { passive: true, once: true });
-win.addEventListener?.('keydown', stop, { passive: true, once: true });
-scrollGlideCleanup = () => { ra(btnEl, 'data-ag-scrolling'); for (const ev of EVS) vp.removeEventListener?.(ev, stop); win.removeEventListener?.('keydown', stop); };
+const bindGlide = (m, o) => { for (const ev of EVS) vp[m]?.(ev, cancelScrollGlide, o); win[m]?.('keydown', cancelScrollGlide, o); };
+bindGlide('addEventListener', { passive: true, once: true });
+scrollGlideCleanup = () => { ra(btnEl, 'data-ag-scrolling'); bindGlide('removeEventListener'); };
 stats.scrollGlideCount++;
 const step = () => {
 if (isDead()) return cancelScrollGlide();
@@ -1279,10 +1283,7 @@ return false;
 }
 const row = findQueuedMessageRow(btn, card);
 if (!row) return false;
-if (row._agQueuedActTimer) {
-clearTimeout(row._agQueuedActTimer);
-nonDiffAnimTimers.delete(row._agQueuedActTimer);
-}
+row._agQueuedActTimer = clrT(row._agQueuedActTimer);
 mut(() => setA(row, 'data-ag-queued-act', '1'));
 const tid = setTimeout(() => {
 nonDiffAnimTimers.delete(tid);
@@ -1308,12 +1309,11 @@ return applied;
 }
 function scheduleOvSecOpenCleanup(secEl, btn) {
 secEl._agOvOpenTimer = clrT(secEl._agOvOpenTimer);
-const tid = setTimeout(() => {
-nonDiffAnimTimers.delete(tid); secEl._agOvOpenTimer = 0;
-if (isDead() || secEl.isConnected === false || ga(secEl, A_OVC) === '1') return;
+secEl._agOvOpenTimer = schedNonDiffTimer(() => {
+secEl._agOvOpenTimer = 0;
+if (secEl.isConnected === false || ga(secEl, A_OVC) === '1') return;
 mut(() => { for (const ch of secEl.children || []) if (ch && ch !== btn && ga(ch, A_OV_ANIM) === 'open') ra(ch, A_OV_ANIM); });
 }, 165);
-secEl._agOvOpenTimer = tid; nonDiffAnimTimers.add(tid);
 }
 function handleOverviewSectionClick(ev) {
 const btn = cl(ev.target, 'button');
@@ -1329,14 +1329,14 @@ if ((secEl.children?.length || 0) > 1) {
 ev.preventDefault?.(); ev.stopImmediatePropagation?.(); clearOvSecTimers(secEl);
 if (ga(secEl, A_OVC) === '1') { mut(() => ra(secEl, A_OVC)); if (setOvSecSiblingsAnim(secEl, btn, 'open')) scheduleOvSecOpenCleanup(secEl, btn); return true; }
 mut(() => sa(secEl, A_OVC, '1')); setOvSecSiblingsAnim(secEl, btn, 'closing');
-const closeTid = setTimeout(() => {
-nonDiffAnimTimers.delete(closeTid); secEl._agOvCloseTimer = 0;
-if (isDead() || secEl.isConnected === false) return;
+secEl._agOvCloseTimer = schedNonDiffTimer(() => {
+secEl._agOvCloseTimer = 0;
+if (secEl.isConnected === false) return;
 mut(() => { if (ha(secEl, A_OVC)) ra(secEl, A_OVC); });
 setOvSecSiblingsAnim(secEl, btn, null); secEl._agOvBypassClick = true;
 try { if (btn.isConnected !== false) btn.click?.(); } finally { secEl._agOvBypassClick = false; }
 }, 130);
-secEl._agOvCloseTimer = closeTid; nonDiffAnimTimers.add(closeTid); return true;
+return true;
 }
 clearOvSecTimers(secEl);
 const tryOpen = (allowRaf) => {
@@ -1433,14 +1433,14 @@ refreshOutlineLocaleTexts();
 }
 }
     function destroy() {
-      if (localDestroyed) return;
-      localDestroyed = true;
+      if (outlineFsm === S_DS) return;
+      setOutFsm(S_DS);
       try { pm()?.destroy?.(doc); } catch {}
       cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide(); sbClip?.destroy?.();
       foldFeedbackTimer = cTO(foldFeedbackTimer);
       ambientThrottleTimer = 0;
       [sonarTimers, nonDiffAnimTimers].forEach((s) => { s.forEach(clearTimeout); s.clear(); });
-      if (typeof win?.cancelAnimationFrame === 'function') for (const rid of ovSecAnimRafs) try { win.cancelAnimationFrame(rid); } catch {}
+      ovSecAnimRafs.forEach(cAF);
       ovSecAnimRafs.clear();
       try { win?.__agPrismInlineDiff?.unbindHooks?.(); } catch {}
       if (win?.removeEventListener) try { win.removeEventListener('click', onDocClickCapture, true); win.removeEventListener('keydown', onWinKeyDown); } catch {}
@@ -1466,7 +1466,6 @@ refreshOutlineLocaleTexts();
         });
       }
       outlinePopover = outlineSearchInput = outlineListEl = outlineTitleEl = outlineFoldBtn = activeNavRail = cachedConvView = cachedThemeSample = null;
-      outlineOpen = false;
       lastCascadeId = cachedAttrKey = '';
     }
 return {
@@ -1484,6 +1483,7 @@ clippedScrollbars: sbClip?.getStats?.()?.clippedScrollbars ?? 0,
 overviewDesyncHealCount: sbClip?.getStats?.()?.overviewDesyncHealCount ?? 0,
 inlineDiffToggleCount: win?.__agPrismInlineDiff?.getDebugState?.()?.inlineDiffToggleCount ?? 0,
 outlineOpen,
+outlineFsm,
 lastCascadeId,
 cachedThemeSig: cachedThemeSample?.sig || null,
 }),

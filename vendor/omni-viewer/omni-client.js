@@ -24,7 +24,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '1.2.0-oyatsu.2';
+  const VERSION = '1.2.0-oyatsu.3';
   const STYLE_EL_ID = 'ag-prism-omni-css';
   const HL_URL_NAME = 'ag-omni-url';
   const HL_PATH_NAME = 'ag-omni-path';
@@ -678,6 +678,15 @@
     let serverMeta = null;
     let cachedWorkspaceRoot = '';
     let mounted = false;
+    const OMNI_STATES = Object.freeze({ OFF: 'OFF', MOUNTED_IDLE: 'MOUNTED_IDLE', HOVER_TOKEN: 'HOVER_TOKEN', MENU_OPEN: 'MENU_OPEN', DISPOSED: 'DISPOSED' });
+    let omniFsm = OMNI_STATES.OFF;
+    const syncOmniFsm = () => {
+      if (destroyed) return (omniFsm = OMNI_STATES.DISPOSED);
+      if (!enabled || !mounted) return (omniFsm = OMNI_STATES.OFF);
+      if (activeMenuEl && activeMenuEl.isConnected !== false) return (omniFsm = OMNI_STATES.MENU_OPEN);
+      if (hoverTokenActive) return (omniFsm = OMNI_STATES.HOVER_TOKEN);
+      return (omniFsm = OMNI_STATES.MOUNTED_IDLE);
+    };
     let destroyed = false;
 
     let rpcSeq = 0;
@@ -1291,6 +1300,7 @@
 
     function closeContextMenu() {
       if (activeMenuEl) { try { activeMenuEl.remove(); } catch (_) {} activeMenuEl = null; }
+      syncOmniFsm();
       activeMenuItems = []; activeMenuIndex = -1;
     }
 
@@ -1389,6 +1399,8 @@
       }
 
       activeMenuEl = menu;
+      menu.setAttribute?.('data-fsm-state', 'menu_open');
+      syncOmniFsm();
       activeMenuItems = itemButtons;
       if (menu.style) { menu.style.pointerEvents = 'auto'; menu.style.contain = 'layout style'; }
       (getOverlayPortal() || D.body || D.documentElement).appendChild(menu);
@@ -1508,6 +1520,7 @@
       }
       hoverTokenEl = nextEl;
       hoverTokenActive = Boolean(nextEl);
+      syncOmniFsm();
       if (nextEl) {
         try { nextEl.setAttribute?.('data-ag-omni-hover-token', '1'); } catch (_) {}
       }
@@ -2722,6 +2735,7 @@ broadcastThemeAndLocaleSync();
     function destroy() {
       destroyed = true;
       enabled = false;
+      syncOmniFsm();
       if (rootAttrObserver) {
         try { rootAttrObserver.disconnect(); } catch (_) {}
         rootAttrObserver = null;
@@ -2736,10 +2750,12 @@ broadcastThemeAndLocaleSync();
     }
 
     function getState() {
+      syncOmniFsm();
       return {
         version: VERSION,
         enabled,
         mounted,
+        fsmState: omniFsm,
         highlightMode: supportsHighlightApi() ? 'css-highlights' : 'span-fallback',
         linkTarget,
         hasServerMeta: Boolean(serverMeta?.baseUrl && serverMeta?.token),
@@ -2753,12 +2769,14 @@ broadcastThemeAndLocaleSync();
 
     return {
       version: VERSION,
+      OMNI_STATES,
       sync,
       openUrl,
       openFile,
       openInHostNativeBrowserTab,
       destroy,
       getState,
+      getFsmState: () => syncOmniFsm(),
       _getOpenedTabs: () => openedNativeTabs.map((x) => ({ ...x })),
       _scanRoot: runScanNow,
     };

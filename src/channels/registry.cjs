@@ -158,7 +158,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'wallpaper', cacheFormat: 'clientAndUi', channelNumber: 7, order: 70, tier: 'studio', topLevelPack: true,
     label: 'Background Wallpaper Studio',
-    files: ['vendor/wallpaper/wallpaper-client.js', 'vendor/wallpaper/wallpaper-settings-ui.js'],
+    files: ['vendor/wallpaper/wallpaper-fsm.js', 'vendor/wallpaper/wallpaper-client.js', 'vendor/wallpaper/wallpaper-settings-ui.js'],
     mountGlobal: '__agPrismWallpaper', bindingConst: 'WALLPAPER_BINDING',
     probeExtraKeys: ['hasWallpaperUi'], tracksSkippedNonHost: true, budgetBytes: 64 * 1024,
     probeLines: [

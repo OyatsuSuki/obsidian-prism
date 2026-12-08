@@ -4451,11 +4451,15 @@
           }),
         };
       },
-      getDebugState() { const snap = this.getLayoutSnapshot(); return { ...snap, habitat: { ...snap.habitat, preview: habitatPreview } }; },
+      getFsmState() {
+        return disposed ? 'DISPOSED' : parked ? 'PARKED' : vramReclaimed ? 'VRAM_RECLAIMED' : inspectState ? 'INSPECT' : isQS() ? 'QUIET_SLEEP' : 'ACTIVE';
+      },
+      getDebugState() { const snap = this.getLayoutSnapshot(); return { ...snap, fsmState: this.getFsmState(), habitat: { ...snap.habitat, preview: habitatPreview } }; },
       park(on = true) { if (!disposed) { parked = !!on; syncVis(); } },
       resume() { if (!disposed) { parked = false; syncHeartbeat(); if (canDrawNow()) renderAllFrames(); } },
       syncPowerState: syncPwr, getHopBridge: getHopApi, destroy() { this.dispose(); },
       dispose() {
+        if (disposed) return;
         disposed = true; rim.on = false; rim.s = 0; rimSig = '0';
         try { getHopApi()?.cancelForStage?.(hostEl); } catch {}
         const liveMains = activeMainActors();

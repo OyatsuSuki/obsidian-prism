@@ -207,6 +207,8 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
   try { delete globalThis.__agPrismWallpaper; } catch {}
   try { delete window.__agPrismWallpaperFactory; } catch {}
   try { delete globalThis.__agPrismWallpaperFactory; } catch {}
+  try { delete window.__agPrismWallpaperFsm; } catch {}
+  try { delete globalThis.__agPrismWallpaperFsm; } catch {}
   try { delete window.__agPrismWallpaperSettingsUi; } catch {}
   try { delete globalThis.__agPrismWallpaperSettingsUi; } catch {}
   try { delete window.__prismMountWallpaperUi; } catch {}
