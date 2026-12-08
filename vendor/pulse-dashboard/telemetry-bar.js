@@ -19,106 +19,106 @@
   de: pack(['Prism Live-Telemetrie', 'Ausgaberate', 'Spitze', 'Ø', 'ges.', 'Zeit bis 1. Token', 'Cache-Treffer', 'Cache', 'Sitzungs-Token', 'tok', 'Ausgabe / Denken', 'Subagenten-Anteil', 'Klicken für Kontext- & Nutzungsdetails']),
  };
 
-  const resolveLang = (raw) => {
-   const s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
-   if (!s || s === 'auto') {
-    const dl = typeof document !== 'undefined' ? document.documentElement?.getAttribute?.('data-ag-cs-lang') : '';
-    const v = dl && dl !== 'auto' ? dl : (typeof navigator !== 'undefined' ? navigator.language : '');
-    return v ? resolveLang(v) : 'en';
-   }
-   return /^(?:zh|yue)/.test(s) ? 'zh-CN' : /^(?:ja|jp)/.test(s) ? 'ja' : /^de/.test(s) ? 'de' : 'en';
-  };
- const getStrings = (lang) => I18N[resolveLang(lang)] || I18N.en;
- const parseMetricsPref = (raw) => {
-  const s = String(raw || '').trim().toLowerCase(), out = [];
-  if (!s || s === 'auto') return ['speed', 'cache'];
-  for (const p of s.split(/[\s,;|]+/).filter(Boolean)) {
-   if (p === 'auto') for (const x of ['speed', 'cache']) { if (!out.includes(x)) out.push(x); }
-   else if ((p === 'speed' || p === 'cache' || p === 'tokens') && !out.includes(p)) out.push(p);
+ const resolveLang=(raw)=>{
+  const s=String(raw||'').trim().toLowerCase().replace(/_/g,'-');
+  if(!s||s==='auto'){
+   const dl=typeof document!=='undefined'?document.documentElement?.getAttribute?.('data-ag-cs-lang'):'';
+   const v=dl&&dl!=='auto'?dl:(typeof navigator!=='undefined'?navigator.language:'');
+   return v?resolveLang(v):'en';
   }
-  return out.length ? out : ['speed', 'cache'];
+  return /^(?:zh|yue)/.test(s)?'zh-CN':/^(?:ja|jp)/.test(s)?'ja':/^de/.test(s)?'de':'en';
  };
- const formatCompactTokens = (n) => {
-  const v = Number(n);
-  if (!Number.isFinite(v) || v < 0) return '';
-  if (v >= 1e9) return `${(v / 1e9).toFixed(2).replace(/\.?0+$/, '')}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(2).replace(/\.?0+$/, '')}M`;
-  return v >= 1e3 ? `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}K` : String(Math.round(v));
- };
- const formatTtft = (sec) => { const v = Number(sec); return Number.isFinite(v) && v > 0 ? (v < 1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2).replace(/0$/, '')}s`) : ''; };
- const formatTps = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? (n >= 100 ? `${Math.round(n)} tok/s` : `${n.toFixed(1)} tok/s`) : ''; };
- const formatPct = (r) => { const n = Number(r); return Number.isFinite(n) && n >= 0 ? `${Math.min(100, Math.max(0, n <= 1 ? n * 100 : n)).toFixed(1).replace(/\.0$/, '')}%` : ''; };
- const posNum = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
- const pickDisplayTps = (sp) => {
-  if (!sp || typeof sp !== 'object') return null;
-  const rec = posNum(sp.recentSustainedTps) ?? posNum(sp.windowTps) ?? posNum(sp.sustainedTps);
-  if (rec !== null) return rec;
-  const lat = posNum(sp.latestTps), avg = posNum(sp.sessionTps) ?? posNum(sp.tps);
-  return lat !== null ? (avg !== null && ((sp.latestShortSample && lat > avg * 1.8) || (lat > 260 && lat > avg * 2)) ? avg : lat) : avg;
- };
- const cacheWarnLevel = (c) => (!c?.latestBreak ? '' : Number.isFinite(Number(c.latestHitRate)) && Number(c.latestHitRate) < 0.45 ? '2' : '1');
- const pickDisplayPeakTps = (sp) => {
-  if (!sp || typeof sp !== 'object') return null;
-  const pk = posNum(sp.sustainedPeakTps);
-  if (pk !== null) return pk;
-  const raw = posNum(sp.peakTps);
-  if (raw === null || raw > 360) return null;
-  const base = posNum(sp.sustainedTps) ?? posNum(sp.tps);
-  return base !== null && raw > Math.max(260, base * 2.5) ? null : raw;
- };
- const readNativeContextPct = (doc, snap, trig = null) => {
-  const btn = trig || doc?.querySelector?.(TRIG_SEL);
-  if (btn) {
-   const m = `${btn.getAttribute?.('aria-label') || ''} ${btn.textContent || ''}`.match(/(\d+(?:\.\d+)?)\s*%/);
-   if (m && Number.isFinite(Number(m[1]))) return Number(m[1]);
+ const getStrings=(lang)=>I18N[resolveLang(lang)]||I18N.en;
+ const parseMetricsPref=(raw)=>{
+  const s=String(raw||'').trim().toLowerCase(),out=[];
+  if(!s||s==='auto')return['speed','cache'];
+  for(const p of s.split(/[\s,;|]+/).filter(Boolean)){
+   if(p==='auto')for(const x of['speed','cache']){if(!out.includes(x))out.push(x);}
+   else if((p==='speed'||p==='cache'||p==='tokens')&&!out.includes(p))out.push(p);
   }
-  const ctx = snap?.speed?.context, raw = ctx?.usedPercent ?? ctx?.pct ?? (ctx?.usedFraction != null ? Number(ctx.usedFraction) * 100 : (ctx?.ratio != null ? Number(ctx.ratio) * 100 : null));
-  return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+  return out.length?out:['speed','cache'];
  };
- const activeConvId = (win, doc) => {
-  try {
-   const href = String(win?.location?.href || ''), m = String(win?.location?.pathname || href).split(/[?#]/)[0].match(UUID_RE) || href.match(UUID_RE);
-   if (m) return m[0];
-  } catch {}
-  try {
-   const sel = doc?.querySelector?.('[data-testid="conversation-row-sidebar"][data-selected="true"]');
-   const m = (sel?.getAttribute?.('data-conversation-id') || sel?.getAttribute?.('data-cascade-id') || '').match(UUID_RE);
-   if (m) return m[0];
-  } catch {}
+ const formatCompactTokens=(n)=>{
+  const v=Number(n);
+  if(!Number.isFinite(v)||v<0)return '';
+  if(v>=1e9)return `${(v/1e9).toFixed(2).replace(/\.?0+$/,'')}B`;
+  if(v>=1e6)return `${(v/1e6).toFixed(2).replace(/\.?0+$/,'')}M`;
+  return v>=1e3?`${(v/1e3).toFixed(1).replace(/\.0$/,'')}K`:String(Math.round(v));
+ };
+ const formatTtft=(sec)=>{const v=Number(sec);return Number.isFinite(v)&&v>0?(v<1?`${Math.round(v*1000)}ms`:`${v.toFixed(2).replace(/0$/,'')}s`):'';};
+ const formatTps=(v)=>{const n=Number(v);return Number.isFinite(n)&&n>0?(n>=100?`${Math.round(n)} tok/s`:`${n.toFixed(1)} tok/s`):'';};
+ const formatPct=(r)=>{const n=Number(r);return Number.isFinite(n)&&n>=0?`${Math.min(100,Math.max(0,n<=1?n*100:n)).toFixed(1).replace(/\.0$/,'')}%`:'';};
+ const posNum=(v)=>{const n=Number(v);return Number.isFinite(n)&&n>0?n:null;};
+ const pickDisplayTps=(sp)=>{
+  if(!sp||typeof sp!=='object')return null;
+  const rec=posNum(sp.recentSustainedTps)??posNum(sp.windowTps)??posNum(sp.sustainedTps);
+  if(rec!==null)return rec;
+  const lat=posNum(sp.latestTps),avg=posNum(sp.sessionTps)??posNum(sp.tps);
+  return lat!==null?(avg!==null&&((sp.latestShortSample&&lat>avg*1.8)||(lat>260&&lat>avg*2))?avg:lat):avg;
+ };
+ const cacheWarnLevel=(c)=>(!c?.latestBreak?'':Number.isFinite(Number(c.latestHitRate))&&Number(c.latestHitRate)<0.45?'2':'1');
+ const pickDisplayPeakTps=(sp)=>{
+  if(!sp||typeof sp!=='object')return null;
+  const pk=posNum(sp.sustainedPeakTps);
+  if(pk!==null)return pk;
+  const raw=posNum(sp.peakTps);
+  if(raw===null||raw>360)return null;
+  const base=posNum(sp.sustainedTps)??posNum(sp.tps);
+  return base!==null&&raw>Math.max(260,base*2.5)?null:raw;
+ };
+ const readNativeContextPct=(doc,snap,trig=null)=>{
+  const btn=trig||doc?.querySelector?.(TRIG_SEL);
+  if(btn){
+   const m=`${btn.getAttribute?.('aria-label')||''} ${btn.textContent||''}`.match(/(\d+(?:\.\d+)?)\s*%/);
+   if(m&&Number.isFinite(Number(m[1])))return Number(m[1]);
+  }
+  const ctx=snap?.speed?.context,raw=ctx?.usedPercent??ctx?.pct??(ctx?.usedFraction!=null?Number(ctx.usedFraction)*100:(ctx?.ratio!=null?Number(ctx.ratio)*100:null));
+  return raw!=null&&Number.isFinite(Number(raw))?Number(raw):null;
+ };
+ const activeConvId=(win,doc)=>{
+  try{
+   const href=String(win?.location?.href||''),m=String(win?.location?.pathname||href).split(/[?#]/)[0].match(UUID_RE)||href.match(UUID_RE);
+   if(m)return m[0];
+  }catch{}
+  try{
+   const sel=doc?.querySelector?.('[data-testid="conversation-row-sidebar"][data-selected="true"]');
+   const m=(sel?.getAttribute?.('data-conversation-id')||sel?.getAttribute?.('data-cascade-id')||'').match(UUID_RE);
+   if(m)return m[0];
+  }catch{}
   return null;
  };
- const convIdForEl = (win, doc, el) => {
-  if (el) {
-   const pane = el.closest?.(PANE_SEL) || el;
-   const readId = (n) => (n?.getAttribute?.('data-cascade-id') || n?.getAttribute?.('data-conversation-id') || '').match(UUID_RE)?.[0] || null;
-   const hit = readId(pane) || readId(pane.querySelector?.('[data-cascade-id],[data-conversation-id]'));
-   if (hit) return hit;
-   if (el.closest?.('[data-testid="subagent-tab-conversation"]')) {
-    try { const m = String(win?.location?.search || '').match(/tab=[^&]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i); if (m) return m[1]; } catch {}
+ const convIdForEl=(win,doc,el)=>{
+  if(el){
+   const pane=el.closest?.(PANE_SEL)||el;
+   const readId=(n)=>(n?.getAttribute?.('data-cascade-id')||n?.getAttribute?.('data-conversation-id')||'').match(UUID_RE)?.[0]||null;
+   const hit=readId(pane)||readId(pane.querySelector?.('[data-cascade-id],[data-conversation-id]'));
+   if(hit)return hit;
+   if(el.closest?.('[data-testid="subagent-tab-conversation"]')){
+    try{const m=String(win?.location?.search||'').match(/tab=[^&]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);if(m)return m[1];}catch{}
    }
   }
-  return activeConvId(win, doc);
+  return activeConvId(win,doc);
  };
- const NO_TR = [['translate', 'no'], ['data-ag-no-i18n', ''], ['data-ag-owned', '1'], ['data-ag-localization-skip', 'true'], ['data-no-translate', 'true'], ['data-agy-no-translate', 'true'], ['data-antigravity-zh-skip', '1']];
- const markNoTr = (el) => { if (el?.setAttribute) for (const [k, v] of NO_TR) el.setAttribute(k, v); return el; };
- const listEls = (n, s) => { if (!n) return []; const a = typeof n.querySelectorAll === 'function' ? Array.from(n.querySelectorAll(s) || []) : []; if (a.length) return a; const o = n.querySelector?.(s); return o ? [o] : []; };
- const isExp = (t) => Boolean(t && (t.getAttribute?.('aria-expanded') === 'true' || t.hasAttribute?.('data-popup-open')));
- const isClosingPop = (el) => Boolean(el && (el.hasAttribute?.('data-ending-style') || el.hasAttribute?.('data-closed')));
- const findNativePopover = (doc) => {
-  if (!doc) return null;
-  const trigs = listEls(doc, TRIG_SEL);
-  if (!trigs.length) return null;
-  let expTrig = null;
-  for (const t of trigs) {
-   if (isExp(t) && !expTrig) expTrig = t;
-   const cid = t.getAttribute?.('aria-controls'), byId = cid ? doc.getElementById?.(cid) : null;
-   if (byId && byId.isConnected !== false && !isClosingPop(byId)) return { popover: byId, trigger: t };
+ const NO_TR=[['translate','no'],['data-ag-no-i18n',''],['data-ag-owned','1'],['data-ag-localization-skip','true'],['data-no-translate','true'],['data-agy-no-translate','true'],['data-antigravity-zh-skip','1']];
+ const markNoTr=(el)=>{if(el?.setAttribute)for(const[k,v]of NO_TR)el.setAttribute(k,v);return el;};
+ const listEls=(n,s)=>{if(!n)return[];const a=typeof n.querySelectorAll==='function'?Array.from(n.querySelectorAll(s)||[]):[];if(a.length)return a;const o=n.querySelector?.(s);return o?[o]:[];};
+ const isExp=(t)=>Boolean(t&&(t.getAttribute?.('aria-expanded')==='true'||t.hasAttribute?.('data-popup-open')));
+ const isClosingPop=(el)=>Boolean(el&&(el.hasAttribute?.('data-ending-style')||el.hasAttribute?.('data-closed')));
+ const findNativePopover=(doc)=>{
+  if(!doc)return null;
+  const trigs=listEls(doc,TRIG_SEL);
+  if(!trigs.length)return null;
+  let expTrig=null;
+  for(const t of trigs){
+   if(isExp(t)&&!expTrig)expTrig=t;
+   const cid=t.getAttribute?.('aria-controls'),byId=cid?doc.getElementById?.(cid):null;
+   if(byId&&byId.isConnected!==false&&!isClosingPop(byId))return{popover:byId,trigger:t};
   }
-  if (!expTrig) return null;
-  for (const el of listEls(doc, '[role="dialog"],.agy-overlay[data-open],[data-base-ui-portal] [data-open],[data-side][data-open]')) {
-   if (!el || isClosingPop(el) || el.hasAttribute?.('data-ag-cs-settings-dlg') || el.getAttribute?.('data-testid') === 'model-selector-panel') continue;
-   const txt = String(el.textContent || '');
-   if (/% used|Instructions and tools|上下文窗口|Context window|コンテキストウィンドウ|Kontextfenster/i.test(txt) || (/% left/i.test(txt) && /Context|上下文|コンテキスト|Kontext/i.test(txt))) return { popover: el, trigger: expTrig };
+  if(!expTrig)return null;
+  for(const el of listEls(doc,'[role="dialog"],.agy-overlay[data-open],[data-base-ui-portal] [data-open],[data-side][data-open]')){
+   if(!el||isClosingPop(el)||el.hasAttribute?.('data-ag-cs-settings-dlg')||el.getAttribute?.('data-testid')==='model-selector-panel')continue;
+   const txt=String(el.textContent||'');
+   if(/% used|Instructions and tools|上下文窗口|Context window|コンテキストウィンドウ|Kontextfenster/i.test(txt)||(/% left/i.test(txt)&&/Context|上下文|コンテキスト|Kontext/i.test(txt)))return{popover:el,trigger:expTrig};
   }
   return null;
  };
@@ -130,7 +130,7 @@
   const gen = (Number(win?.__agPrismTelGen || 0) || 0) + 1;
   if (win) { try { win.__agPrismTelGen = gen; } catch {} }
   let cfg = { telemetryModule: 'auto', telemetryMetrics: 'auto', telemetryPopoverStyle: 'classic', language: 'auto' };
-  let latestSnap = null, destroyed = false, pollTm = 0, inflight = null, inflightCid = null, reqSeq = 0, lastCid = null;
+  let latestSnap = null, cachedGroups = null, destroyed = false, pollTm = 0, hovTm = 0, inflight = null, inflightCid = null, reqSeq = 0, lastCid = null;
   let unsubBus = null, mutObs = null, popQueued = false, classicCard = null, activeClassicFooter = null;
   const snapMap = new Map(), tuMap = new Map(), footMap = new Map(), trigMap = new Map();
   const isStale = () => destroyed || Boolean(win && win.__agPrismTelGen && win.__agPrismTelGen !== gen);
@@ -146,6 +146,8 @@
   const snapFor = (el) => { const k = String(convIdForEl(win, doc, el) || '').toLowerCase(); return (k && snapMap.get(k)) || latestSnap; };
   const trigFor = (f) => f?.querySelector?.(TRIG_SEL) || f?.closest?.(PANE_SEL)?.querySelector?.(TRIG_SEL) || doc?.querySelector?.(TRIG_SEL) || null;
   const rememberSnap = (cid, snap) => {
+   if (Array.isArray(snap?.groups) && snap.groups.length) cachedGroups = snap.groups;
+   else if (cachedGroups && snap && !snap.groups?.length) snap = { ...snap, groups: cachedGroups };
    latestSnap = snap;
    const k = String(cid || snap?.speed?.conversationId || '').toLowerCase();
    if (!k) return;
@@ -157,6 +159,7 @@
    if (!doc?.querySelectorAll) return;
    for (const a of LAY_ATTRS) doc.querySelectorAll(`[${a}="1"]`).forEach((n) => { n.removeAttribute(a); });
    doc.querySelectorAll(`[${NATIVE_ATTR}="1"]`).forEach((n) => { n.remove(); });
+   try { getFusion()?.clearNativeQuotaAlerts?.(doc); } catch {}
   };
   const ensureClassicCard = () => classicCard || (getFusion()?.createClassicCard ? (classicCard = getFusion().createClassicCard({ win, doc, onRefresh: (a) => refresh({ immediate: true, force: true, quotaRefresh: true, includeQuota: true, conversationId: convIdForEl(win, doc, a || activeClassicFooter) }) })) : null);
   const buildClassicPayload = (f) => {
@@ -206,7 +209,7 @@
     if (!e) {
      const host = markNoTr(mk('div')), btn = mk('button', 'bar'); host.setAttribute('data-ag-prism-pulse-bar', '1'); btn.type = 'button';
      if (typeof host.attachShadow === 'function') { const sr = host.attachShadow({ mode: 'open' }); sr.appendChild(mk('style', '', SHADOW_CSS)); sr.appendChild(btn); } else host.appendChild(btn);
-     const evs = [['click', (ev) => onBarClick(ev, f)], ['pointerenter', () => { if (guardLive() && !isOff() && isClassicStyle()) openClassic(f, false); }], ['pointerleave', () => { if (guardLive() && isClassicStyle()) classicCard?.scheduleClose?.(180); }]];
+     const evs=[['click',(ev)=>onBarClick(ev,f)],['pointerenter',()=>{if(!guardLive()||isOff()||!isClassicStyle())return;if(classicCard?.isOpen?.()){classicCard.cancelClose?.();return;}hovTm=clrTm(hovTm);hovTm=setTimeout(()=>{hovTm=0;if(guardLive()&&!isOff()&&isClassicStyle())openClassic(f,false);},340);}],['pointerleave',()=>{hovTm=clrTm(hovTm);if(guardLive()&&isClassicStyle())classicCard?.scheduleClose?.(200);}]];
      bindEv(btn, true, evs);
      let ro = null;
      if (RO) { ro = new RO((es) => { if (!guardLive() || isOff()) return; const w = es?.[0]?.contentRect?.width || 0, t = w > 0 && w < 390 ? '1 2' : w > 0 && w < 480 ? '1' : ''; if (t) { if (f.getAttribute?.('data-t') !== t) f.setAttribute?.('data-t', t); } else if (f.hasAttribute?.('data-t')) f.removeAttribute?.('data-t'); }); try { ro.observe(f); } catch {} }
@@ -219,14 +222,12 @@
    }
    return live;
   };
-  const onBarClick = (ev, f) => {
-   ev?.preventDefault?.(); ev?.stopPropagation?.();
-   if (isClassicStyle()) { openClassic(f, true); return; }
-   const t = trigFor(f);
-   if (!t || typeof t.click !== 'function') return;
-   const wasOpen = isExp(t);
-   t.click();
-   if (!wasOpen) { resyncPop(); void refresh(false, convIdForEl(win, doc, f)); }
+  const onBarClick=(ev,f)=>{
+   ev?.preventDefault?.();ev?.stopPropagation?.();hovTm=clrTm(hovTm);
+   if(isClassicStyle()){openClassic(f,true);return;}
+   const t=trigFor(f);if(!t||typeof t.click!=='function')return;
+   const wasOpen=isExp(t);t.click();
+   if(!wasOpen){resyncPop();void refresh(false,convIdForEl(win,doc,f));}
   };
   const renderBar = () => {
    const str = getStrings(cfg.language), prefs = parseMetricsPref(cfg.telemetryMetrics);
@@ -294,6 +295,7 @@
    if (!found?.popover) return;
    const { popover: pop, trigger } = found, ctxP = pop.querySelector?.('[data-testid="context-usage-panel"]'), qP = pop.querySelector?.('[data-testid="model-quota-panel"]'), wrap = ctxP?.parentElement, uCol = qP?.parentElement;
    if (ctxP && qP && wrap?.parentElement === pop && uCol?.parentElement === wrap) for (const [el, a] of [[pop, LAY_ATTRS[0]], [wrap, LAY_ATTRS[1]], [uCol, LAY_ATTRS[2]]]) if (el.getAttribute?.(a) !== '1') el.setAttribute?.(a, '1');
+   try { getFusion()?.syncNativeQuotaAlerts?.(pop, cfg.language, doc, win); } catch {}
    const snap = snapFor(trigger), str = getStrings(cfg.language), { rows } = buildPopoverRows(snap?.speed, str, convIdForEl(win, doc, trigger));
    let sec = pop.querySelector?.(`[${NATIVE_ATTR}="1"]`);
    if (!rows.length) { sec?.remove?.(); return; }
@@ -380,7 +382,7 @@
    if (classicCard) { try { classicCard.destroy(); } catch {} classicCard = null; }
    activeClassicFooter = null;
    try { getFusion()?.cleanup?.(doc); } catch {}
-   clearLayAttrs(); pollTm = clrTm(pollTm);
+   clearLayAttrs(); pollTm = clrTm(pollTm); hovTm = clrTm(hovTm);
   };
   const sync = (nextCfg) => {
    if (!guardLive()) return;

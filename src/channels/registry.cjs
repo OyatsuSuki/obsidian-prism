@@ -250,9 +250,16 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'telemetry', channelNumber: 13, order: 130, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,
-    label: 'Telemetry Bar & Native Popover Fusion', configKeys: ['telemetryModule', 'telemetryMetrics', 'telemetryPopoverStyle', 'language'],
-    files: ['vendor/pulse-dashboard/telemetry-popover-fusion.js', 'vendor/pulse-dashboard/telemetry-bar.js'],
-    mountGlobal: '__agPrismTelemetry', respectSkippedByLiveCfg: true, budgetBytes: 48 * 1024,
+    label: 'Telemetry Bar & Dual-Style Vial/Native Popover', configKeys: ['telemetryModule', 'telemetryMetrics', 'telemetryPopoverStyle', 'language'],
+    files: [
+      'vendor/pulse-dashboard/vial-shader.js',
+      'vendor/pulse-dashboard/vial-2d.js',
+      'vendor/pulse-dashboard/vial-core.js',
+      'vendor/pulse-dashboard/classic-card-style.js',
+      'vendor/pulse-dashboard/telemetry-popover-fusion.js',
+      'vendor/pulse-dashboard/telemetry-bar.js',
+    ],
+    mountGlobal: '__agPrismTelemetry', respectSkippedByLiveCfg: true, budgetBytes: 128 * 1024,
     probeLines: [
       'hasTelemetry: Boolean(window.__agPrismTelemetry || globalThis.__agPrismTelemetry)',
       "telemetryCodeHash: String((window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.__prismCodeHash || '')",

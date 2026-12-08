@@ -2291,7 +2291,23 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
   const ctxPanel = env.makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' } });
   const uCol = env.makeNode('div');
   const qPanel = env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } });
-  qPanel.appendChild(env.makeNode('div', { text: 'Claude 18% left · resets in 3h 20m' }));
+  qPanel.appendChild(env.makeNode('div', { text: 'Usage' }));
+  const qListWrap = env.makeNode('div');
+  const qGrpGemini = env.makeNode('div');
+  qGrpGemini.appendChild(env.makeNode('div', { text: 'Gemini Models' }));
+  qGrpGemini.appendChild(env.makeNode('div', { text: 'Weekly limit 68% left Resets in 5d' }));
+  qGrpGemini.appendChild(env.makeNode('div', { text: '5h limit 92% left Resets in 3h 40m' }));
+  qListWrap.appendChild(qGrpGemini);
+  const qGrpIdle = env.makeNode('div');
+  qGrpIdle.appendChild(env.makeNode('div', { text: 'GPT models' }));
+  qGrpIdle.appendChild(env.makeNode('div', { text: 'Weekly limit 100% left' }));
+  qGrpIdle.appendChild(env.makeNode('div', { text: '5h limit 100% left' }));
+  qListWrap.appendChild(qGrpIdle);
+  const qGrpClaude = env.makeNode('div');
+  qGrpClaude.appendChild(env.makeNode('div', { text: 'Claude models' }));
+  qGrpClaude.appendChild(env.makeNode('div', { text: '5h limit 18% left Resets in 3h 20m' }));
+  qListWrap.appendChild(qGrpClaude);
+  qPanel.appendChild(qListWrap);
   uCol.appendChild(qPanel);
   inner.appendChild(ctxPanel);
   inner.appendChild(uCol);
@@ -2374,14 +2390,22 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
     assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), null, 'Classic mode must not alter native popover layout');
     assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'Classic mode must not inject rows into native popover');
 
-    // 2) Hovering or clicking #ag-prism-pulse-bar opens standalone classic Shadow DOM card without clicking native trigger
+    // 2) Hovering has a 340ms dwell intent delay (brushing past does NOT pop open); dwelling opens & anchors by bottom; clicking pins immediately
     const bar = footer.querySelector('#ag-prism-pulse-bar');
     const barBtn = bar?.shadowRoot?.querySelector('button.bar');
     assert.ok(bar && barBtn, 'Telemetry bar & shadow button mounted in footer');
     barBtn.dispatchEvent({ type: 'pointerenter' });
-    await sleep(15);
+    await sleep(60);
+    barBtn.dispatchEvent({ type: 'pointerleave' });
+    await sleep(320);
+    assert.equal(env.doc.getElementById('ag-prism-pulse-card-portal'), null, 'Brief brush past bar must NOT trigger classic card');
+
+    barBtn.dispatchEvent({ type: 'pointerenter' });
+    await sleep(380);
     const portal0 = env.doc.getElementById('ag-prism-pulse-card-portal');
-    assert.ok(portal0 && portal0.hidden === false, 'Hovering bar in classic mode must open classic card');
+    assert.ok(portal0 && portal0.hidden === false, 'Dwelling >=340ms on bar in classic mode must open classic card');
+    assert.equal(portal0.style.top, 'auto', 'Classic card must anchor from bottom (top:auto) for zero vertical jump');
+    assert.ok(/^\d+px$/.test(portal0.style.bottom), `Classic card must set explicit bottom px, got ${portal0.style.bottom}`);
     // Click pins the classic card
     barBtn.click();
     await sleep(15);
@@ -2408,7 +2432,7 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
     qTabs[1].click();
     assert.equal(sr.querySelectorAll('.qtab')[1].getAttribute('aria-pressed'), 'true', 'Clicking Claude tab must switch active quota group');
     const exhaustBadge = sr.querySelector('.qbadge[data-status="exhaust"]');
-    assert.ok(exhaustBadge && exhaustBadge.textContent.includes('提前耗尽'), 'Fast-burning Claude 5h quota must show exhaust pacing badge');
+    assert.ok(exhaustBadge && exhaustBadge.textContent.includes('提前耗尽') && exhaustBadge.textContent.includes('约'), `Fast-burning Claude 5h quota must show exhaust badge with ETA, got ${exhaustBadge?.textContent}`);
 
     // Manual refresh button forces quotaRefresh:true
     const beforeRef = rpcCalls.length;
@@ -2445,13 +2469,19 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
     assert.ok(nativeSec && nativeSec.querySelectorAll('.ag-pt-row').length >= 4, 'Native style must mount pure key-value .ag-pt-row rows');
     assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'Native style must have zero vial rail');
     assert.equal(pop.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'Native style must have zero /compact button');
-    assert.equal(pop.querySelector('[data-ag-prism-quota-badge="1"]'), null, 'Native style must have zero quota badges');
+    const nativeOk = qGrpGemini.querySelector('[data-ag-prism-quota-badge="1"]');
+    assert.ok(nativeOk && nativeOk.getAttribute('data-status') === 'ok' && nativeOk.textContent === '充裕', `Native style must show 充裕 badge for healthy group, got ${nativeOk?.getAttribute('data-status')}/${nativeOk?.textContent}`);
+    const nativeIdle = qGrpIdle.querySelector('[data-ag-prism-quota-badge="1"]');
+    assert.ok(nativeIdle && nativeIdle.getAttribute('data-status') === 'idle' && nativeIdle.textContent === '待命', `Native style must show 待命 badge for untouched 100% group, got ${nativeIdle?.getAttribute('data-status')}/${nativeIdle?.textContent}`);
+    const nativeExhaust = qGrpClaude.querySelector('[data-ag-prism-quota-badge="1"]');
+    assert.ok(nativeExhaust && nativeExhaust.getAttribute('data-status') === 'exhaust' && nativeExhaust.textContent.includes('提前耗尽') && nativeExhaust.textContent.includes('约'), `Native style must show zero-RPC exhaust badge with ETA on group header, got ${nativeExhaust?.textContent}`);
     assert.ok(rpcCalls.slice(callsBeforeNative).every((c) => c.includeQuota === false), 'Native style must make zero quota RPCs');
 
-    // 4) Live switch native -> classic: immediately strips 2-col layout & native telemetry rows
+    // 4) Live switch native -> classic: immediately strips 2-col layout, native telemetry rows & native quota badges
     ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'classic', language: 'zh-CN' });
     assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), null, 'Switching back to classic must strip 2-col attribute');
     assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'Switching back to classic must remove native telemetry section');
+    assert.equal(pop.querySelector('[data-ag-prism-quota-badge="1"]'), null, 'Switching back to classic must remove native quota badges');
 
     // 5) Instant session-switch refresh passes freshContext: true
     win.location.href = `https://127.0.0.1:41621/c/${CID_2}`;
@@ -2465,4 +2495,49 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
   }
   assert.equal(env.doc.getElementById('ag-prism-pulse-card-portal'), null, 'destroy() must remove classic card portal');
   assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'destroy() must leave native popover clean');
+});
+
+test('Recent-consumption quota forecast: avoids false weekly exhaust alarms, reacts to real recent burn, and calms down when idle', () => {
+  const fusion = require('../vendor/pulse-dashboard/telemetry-popover-fusion.js');
+  const now = Date.now();
+  const makeWin = () => {
+    const map = new Map();
+    return {
+      localStorage: {
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => { map.set(k, String(v)); },
+      },
+    };
+  };
+
+  // 1) Cold-start weekly with 68% left / 5d left and calm 5h (92% left) must NOT scream exhaust
+  const w1 = makeWin();
+  const fcCold = fusion.computeForecast({ remaining: 0.68, resetAt: now + 5 * 86400e3 }, 'weekly', now, w1, { seriesKey: 'gemini:weekly', sibling5hRem: 0.92 });
+  assert.notEqual(fcCold.status, 'exhaust', `Cold 68% weekly with calm 5h must not falsely alarm exhaust, got ${fcCold.status}`);
+
+  // 2) Active heavy recent consumption (78% -> 68% in last 6h = 1.67%/h) MUST detect exhaust with concrete ETA
+  const w2 = makeWin();
+  const resetAt = now + 5 * 86400e3;
+  w2.localStorage.setItem('ag_prism_quota_hist_v1', JSON.stringify({
+    'gemini:weekly': [{ t: now - 6 * 3600e3, r: 0.78, ra: resetAt }],
+  }));
+  const fcHeavy = fusion.computeForecast({ remaining: 0.68, resetAt }, 'weekly', now, w2, { seriesKey: 'gemini:weekly', sibling5hRem: 0.72 });
+  assert.equal(fcHeavy.status, 'exhaust', 'Heavy recent 10%/6h weekly burn must trigger exhaust');
+  assert.equal(fcHeavy.recentBased, true);
+  assert.ok(fcHeavy.exhaustInMs > 24 * 3600e3 && fcHeavy.exhaustInMs < 4 * 86400e3, `Expected ~1.7d-3d ETA, got ${fcHeavy.exhaustInMs}`);
+
+  // 3) Quiet after earlier burst (68% -> 68% over last 2h) MUST calm down to ok
+  const w3 = makeWin();
+  w3.localStorage.setItem('ag_prism_quota_hist_v1', JSON.stringify({
+    'gemini:weekly': [{ t: now - 2 * 3600e3, r: 0.68, ra: resetAt }],
+  }));
+  const fcQuiet = fusion.computeForecast({ remaining: 0.68, resetAt }, 'weekly', now, w3, { seriesKey: 'gemini:weekly', sibling5hRem: 0.95 });
+  assert.equal(fcQuiet.status, 'ok', `Zero recent consumption over 2h must calm down to ok, got ${fcQuiet.status}`);
+  assert.equal(fcQuiet.exhaustInMs, null);
+
+  // 4) Real fast-burning 5h window (14% left, 3h left) still triggers exhaust with short ETA
+  const w4 = makeWin();
+  const fc5h = fusion.computeForecast({ remaining: 0.14, resetAt: now + 3 * 3600e3 }, '5h', now, w4, { seriesKey: 'claude:5h' });
+  assert.equal(fc5h.status, 'exhaust');
+  assert.ok(fc5h.exhaustInMs > 0 && fc5h.exhaustInMs < 3600e3, `Expected <1h ETA, got ${fc5h.exhaustInMs}`);
 });

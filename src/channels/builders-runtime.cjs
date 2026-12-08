@@ -50,7 +50,14 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
   }
 
   function readCompiledTelemetryAssets(opts = null) {
-    const rels = ['vendor/pulse-dashboard/telemetry-popover-fusion.js', 'vendor/pulse-dashboard/telemetry-bar.js'];
+    const rels = [
+      'vendor/pulse-dashboard/vial-shader.js',
+      'vendor/pulse-dashboard/vial-2d.js',
+      'vendor/pulse-dashboard/vial-core.js',
+      'vendor/pulse-dashboard/classic-card-style.js',
+      'vendor/pulse-dashboard/telemetry-popover-fusion.js',
+      'vendor/pulse-dashboard/telemetry-bar.js',
+    ];
     const absPaths = rels.map((rel) => path.join(rootDir, ...rel.split('/')));
     if (absPaths.some((p) => !fs.existsSync(p))) {
       return { sig: '', minRuntime: '', codeHash: '' };
@@ -68,8 +75,10 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       fileEntries,
       opts,
       compileFn: () => {
-        const minParts = absPaths.map((p) => {
-          const rawSrc = minifyEmbeddedCssTemplate(fs.readFileSync(p, 'utf8'));
+        const minParts = absPaths.map((p, idx) => {
+          let rawSrc = fs.readFileSync(p, 'utf8');
+          if (idx === 0) rawSrc = minifyEmbeddedGlslTemplates(rawSrc);
+          else if (idx >= 3) rawSrc = minifyEmbeddedCssTemplate(rawSrc);
           return minifySingleSource(rawSrc, { allowMemberProps: false });
         });
         const minRuntime = minParts.join(';\n');
@@ -98,11 +107,12 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const cleanupTelemetry = () => {
       try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
       try { (window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.destroy?.(); } catch {}
-      try { document.querySelectorAll?.('#ag-prism-pulse-bar,#ag-prism-pulse-card-portal,#ag-prism-tel-fusion-css,[data-ag-prism-pulse-bar],[data-ag-prism-classic-card="1"],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"],[data-ag-prism-ctx-acts="1"],[data-ag-prism-compact-btn="1"],[data-ag-prism-vial-rail="1"],[data-ag-prism-quota-badge="1"],[data-ag-prism-quota-strip="1"]')?.forEach?.((n) => n.remove()); } catch {}
+      try { document.querySelectorAll?.('#ag-prism-pulse-bar,#ag-prism-pulse-card-portal,#ag-prism-tel-fusion-css,#ag-prism-native-qbadge-css,[data-ag-prism-pulse-bar],[data-ag-prism-classic-card="1"],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"],[data-ag-prism-ctx-acts="1"],[data-ag-prism-compact-btn="1"],[data-ag-prism-vial-rail="1"],[data-ag-prism-quota-badge="1"],[data-ag-prism-quota-strip="1"]')?.forEach?.((n) => n.remove()); } catch {}
+      try { document.querySelectorAll?.('[data-ag-prism-qhdr="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-qhdr')); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-ctx-host="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-ctx-host')); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-vial-on="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-vial-on')); } catch {}
-      try { delete window.__agPrismTelemetry; delete window.__agPrismTelFusion; } catch {}
-      try { delete globalThis.__agPrismTelemetry; delete globalThis.__agPrismTelFusion; } catch {}
+      try { delete window.__agPrismTelemetry; delete window.__agPrismTelFusion; delete window.__agPrismClassicCardStyle; delete window.__agVialCore; delete window.__agVial2d; delete window.__agVialShader; } catch {}
+      try { delete globalThis.__agPrismTelemetry; delete globalThis.__agPrismTelFusion; delete globalThis.__agPrismClassicCardStyle; delete globalThis.__agVialCore; delete globalThis.__agVial2d; delete globalThis.__agVialShader; } catch {}
     };
     const getLiveCfg = () => {
       try {
