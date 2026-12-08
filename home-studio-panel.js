@@ -106,7 +106,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
     let usageLoading = false, usageHasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false, isExpanded = false;
     let lastUsageFetchAt = 0, lastQuotaFetchAt = 0, lastQuotaFailAt = 0, lastQuotaTabTriggerAt = 0, lastManualRefreshAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, quotaBindingSeq = 0, usageDataEpoch = 0, deferredUsageTimer = 0, heatTipRaf = 0;
     let liveQuotaSnap = null, quotaPending = null, cachedAggData = null, panelSeat = null, panelEl = null, panelBody = null, heatTipEl = null, shownHeatCell = null, pendingHeatCell = null, pendingHeatGrid = null;
-    let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local';
+    let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local', selectedModel = '';
     const scopePrefKey = 'ag-prism:homeSessionScope.v1', HC = 'ag-cs-home-', QC = 'ag-cs-quota-';
     const normStudioLang = (l) => G.__agCsI18nCore?.normalizeLanguage?.(l, 'en') || usageCore?.resolveLang?.(l) || (STUDIO_FB[l] ? l : 'en');
     const studioFb = (l) => STUDIO_FB[normStudioLang(l)] || STUDIO_FB.en;
@@ -174,7 +174,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
       clearQuota();
       cacheStore?.x();
       curScope = norm; localSaveBlocked = false; syncScopeAttr(curScope);
-      activeWorkspace = 'all'; detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = ''; lastUsageFetchAt = 0; cachedAggData = null; usageDataEpoch += 1;
+      activeWorkspace = 'all'; detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = selectedModel = ''; lastUsageFetchAt = 0; cachedAggData = null; usageDataEpoch += 1;
       loadScopeCache(curScope);
       return true;
     };
@@ -663,18 +663,19 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
           for (const col of columns) for (const id in col.models || {}) ids.push(id);
           const colourSpecs = resolveHomeModelColours(ids), mcOf = (id) => colourSpecs[id] || { idx: 0, dark: '#4F8BFF', light: '#2563EB' }, lightNow = isLightHomeTheme(d);
 
+          let chartEl, dayTotals;
           if (columns.length) {
             let peak = 0, peakIdx = -1;
-            const dayTotals = columns.map((col, ci) => { let sum = 0; for (const k in col.models) sum += col.models[k]; if (sum > peak) { peak = sum; peakIdx = ci; } return sum; });
+            dayTotals = columns.map((col, ci) => { let sum = 0; for (const k in col.models) sum += col.models[k]; if (sum > peak) { peak = sum; peakIdx = ci; } return sum; });
             const top = usageCore.axisMax(peak), cC = HC + 'chart-', plot = dv(cC + 'plot'), bars = dv(cC + 'bars');
             for (const at of [1, 0.75, 0.5, 0.25, 0]) { const tick = sp(cC + 'tick', top > 0 ? fmtTok(top * at) : ''); tick.style.bottom = `${at * 100}%`; ap(plot, tick); }
             for (let ci = 0; ci < columns.length; ci++) {
               const col = columns[ci], dayTotal = dayTotals[ci], colEl = sp(cC + 'col');
               colEl.title = `${fmtD(fmt, col.date)} · ${fmtTok(dayTotal)}`;
               colEl.style.height = `${top > 0 ? (dayTotal / top) * 100 : 0}%`;
-            for (const [mId, tok] of Object.entries(col.models).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) { const seg = applyModelSwatchColor(sp(cC + 'seg'), mcOf(mId), lightNow); seg.style.height = `${dayTotal > 0 ? (tok / dayTotal) * 100 : 0}%`; ap(colEl, seg); }
-            ap(bars, colEl);
-          }
+              for (const [mId, tok] of Object.entries(col.models).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) { const seg = applyModelSwatchColor(sp(cC + 'seg', { 'data-model': mId }), mcOf(mId), lightNow); seg.style.height = `${dayTotal > 0 ? (tok / dayTotal) * 100 : 0}%`; ap(colEl, seg); }
+              ap(bars, colEl);
+            }
           ap(plot, bars);
           if (top > 0 && isFn(d?.createElementNS)) {
             const sv = (t, a) => mkSv(d, t, a), nP = dayTotals.length, f = (v) => v.toFixed(1), cl = (v, a, b) => Math.max(a, Math.min(b, v)), vE = 'vector-effect', nS = 'non-scaling-stroke';
@@ -692,7 +693,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
             if (peak > 0 && peakIdx >= 0) { const dot = sp(cC + 'peak', { 'aria-hidden': 'true' }); dot.style.left = `${nP < 2 ? 50 : ((peakIdx + 0.5) / nP) * 100}%`; dot.style.bottom = `${Math.min(99, (peak / top) * 100).toFixed(2)}%`; ap(plot, dot); }
           }
             const axis = dv(cC + 'axis');
-            ap(panel, ap(dv(HC + 'chart'), plot, axis));
+            ap(panel, chartEl = ap(dv(HC + 'chart'), plot, axis));
             G.requestAnimationFrame?.(() => {
               if (isDestroyed() || !axis.isConnected) return;
               const labels = columns.map((c) => fmtD(fmt, c.date)), ticks = usageCore.homeChartTicks(labels.map((l) => Math.max(32, l.length * 6.5)), plot.clientWidth || 420);
@@ -702,11 +703,12 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
 
       const totalAll = models.reduce((s, m) => s + m.tokens, 0), rowCap = usageCore.HOME_MODEL_ROWS, shown = modelsExpanded ? models : models.slice(0, rowCap), mC = HC + 'model', listEl = dv(mC + 's');
       for (const m of shown) {
-        const row = dv(mC), inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
+        const row = dv(mC, { 'data-model': m.id }), inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
         row.title = `${m.id} · ${m.sessions} ${ui.sessionsUnit || 'sessions'}${m.tokens > 0 && m.subagentTokens > 0 ? ` · ${ui.swarmBadge || fb[2]} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : ''}`;
         ap(listEl, ap(row, applyModelSwatchColor(sp(mC + '-swatch'), mcOf(m.id), lightNow), sp(mC + '-name', m.id), sp(mC + '-split', `${fmtTok(inp)} ${ui.tokensInShort || fb[3]} · ${fmtTok(m.output || 0)} ${ui.tokensOutShort || fb[4]}${isFin(m.cacheHitRate) ? ` · ${Math.round(m.cacheHitRate * 100)}% ${ui.cacheShort || 'Cache'}` : ''}`), sp(mC + '-share', totalAll > 0 ? (Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%' : '—')));
       }
           if (models.length > rowCap) { const hc = models.length - rowCap; ap(listEl, bt(mC + 's-more', modelsExpanded ? ui.showLess || 'Show less' : isFn(ui.showMoreN) ? ui.showMoreN(hc) : (ui.showMoreFmt || 'Show {0} more').replace('{0}', hc), () => { modelsExpanded = !modelsExpanded; renderHomePanel(); })); }
+          expApi?.bindModelHighlight?.(chartEl, listEl, columns, dayTotals, models, (dt) => fmtD(fmt, dt), fmtTok, (v) => (v == null ? selectedModel : selectedModel = v), setAttrIfChanged, runGuardedMut);
           ap(panel, listEl, makeLocalNote());
         }
       });
@@ -717,7 +719,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
       if (disposed) return;
       flushUsageCacheNow();
       disposed = true; unmountPanelSeat(); restoreGreetings(); usageRecords.clear();
-      cachedAggData = null; clearQuota();
+      cachedAggData = null; selectedModel = ''; clearQuota();
     };
 
     return {

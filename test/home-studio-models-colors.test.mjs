@@ -467,3 +467,220 @@ test('Issue #143: Home Studio decouples non-scrolling .ag-cs-home-panel shell fr
   ctl.unmountPanelSeat();
   assert.equal(home.querySelector('.ag-cs-home-panel'), null);
 });
+
+test('Models tab: hover/click/keyboard/segment selection highlights matching model across chart & dims others to neutral gray', () => {
+  const expandSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'home-studio-expand.js'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(ROOT, 'home-studio-panel.js'), 'utf8');
+  const usageCore = require(path.join(ROOT, 'usage-core.js'));
+
+  const listenersMap = new WeakMap();
+  const makeInteractiveNode = (t) => {
+    const n = makeRichDomNode(t);
+    const map = new Map();
+    listenersMap.set(n, map);
+    n.addEventListener = (ev, fn) => {
+      const list = map.get(ev) || [];
+      list.push(fn);
+      map.set(ev, list);
+    };
+    return n;
+  };
+  const fire = (el, ev, extra = {}) => {
+    const fns = listenersMap.get(el)?.get(ev) || [];
+    for (const fn of fns) fn({ target: el, preventDefault() {}, ...extra });
+  };
+
+  const html = makeInteractiveNode('html');
+  html.isConnected = true;
+  const head = makeInteractiveNode('head');
+  const body = makeInteractiveNode('body');
+  const home = makeInteractiveNode('div');
+  home.className = 'agy-home';
+  const greeting = makeInteractiveNode('div');
+  greeting.setAttribute('data-testid', 'home-greeting');
+  home.appendChild(greeting);
+  body.appendChild(home);
+  html.appendChild(head);
+  html.appendChild(body);
+
+  const fakeDoc = {
+    documentElement: html,
+    head,
+    body,
+    title: 'obsidian-prism',
+    createElement: (t) => makeInteractiveNode(t),
+    createElementNS: (_ns, t) => makeInteractiveNode(t),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+  };
+
+  const sb = {
+    document: fakeDoc,
+    window: null,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+    setTimeout,
+    clearTimeout,
+    Map, Set, WeakMap, Array, Object, Math, Number, String, Boolean, Date, JSON, Promise,
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.runInNewContext(expandSrc, sb);
+  vm.runInNewContext(panelSrc, sb);
+
+  let currentModels = [
+    { id: 'Gemini 3.1 Pro', tokens: 12000, sessions: 3, input: 8000, output: 4000, cacheHitRate: 0.4 },
+    { id: 'Claude Opus 4.5', tokens: 8000, sessions: 2, input: 5000, output: 3000, cacheHitRate: 0.5 },
+    { id: 'GPT-5', tokens: 4000, sessions: 1, input: 2500, output: 1500, cacheHitRate: 0.2 },
+  ];
+  let currentDays = [
+    { date: '2026-11-24', models: { 'Gemini 3.1 Pro': 6000, 'Claude Opus 4.5': 4000 } },
+    { date: '2026-11-25', models: { 'Gemini 3.1 Pro': 6000, 'Claude Opus 4.5': 4000, 'GPT-5': 4000 } },
+  ];
+
+  const stubUsageCore = {
+    ...usageCore,
+    HOME_MODEL_ROWS: 10,
+    aggregateUsageRollup: () => ({
+      workspaces: [],
+      sessions: 6,
+      calls: 24,
+      tokens: currentModels.reduce((s, m) => s + m.tokens, 0),
+      subagentTokens: 0,
+      cacheHitRate: 0.45,
+      activeDays: currentDays.length,
+      model: currentModels[0]?.id || '',
+      grid: { cells: [] },
+      models: currentModels,
+      modelDays: currentDays,
+    }),
+  };
+
+  const ctl = sb.__agPrismHomeStudioPanel.createHomeStudioPanelController({
+    usageCore: stubUsageCore,
+    isDestroyed: () => false,
+    getHomeLayout: () => 'studio',
+    getLang: () => 'en',
+    uiText: () => ({}),
+    getDisplayName: () => '',
+    ensureHooks: () => null,
+    canMountRealCanvas: () => false,
+    setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+    runGuardedMut: (fn) => fn(),
+  });
+
+  ctl.renderHomePanel();
+  fire(home.querySelector('[data-tab="models"]'), 'click');
+
+  // 1) CSS rules: highlight/dim selectors present, neutral gray override after dark/light [data-ag-mc], 0 filter:grayscale, 0 :has(
+  const styleEl = fakeDoc.getElementById('ag-prism-studio-v101-css');
+  assert.ok(styleEl, 'Studio style element must mount');
+  const css = styleEl.textContent;
+  assert.ok(css.includes('.ag-cs-home-chart[data-ag-hl]'), 'Chart highlight state CSS must be present');
+  assert.ok(css.includes('[data-ag-mc][data-ag-dim]{background-color:color-mix(in srgb,var(--muted-foreground) 28%,#0000);opacity:.38}'), 'Dimmed swatch/segment must desaturate to neutral muted gray');
+  assert.ok(css.includes('.ag-cs-home-models[data-ag-hl] .ag-cs-home-model'), 'Model list highlight/dim CSS must be present');
+  assert.equal(/filter\s*:\s*grayscale/i.test(css), false, 'Must not use filter:grayscale()');
+  assert.equal(css.includes(':has('), false, 'Must not use :has()');
+
+  const chart = home.querySelector('.ag-cs-home-chart');
+  const list = home.querySelector('.ag-cs-home-models');
+  const rows = home.querySelectorAll('.ag-cs-home-model');
+  const cols = home.querySelectorAll('.ag-cs-home-chart-col');
+  const segs = home.querySelectorAll('.ag-cs-home-chart-seg');
+  assert.equal(rows.length, 3);
+  assert.equal(cols.length, 2);
+  assert.equal(segs.length, 5);
+
+  const rowGpt = rows.find((r) => r.getAttribute('data-model') === 'GPT-5');
+  const rowGem = rows.find((r) => r.getAttribute('data-model') === 'Gemini 3.1 Pro');
+  const rowCla = rows.find((r) => r.getAttribute('data-model') === 'Claude Opus 4.5');
+  assert.equal(rowGpt.getAttribute('role'), 'button');
+  assert.equal(rowGpt.getAttribute('tabindex'), '0');
+  assert.equal(rowGpt.getAttribute('aria-pressed'), 'false');
+
+  // 2) Hovering a model row highlights matching segments, dims others & 0-usage days, updates day tooltips
+  fire(list, 'mouseover', { target: rowGpt.children[1] });
+  assert.equal(chart.getAttribute('data-ag-hl'), '1');
+  assert.equal(list.getAttribute('data-ag-hl'), '1');
+  assert.equal(rowGpt.getAttribute('data-hl'), '1');
+  assert.equal(rowGpt.getAttribute('data-ag-dim'), null);
+  assert.equal(rowGem.getAttribute('data-ag-dim'), '1');
+  assert.equal(rowGem.children[0].getAttribute('data-ag-dim'), '1');
+  assert.equal(cols[0].getAttribute('data-ag-dim'), '1', 'Day without GPT-5 must be dimmed');
+  assert.equal(cols[1].getAttribute('data-ag-dim'), null, 'Day with GPT-5 must stay prominent');
+  assert.ok(cols[0].title.includes('GPT-5: 0 /'), `Day 0 tooltip should show 0 for GPT-5, got: ${cols[0].title}`);
+  assert.ok(cols[1].title.includes('GPT-5: 4k /'), `Day 1 tooltip should show 4k for GPT-5, got: ${cols[1].title}`);
+  for (const s of segs) {
+    if (s.getAttribute('data-model') === 'GPT-5') {
+      assert.equal(s.getAttribute('data-hl'), '1');
+      assert.equal(s.getAttribute('data-ag-dim'), null);
+    } else {
+      assert.equal(s.getAttribute('data-hl'), null);
+      assert.equal(s.getAttribute('data-ag-dim'), '1');
+    }
+  }
+
+  // 3) Leaving list while unpinned resets all highlight/dim states & restores day tooltips
+  fire(list, 'mouseleave');
+  assert.equal(chart.getAttribute('data-ag-hl'), null);
+  assert.equal(list.getAttribute('data-ag-hl'), null);
+  assert.equal(cols[0].getAttribute('data-ag-dim'), null);
+  assert.equal(cols[0].title.includes('GPT-5'), false);
+
+  // 4) Clicking a model row pins selection; mouseleave & hovering another row keep pin active
+  fire(list, 'click', { target: rowCla });
+  assert.equal(rowCla.getAttribute('data-selected'), '1');
+  assert.equal(rowCla.getAttribute('aria-pressed'), 'true');
+  fire(list, 'mouseover', { target: rowGem });
+  fire(list, 'mouseleave');
+  assert.equal(rowCla.getAttribute('data-selected'), '1', 'Pinned selection must survive hover/leave');
+  assert.equal(rowCla.getAttribute('data-hl'), '1');
+  assert.equal(rowGem.getAttribute('data-ag-dim'), '1');
+
+  // Clicking the same pinned row again clears selection
+  fire(list, 'click', { target: rowCla });
+  assert.equal(chart.getAttribute('data-ag-hl'), null);
+  assert.equal(rowCla.getAttribute('aria-pressed'), 'false');
+
+  // 5) Clicking a chart segment pins that model; clicking blank chart plot clears pin
+  const gemSeg = segs.find((s) => s.getAttribute('data-model') === 'Gemini 3.1 Pro');
+  fire(chart, 'click', { target: gemSeg });
+  assert.equal(rowGem.getAttribute('data-selected'), '1');
+  assert.equal(rowGem.getAttribute('aria-pressed'), 'true');
+  assert.equal(rowCla.getAttribute('data-ag-dim'), '1');
+
+  const plot = home.querySelector('.ag-cs-home-chart-plot');
+  fire(chart, 'click', { target: plot });
+  assert.equal(chart.getAttribute('data-ag-hl'), null);
+  assert.equal(rowGem.getAttribute('aria-pressed'), 'false');
+
+  // 6) Keyboard Enter/Space toggles pin; Escape clears pin
+  let prevented = false;
+  fire(list, 'keydown', { target: rowGpt, key: 'Enter', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(rowGpt.getAttribute('data-selected'), '1');
+  assert.equal(rowGpt.getAttribute('aria-pressed'), 'true');
+
+  fire(list, 'keydown', { target: rowGpt, key: 'Escape' });
+  assert.equal(chart.getAttribute('data-ag-hl'), null);
+  assert.equal(rowGpt.getAttribute('aria-pressed'), 'false');
+
+  prevented = false;
+  fire(list, 'keydown', { target: rowGem, key: ' ', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(rowGem.getAttribute('data-selected'), '1');
+
+  // 7) Re-render preserves pin when model still exists, and clears pin if model disappears
+  ctl.renderHomePanel(true);
+  const reRowGem = home.querySelectorAll('.ag-cs-home-model').find((r) => r.getAttribute('data-model') === 'Gemini 3.1 Pro');
+  assert.equal(reRowGem?.getAttribute('data-selected'), '1', 'Pinned model must persist across redraw while present');
+
+  currentModels = currentModels.filter((m) => m.id !== 'Gemini 3.1 Pro');
+  currentDays = [{ date: '2026-11-25', models: { 'Claude Opus 4.5': 4000, 'GPT-5': 4000 } }];
+  fire(home.querySelector('[data-range="7d"]'), 'click');
+  assert.equal(home.querySelector('.ag-cs-home-chart')?.getAttribute('data-ag-hl'), null, 'Stale pin must clear when model leaves dataset');
+
+  ctl.dispose();
+});
