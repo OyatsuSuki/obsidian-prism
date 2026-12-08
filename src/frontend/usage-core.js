@@ -177,7 +177,7 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
   const t4 = (i, l) => pick4(L4_T[i], l);
 
   // ── v0.9.1 Quota Pools, Argon Weekly Allowance & Linear Depletion Forecast ──
-  const Q_AR = /argon|wtu/i, Q_CL = /claude|anthropic|gpt|openai/i, Q_GM = /gemini|google/i;
+  const Q_AR = /argon|wtu/i, Q_CL = /claude|anthropic|gpt|openai/i, Q_GM = /gemini|google|neon|carbon|hydrogen|orchestrator/i;
   const qKindOf = (s, fb) => (!fb && Q_AR.test(s) ? 'gemini-argon' : Q_CL.test(s) ? 'claude' : Q_GM.test(s) ? 'gemini' : fb && Q_AR.test(s) ? 'gemini-argon' : '');
   const quotaGroupKind = (g) => (!isObj(g) ? 'other' : qKindOf([g.id, g.groupId, g.name, g.label, g.displayName, g.windows?.['5h']?.id || g.fiveHour?.id, g.windows?.weekly?.id || g.weekly?.id].join(' ')) || (g.description && qKindOf(g.description, 1)) || 'other');
   const Q_KIND_LBL = { 'gemini-argon': 'Gemini (Argon)', claude: 'Claude / GPT', gemini: 'Gemini' };
@@ -359,7 +359,7 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
       if (!list.length) return null;
       if (sid) { const hit = list.find((g) => g.id === sid || g.name === sid); if (hit) return hit; }
       const byK = (k) => list.find((g) => quotaGroupKind(g) === k), ms = (isA(models) ? models.join(' ') : S(models || '')).toLowerCase();
-      return (/argon/.test(ms) ? byK('gemini-argon') || byK('gemini') : /claude|anthropic|sonnet|opus|haiku|gpt|openai|o1|o3|o4/.test(ms) ? byK('claude') : /gemini|carbon|hydrogen|pro|flash/.test(ms) ? byK('gemini') || byK('gemini-argon') : null) || list.find((g) => quotaWindows(g).length > 0) || list[0];
+      return (/argon/.test(ms) ? byK('gemini-argon') || byK('gemini') : /claude|anthropic|sonnet|opus|haiku|gpt|openai|o1|o3|o4/.test(ms) ? byK('claude') : /gemini|carbon|hydrogen|neon|orchestrator|pro|flash/.test(ms) ? byK('gemini') || byK('gemini-argon') : null) || list.find((g) => quotaWindows(g).length > 0) || list[0];
     },
     groupQuotaPace: (group, langOrZh, nowMs = Date.now()) => {
       const l = resolveLang(langOrZh), forecasts = quotaWindows(group).map(([wk, b]) => quotaForecast(b, wk, nowMs)).filter(Boolean), rank = { exhaust: 3, tight: 2, ok: 1, idle: 0 };

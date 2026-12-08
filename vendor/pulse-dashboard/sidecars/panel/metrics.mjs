@@ -399,21 +399,39 @@ export function quotaMetrics(response, now = Date.now()) {
   const text=value=>typeof value==='string'?value:'';
   const root = object(response?.response)?response.response:object(response)?response:{};
   const normWindow=raw=>{
-    const s=text(raw).trim().toLowerCase().replace(/^quota[_-]?window[_-]?/, '');
-    if(/^(?:5h|5hr|5[_-]?hours?|five[_-]?hours?)$/.test(s))return '5h';
-    if(/^(?:weekly|week|1w|7d|7[_-]?days?)$/.test(s))return 'weekly';
+    const s=text(raw).trim().toLowerCase().replace(/^quota[_-]?window[_-]?/, '').replace(/[\s_-]+(?:limit|quota|window)$/, '').trim();
+    if(/^(?:5\s*h|5\s*hr|5[\s_-]?hours?|five[\s_-]?hours?)$/.test(s))return '5h';
+    if(/^(?:weekly|week|1\s*w|1[\s_-]?week|7\s*d|7[\s_-]?days?)$/.test(s))return 'weekly';
     return null;
   };
   const SUFFIX_RE=/[-_](5h|5hr|5[_-]?hours?|five[_-]?hours?|weekly|7[_-]?days?)$/i;
+  const TOKEN_RE=/(?:^|[-_\s])(5\s*h|5\s*hr|5[\s_-]?hours?|five[\s_-]?hours?|weekly|week|1w|7\s*d|7[\s_-]?days?)(?:$|[-_\s])/i;
+  const NON_QUOTA_RE=/(?:^|[-_\s])(?:daily|monthly|annual|yearly|hourly)(?:$|[-_\s])/i;
   const bucketFamily=bucket=>text(bucket?.bucketId).replace(SUFFIX_RE, '');
   const cadence=bucket=>{
-    // Do not reinterpret an explicitly different cadence from its name.
-    if(Object.hasOwn(bucket,'window'))return normWindow(bucket.window);
-    const m=text(bucket.bucketId).match(SUFFIX_RE);
-    return m?normWindow(m[1]):null;
+    // Do not reinterpret an explicitly different cadence from its name,
+    // but treat empty/blank proto3 default window:"" as unset.
+    const explicitWin=text(bucket?.window).trim();
+    if(explicitWin)return normWindow(explicitWin);
+    const id=text(bucket?.bucketId);
+    const m=id.match(SUFFIX_RE);
+    if(m)return normWindow(m[1]);
+    if(id&&!NON_QUOTA_RE.test(id)){
+      const tm=id.match(TOKEN_RE);
+      if(tm)return normWindow(tm[1]);
+    }
+    const disp=text(bucket?.displayName).trim();
+    if(disp)return normWindow(disp);
+    return null;
   };
-  const remainingValue=(bucket,field)=>Object.hasOwn(bucket,field)?bucket[field]
-    :object(bucket.remaining)?bucket.remaining[field]:undefined;
+  const remainingValue=(bucket,field)=>{
+    if(bucket[field]!==undefined&&bucket[field]!==null)return bucket[field];
+    if(object(bucket.remaining)){
+      if(bucket.remaining.case===field&&bucket.remaining.value!==undefined)return bucket.remaining.value;
+      if(bucket.remaining[field]!==undefined)return bucket.remaining[field];
+    }
+    return undefined;
+  };
   const fraction=value=>{
     // Proto JSON uses a number. Also accept decimal text from legacy adapters,
     // but never turn null, blanks, booleans or arrays into an exhausted quota.

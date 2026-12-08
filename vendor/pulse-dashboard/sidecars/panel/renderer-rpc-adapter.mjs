@@ -37,9 +37,8 @@ function normalizeContextWindowUsage(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const est = Number(raw.estimatedTokensUsed);
   if (!Number.isSafeInteger(est) || est < 0) return undefined;
-  const mx = raw.maxContextTokens !== undefined && raw.maxContextTokens !== null ? Number(raw.maxContextTokens) : undefined;
-  const gmIdx = raw.generatorMetadataIndex !== undefined && raw.generatorMetadataIndex !== null ? Number(raw.generatorMetadataIndex) : undefined;
-  const lastIdx = raw.lastStepIndex !== undefined && raw.lastStepIndex !== null ? Number(raw.lastStepIndex) : undefined;
+  const opt = (v) => (v != null ? Number(v) : undefined);
+  const mx = opt(raw.maxContextTokens), gmIdx = opt(raw.generatorMetadataIndex), lastIdx = opt(raw.lastStepIndex);
   return {
     estimatedTokensUsed: est,
     ...(Number.isSafeInteger(mx) && mx > 0 ? { maxContextTokens: mx } : {}),
@@ -63,25 +62,20 @@ function serializeJsonForEval(val) {
 }
 
 export function protoTimestampToIso(val) {
-  if (val === undefined || val === null || val === '') return undefined;
+  if (val == null || val === '') return undefined;
   if (typeof val === 'bigint' || typeof val === 'number') {
-    const num = Number(val);
-    if (!Number.isFinite(num) || num <= 0) return undefined;
-    const d = new Date(num > 1e11 ? num : num * 1000);
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return undefined;
+    const d = new Date(n > 1e11 ? n : n * 1000);
     return Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
   }
-  if (typeof val === 'string') {
-    const ms = Date.parse(val);
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
-  }
+  if (typeof val === 'string') { const ms = Date.parse(val); return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined; }
   if (typeof val === 'object') {
-    const sec = Number(val.seconds ?? 0);
-    const nanos = Number(val.nanos ?? 0);
+    const sec = Number(val.seconds ?? 0), nanos = Number(val.nanos ?? 0);
     if (!Number.isFinite(sec) || sec <= 0) return undefined;
     const ms = sec * 1000 + (Number.isFinite(nanos) && nanos >= 0 ? Math.floor(nanos / 1e6) : 0);
-    if (!Number.isFinite(ms)) return undefined;
-    const d = new Date(ms);
-    return Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
+    const d = Number.isFinite(ms) ? new Date(ms) : null;
+    return d && Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
   }
   return undefined;
 }
@@ -179,29 +173,30 @@ const strOr = (v, fb = '') => (typeof v === 'string' ? v : fb);
 
 export function normalizeRendererQuotaSummary(raw) {
   const root = isObj(raw?.response) ? raw.response : isObj(raw) ? raw : {};
+  const normB = (b) => {
+    const out = { bucketId: strOr(b.bucketId), displayName: strOr(b.displayName), description: strOr(b.description), disabled: b.disabled === true };
+    const w = typeof b.window === 'string' ? b.window.trim() : '';
+    if (w) out.window = w;
+    const rem = b.remaining;
+    if (isObj(rem)) {
+      if (rem.case === 'remainingFraction' && rem.value !== undefined) out.remainingFraction = rem.value;
+      else if (rem.case === 'remainingAmount' && rem.value !== undefined) out.remainingAmount = rem.value;
+      else {
+        if (rem.remainingFraction !== undefined) out.remainingFraction = rem.remainingFraction;
+        if (rem.remainingAmount !== undefined) out.remainingAmount = rem.remainingAmount;
+      }
+    }
+    if (b.remainingFraction != null) out.remainingFraction = b.remainingFraction;
+    if (b.remainingAmount != null) out.remainingAmount = b.remainingAmount;
+    const iso = protoTimestampToIso(b.resetTime);
+    if (iso) out.resetTime = iso;
+    return out;
+  };
   const groups = Array.isArray(root.groups)
-    ? root.groups.filter(isObj).map((g) => ({
-        displayName: strOr(g.displayName), description: strOr(g.description),
-        buckets: Array.isArray(g.buckets) ? g.buckets.filter(isObj).map((b) => {
-          const out = { bucketId: strOr(b.bucketId), displayName: strOr(b.displayName), description: strOr(b.description), disabled: b.disabled === true };
-          if (typeof b.window === 'string') out.window = b.window;
-          if (isObj(b.remaining)) {
-            if (b.remaining.case === 'remainingFraction' && b.remaining.value !== undefined) out.remainingFraction = b.remaining.value;
-            else if (b.remaining.case === 'remainingAmount' && b.remaining.value !== undefined) out.remainingAmount = b.remaining.value;
-            else {
-              if (b.remaining.remainingFraction !== undefined) out.remainingFraction = b.remaining.remainingFraction;
-              if (b.remaining.remainingAmount !== undefined) out.remainingAmount = b.remaining.remainingAmount;
-            }
-          }
-          if (b.remainingFraction !== undefined) out.remainingFraction = b.remainingFraction;
-          if (b.remainingAmount !== undefined) out.remainingAmount = b.remainingAmount;
-          const iso = protoTimestampToIso(b.resetTime);
-          if (iso) out.resetTime = iso;
-          return out;
-        }) : [],
-      }))
+    ? root.groups.filter(isObj).map((g) => ({ displayName: strOr(g.displayName), description: strOr(g.description), buckets: Array.isArray(g.buckets) ? g.buckets.filter(isObj).map(normB) : [] }))
     : [];
-  return { response: { groups } };
+  const buckets = Array.isArray(root.buckets) ? root.buckets.filter(isObj).map(normB) : [];
+  return { response: buckets.length ? { groups, buckets } : { groups } };
 }
 
 export function normalizeRendererSummaries(raw) {
@@ -628,51 +623,48 @@ const estStrTok = (str) => {
   }
   return Math.ceil((str.length - nonAscii) / 4 + nonAscii / 1.5);
 };
-const extractReduxSums = (st) => {
-  if (!st || typeof st.getState !== 'function') return null;
-  try {
-    const s = st.getState();
-    const sums = s && s.trajectorySummaries && s.trajectorySummaries.summaries;
-    if (sums && typeof sums === 'object' && !Array.isArray(sums)) return sums;
-  } catch {}
-  return null;
+const isReduxSt = (st) => {
+  if (typeof st?.getState !== 'function') return false;
+  try { const s = st.getState(); return Boolean(s && (s.trajectorySummaries?.summaries || s.modelQuotaApi)); } catch { return false; }
 };
-const findReduxSummaries = () => {
+const findReduxStore = () => {
   try {
-    const cached = readCachedRef('__agPrismStoreRef');
-    const cachedSums = extractReduxSums(cached);
-    if (cachedSums) return cachedSums;
-    if (g && g.__agPrismStoreRef) clearCachedRef('__agPrismStoreRef');
+    const c = readCachedRef('__agPrismStoreRef');
+    if (isReduxSt(c)) return c;
+    if (g?.__agPrismStoreRef) clearCachedRef('__agPrismStoreRef');
   } catch {}
   try {
-    if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') return null;
-    const anchors = document.querySelectorAll('[data-testid="new-conversation-button"], [data-testid="home-greeting"], [data-testid="agent-input-box"], [data-testid="conversation-view"], [data-testid="conversation-row-sidebar"]');
-    for (let i = 0; i < anchors.length; i += 1) {
-      const el = anchors[i];
+    if (typeof document === 'undefined' || typeof document?.querySelectorAll !== 'function') return null;
+    for (const el of document.querySelectorAll('[data-testid="new-conversation-button"], [data-testid="home-greeting"], [data-testid="agent-input-box"], [data-testid="conversation-view"], [data-testid="conversation-row-sidebar"]')) {
       const fk = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
       for (let f = fk && el[fk], depth = 0; f && depth < 60; f = f.return, depth += 1) {
-        const mp = f.memoizedProps;
-        if (mp && mp.store && typeof mp.store.getState === 'function') {
-          const sums = extractReduxSums(mp.store);
-          if (sums) {
-            saveCachedStore(mp.store);
-            return sums;
-          }
-        }
-        for (let d = f.dependencies && f.dependencies.firstContext; d; d = d.next) {
-          const v = d.memoizedValue;
-          if (v && v.store && typeof v.store.getState === 'function') {
-            const sums = extractReduxSums(v.store);
-            if (sums) {
-              saveCachedStore(v.store);
-              return sums;
-            }
-          }
+        const st = f.memoizedProps?.store;
+        if (isReduxSt(st)) { saveCachedStore(st); return st; }
+        for (let d = f.dependencies?.firstContext; d; d = d.next) {
+          const cs = d.memoizedValue?.store;
+          if (isReduxSt(cs)) { saveCachedStore(cs); return cs; }
         }
       }
     }
   } catch {}
   return null;
+};
+const findReduxSummaries = () => {
+  try { const s = findReduxStore()?.getState()?.trajectorySummaries?.summaries; return s && typeof s === 'object' && !Array.isArray(s) ? s : null; } catch { return null; }
+};
+const findReduxQuota = () => {
+  try {
+    const qs = findReduxStore()?.getState()?.modelQuotaApi?.queries;
+    if (!qs || typeof qs !== 'object') return null;
+    let best = null, bestTs = -1;
+    for (const q of Object.values(qs)) {
+      const d = q?.data;
+      if (!d || typeof d !== 'object' || (!Array.isArray(d.groups) && !Array.isArray(d.buckets))) continue;
+      const t = Number(q.fulfilledTimeStamp || q.startedTimeStamp || 0);
+      if (!best || t >= bestTs) { best = d; bestTs = t; }
+    }
+    return best;
+  } catch { return null; }
 };
 const findAgentMgr = () => {
   try {
@@ -1078,24 +1070,27 @@ const execWithLs = async (activeLs, retry = false) => {
     };
   }
   if (params.method === 'RetrieveUserQuotaSummary') {
-    const r = await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {});
+    const r = typeof activeLs.retrieveUserQuotaSummary === 'function'
+      ? await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {})
+      : findReduxQuota();
     const root = (r && r.response) || r || {};
-    const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
-      displayName: g && g.displayName,
-      description: g && g.description,
-      buckets: Array.isArray(g && g.buckets) ? g.buckets.map((b) => ({
-        bucketId: b && b.bucketId,
-        displayName: b && b.displayName,
-        description: b && b.description,
-        window: b && b.window,
-        disabled: Boolean(b && b.disabled),
+    const mapB = (b) => {
+      const w = typeof (b && b.window) === 'string' ? b.window.trim() : '';
+      return {
+        bucketId: b && b.bucketId, displayName: b && b.displayName, description: b && b.description,
+        ...(w ? { window: w } : {}), disabled: Boolean(b && b.disabled),
         remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
         remainingFraction: b && b.remainingFraction,
         remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
         resetTime: ts(b && b.resetTime),
-      })) : [],
+      };
+    };
+    const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
+      displayName: g && g.displayName, description: g && g.description,
+      buckets: Array.isArray(g && g.buckets) ? g.buckets.map(mapB) : [],
     })) : [];
-    return { ok: true, data: { response: { groups } } };
+    const buckets = Array.isArray(root.buckets) ? root.buckets.map(mapB) : [];
+    return { ok: true, data: { response: buckets.length ? { groups, buckets } : { groups } } };
   }
   if (params.method === 'GetAllCascadeTrajectories') {
     const maxEntries = Number.isInteger(params.maxEntries) && params.maxEntries >= 1 && params.maxEntries <= 4096 ? params.maxEntries : 1024;

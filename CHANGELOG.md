@@ -5,6 +5,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.4] - 2026-12-08
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.4`**：修复 Antigravity v2.38+ 首页「模型配额」因移除 `ls.retrieveUserQuotaSummary` 导致长期降级、缺失周配额并凭空拆出独立 Argon 池的问题；并为首页「模型」标签页新增鼠标悬停预览与点击锁定高亮、其余模型显灰及逐日用量提示词联动功能。
+
+### 首页「模型」标签页交互高亮与显灰（Channel 12）
+- **悬停预览 + 点击锁定**：在首页 Studio 面板的「模型」标签页中，未锁定状态下悬停任意模型行即可实时高亮统计图中该模型对应的色段，并将其余色段、未包含该模型的日期柱、总趋势曲线与列表中的其他行统一显灰弱化；点击模型行或直接点击统计图中的对应色段可锁定选中态（支持再次点击、点击图表空白处或按 `Esc` 取消，并支持键盘 `Enter` / `Space` 切换）。
+- **逐日模型用量提示联动**：高亮或锁定特定模型时，统计图各日期柱的悬停提示动态切换为「日期 · 模型名: 该模型用量 / 当日总用量」，取消后恢复总量提示；全部通过属性切换在 `runGuardedMut` 中原位完成，零 DOM 重建、明暗主题自适应且不使用高开销 `filter`。
+- **模块化拆分与通道预算对齐**：将纯配色分配与模型高亮控制器拆分至 `src/runtime/home-studio-storage.js`，保持 `src/frontend/home-studio-panel.js` 严格低于体积棘轮，并将 `homeStudio`（Ch12）通道预算同步至 `64 KiB`。
+
+### 首页「模型配额」适配 Antigravity v2.38+（Channel 12 & Daemon）
+- **直读 Redux `modelQuotaApi` 真实配额池**：在 `vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs` 中提取共用 `findReduxStore()` 并新增 `findReduxQuota()`；当宿主 `activeLs.retrieveUserQuotaSummary` 不存在时，直接只读读取 Redux `modelQuotaApi.queries` 中完整的 5 小时窗口与周配额分组（统一 `Gemini` 池与 `Claude / GPT` 池），与原生遥测弹窗保持 1:1 一致。
+- **修复 Proto3 空 `window` 与消除降级幽灵 Argon 池**：修复 `renderer-rpc-adapter.mjs` 与 `metrics.mjs` 将 proto3 默认空串 `window: ""` 误判为显式无效窗口的问题，兼容带空格/限额后缀的窗口名与扁平 `buckets`；移除 `store.mjs` 降级逻辑中将 `Orchestrator (Argon)` 拆成独立 `Gemini (Argon)` 池的旧规则，在 `usage-core.js` 与 `quota-guard.mjs` 中补齐 `neon` / `orchestrator` 与多格式窗口识别。
+
 ## [1.2.0-oyatsu.3] - 2026-12-08
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.3`**：完成全应用 13 处隐式状态机的显式有限状态机（Explicit FSM）重构，同步提升交互可靠性（UX）、可维护性（DX）与运行时可观测性（AX）；顺手修复悬浮经典卡片拖出边界误关、壁纸快速切换旧 Blob 竞态覆盖与努力滑块卸载后残留按键响应等隐性缺陷，并在全部 12 通道预算内实现 `Ch1[auto]` 净缩减 61 字节。

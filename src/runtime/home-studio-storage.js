@@ -155,7 +155,105 @@
     };
   };
 
-  const pub = { isColdId, createScopeCacheStore };
+  const pH = (s) => s.split(' ').map((p) => p.split('/').map((x) => '#' + x));
+  const [P_GM, P_CL, P_GP, P_DS, P_OV] = '4F8BFF/2563EB 22D3EE/0891B2 818CF8/4F46E5 2DD4BF/0D9488 93C5FD/1E40AF|F59E0B/D97706 FB7185/E11D48 F97316/C2410C FBBF24/B45309 F43F5E/BE123C|34D399/059669 A3E635/65A30D 4ADE80/16A34A 5EEAD4/0F766E|A78BFA/7C3AED E879F9/C026D3 C084FC/9333EA F472B6/DB2777|38BDF8/0284C7 EC4899/BE185D 84CC16/4D7C0F FB923C/EA580C C4B5FD/6D28D9 FACC15/CA8A04 14B8A6/115E59 94A3B8/475569'.split('|').map(pH);
+  const MODEL_CAMP_PALETTES = { gemini: P_GM, claude: P_CL, gpt: P_GP, deepseek: P_DS }, MODEL_ALL_FALLBACKS = [...P_OV, ...P_GM, ...P_CL, ...P_GP, ...P_DS];
+  const detectModelCamp = (id) => { const s = String(id || '').toLowerCase(); return /gemini|palm|bard/.test(s) ? 'gemini' : /claude|anthropic|opus|sonnet|haiku/.test(s) ? 'claude' : /gpt|openai|codex|chatgpt|\bo[134](?:-|\b)/.test(s) ? 'gpt' : /deepseek/.test(s) ? 'deepseek' : 'other'; };
+  const hslToHex = (hDeg, sPct, lPct) => {
+    const h = (((hDeg % 360) + 360) % 360) / 360, s = sPct / 100, l = lPct / 100, q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const ch = (t) => { const k = t < 0 ? t + 1 : t > 1 ? t - 1 : t; return Math.round((k < 1 / 6 ? p + (q - p) * 6 * k : k < 0.5 ? q : k < 2 / 3 ? p + (q - p) * (2 / 3 - k) * 6 : p) * 255).toString(16).padStart(2, '0').toUpperCase(); };
+    return '#' + ch(h + 1 / 3) + ch(h) + ch(h - 1 / 3);
+  };
+  const resolveHomeModelColours = (ids, fbIdx) => {
+    const usedD = new Set(), usedL = new Set(), out = {};
+    let seq = 0;
+    for (const id of [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))].sort()) {
+      const camp = detectModelCamp(id);
+      let picked = [...(MODEL_CAMP_PALETTES[camp] || []), ...MODEL_ALL_FALLBACKS].find((p) => !usedD.has(p[0]) && !usedL.has(p[1])) || null;
+      if (!picked) {
+        let h = 2166136261;
+        for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+        for (let st = 0, bH = (h >>> 0) % 360; st < 360; st++) {
+          const hue = (bH + st * 137.508) % 360, dH = hslToHex(hue, 76, st % 2 ? 54 : 64), lH = hslToHex(hue, 72, st % 2 ? 34 : 42);
+          if (!usedD.has(dH) && !usedL.has(lH)) { picked = [dH, lH]; break; }
+        }
+      }
+      usedD.add(picked[0]); usedL.add(picked[1]);
+      out[id] = { idx: fbIdx && Number.isInteger(fbIdx[id]) ? fbIdx[id] : seq % 10, dark: picked[0], light: picked[1], camp };
+      seq += 1;
+    }
+    return out;
+  };
+
+  const bindModelHighlight = ({ chartEl, listEl, colMeta, rowItems, rowCls, segCls, getSelected, setSelected, setAttrIfChanged, runGuardedMut, fmtTok }) => {
+    let activeHl = '';
+    const setFlag = (el, attr, on) => {
+      if (!el) return;
+      if (on) setAttrIfChanged(el, attr, '1');
+      else if (el.hasAttribute?.(attr)) el.removeAttribute(attr);
+    };
+    const applyHl = (id, forceHl) => {
+      const next = id || '';
+      if (!forceHl && next === activeHl) return;
+      activeHl = next;
+      const on = !!next, pinId = getSelected() || '';
+      runGuardedMut(() => {
+        setFlag(chartEl, 'data-ag-hl', on);
+        setFlag(listEl, 'data-ag-hl', on);
+        for (const c of colMeta) {
+          const mTok = on ? tn(c.models?.[next]) : 0;
+          setFlag(c.el, 'data-ag-dim', on && mTok <= 0);
+          c.el.title = on ? `${c.date} · ${next}: ${fmtTok(mTok)} / ${fmtTok(c.total)}` : `${c.date} · ${fmtTok(c.total)}`;
+          for (const [mId, seg] of c.segs) {
+            const hit = on && mId === next;
+            setFlag(seg, 'data-hl', hit);
+            setFlag(seg, 'data-ag-dim', on && !hit);
+          }
+        }
+        for (const it of rowItems) {
+          const hit = on && it.id === next, pin = pinId === it.id;
+          setFlag(it.el, 'data-hl', hit);
+          setFlag(it.el, 'data-ag-dim', on && !hit);
+          setFlag(it.el, 'data-selected', pin);
+          setAttrIfChanged(it.el, 'aria-pressed', pin ? 'true' : 'false');
+          setFlag(it.sw, 'data-ag-dim', on && !hit);
+        }
+      });
+    };
+    const togglePin = (id) => {
+      const next = getSelected() === id ? '' : id;
+      setSelected(next);
+      applyHl(next, true);
+    };
+    listEl.addEventListener('click', (ev) => {
+      const r = ev.target?.closest?.('.' + rowCls);
+      if (r) togglePin(r.getAttribute('data-model') || '');
+    });
+    listEl.addEventListener('keydown', (ev) => {
+      const r = ev.target?.closest?.('.' + rowCls);
+      if (ev.key === 'Escape' && getSelected()) { setSelected(''); applyHl('', true); }
+      else if (r && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); togglePin(r.getAttribute('data-model') || ''); }
+    });
+    listEl.addEventListener('mouseover', (ev) => {
+      if (getSelected()) return;
+      const r = ev.target?.closest?.('.' + rowCls);
+      if (r) applyHl(r.getAttribute('data-model') || '');
+    });
+    listEl.addEventListener('mouseleave', () => {
+      if (!getSelected()) applyHl('');
+    });
+    if (chartEl) {
+      chartEl.addEventListener('click', (ev) => {
+        const seg = ev.target?.closest?.('.' + segCls);
+        if (seg) togglePin(seg.getAttribute('data-model') || '');
+        else if (getSelected()) { setSelected(''); applyHl('', true); }
+      });
+    }
+    if (getSelected()) applyHl(getSelected(), true);
+    return applyHl;
+  };
+
+  const pub = { isColdId, createScopeCacheStore, resolveHomeModelColours, bindModelHighlight };
   if (typeof module === 'object' && module.exports) module.exports = { ...pub, LS_CHAR_BUDGET, COLD_PREFIX, compactRecord, buildTieredLocalPayload, idbReadScope: (k) => idbOp(k), idbWriteScope: (k, full) => idbOp(k, full || []), resetIdbHandle: () => { dbP = null; } };
   G.__agPrismHomeStorage = pub;
 })(typeof globalThis < 'u' ? globalThis : window);

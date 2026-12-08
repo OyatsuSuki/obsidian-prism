@@ -8,37 +8,9 @@
   const toNum = (v) => { const t = typeof v, n = t === 'number' || t === 'bigint' || t === 'string' ? Number(v) : 0; return isFin(n) ? n : 0; };
   const markNoTr = (e) => { if (e?.setAttribute) for (const s of 'translate=no,data-no-translate=true,data-ag-localization-skip=true,data-agy-no-translate=true,data-antigravity-zh-skip=1,data-ag-no-i18n='.split(',')) { const p = s.split('='); e.setAttribute(p[0], p[1]); } return e; };
 
-  const STUDIO_EXTRA_CSS = '.ag-cs-home-panel' + '-body{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;flex:auto;min-height:0;padding:14px;overflow:hidden auto}.' + 'ag-cs-home-panel' + '-head{flex-wrap:wrap;row-gap:8px}.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.78}.ag-cs-home-fun{cursor:pointer;user-select:none}html :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-d)}:is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-l)}';
+  const STUDIO_EXTRA_CSS = '.ag-cs-home-panel' + '-body{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;flex:auto;min-height:0;padding:14px;overflow:hidden auto}.' + 'ag-cs-home-panel' + '-head{flex-wrap:wrap;row-gap:8px}.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh,.ag-cs-home-model):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.78}.ag-cs-home-fun{cursor:pointer;user-select:none}.ag-cs-home-chart-seg{cursor:pointer;transition:opacity .14s ease,background-color .14s ease}.ag-cs-home-model{cursor:pointer;user-select:none;transition:background-color .12s ease,opacity .14s ease,box-shadow .14s ease}html :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]:not([data-ag-dim]){background-color:var(--_mc-d)}:is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]:not([data-ag-dim]){background-color:var(--_mc-l)}.ag-cs-home-chart[data-ag-hl]{& .ag-cs-home-chart-col{opacity:1;&[data-ag-dim]{opacity:.45}}& :is(.ag-cs-home-chart-svg,.ag-cs-home-chart-peak){opacity:.2;transition:opacity .14s ease}& .ag-cs-home-chart-seg[data-hl]{box-shadow:inset 0 1px 0 rgba(255,255,255,.32)}}html [data-ag-hl] :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-dim]{background:color-mix(in srgb,var(--muted-foreground) 28%,#0000);opacity:.38}.ag-cs-home-models[data-ag-hl] .ag-cs-home-model{&[data-ag-dim]{opacity:.44}&[data-hl]{background:var(--ag-cs-hover-wash);opacity:1}&[data-selected]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--_a) 45%,#0000)}}';
 
-  const pH = (s) => s.split(' ').map((p) => p.split('/').map((x) => '#' + x));
-  const [P_GM, P_CL, P_GP, P_DS, P_OV] = '4F8BFF/2563EB 22D3EE/0891B2 818CF8/4F46E5 2DD4BF/0D9488 93C5FD/1E40AF|F59E0B/D97706 FB7185/E11D48 F97316/C2410C FBBF24/B45309 F43F5E/BE123C|34D399/059669 A3E635/65A30D 4ADE80/16A34A 5EEAD4/0F766E|A78BFA/7C3AED E879F9/C026D3 C084FC/9333EA F472B6/DB2777|38BDF8/0284C7 EC4899/BE185D 84CC16/4D7C0F FB923C/EA580C C4B5FD/6D28D9 FACC15/CA8A04 14B8A6/115E59 94A3B8/475569'.split('|').map(pH);
-  const MODEL_CAMP_PALETTES = { gemini: P_GM, claude: P_CL, gpt: P_GP, deepseek: P_DS }, MODEL_ALL_FALLBACKS = [...P_OV, ...P_GM, ...P_CL, ...P_GP, ...P_DS];
-  const detectModelCamp = (id) => { const s = String(id || '').toLowerCase(); return /gemini|palm|bard/.test(s) ? 'gemini' : /claude|anthropic|opus|sonnet|haiku/.test(s) ? 'claude' : /gpt|openai|codex|chatgpt|\bo[134](?:-|\b)/.test(s) ? 'gpt' : /deepseek/.test(s) ? 'deepseek' : 'other'; };
-  const hslToHex = (hDeg, sPct, lPct) => {
-    const h = (((hDeg % 360) + 360) % 360) / 360, s = sPct / 100, l = lPct / 100, q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
-    const ch = (t) => { const k = t < 0 ? t + 1 : t > 1 ? t - 1 : t; return Math.round((k < 1 / 6 ? p + (q - p) * 6 * k : k < 0.5 ? q : k < 2 / 3 ? p + (q - p) * (2 / 3 - k) * 6 : p) * 255).toString(16).padStart(2, '0').toUpperCase(); };
-    return '#' + ch(h + 1 / 3) + ch(h) + ch(h - 1 / 3);
-  };
-  const resolveHomeModelColours = (ids, fbIdx) => {
-    const usedD = new Set(), usedL = new Set(), out = {};
-    let seq = 0;
-    for (const id of [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))].sort()) {
-      const camp = detectModelCamp(id);
-      let picked = [...(MODEL_CAMP_PALETTES[camp] || []), ...MODEL_ALL_FALLBACKS].find((p) => !usedD.has(p[0]) && !usedL.has(p[1])) || null;
-      if (!picked) {
-        let h = 2166136261;
-        for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
-        for (let st = 0, bH = (h >>> 0) % 360; st < 360; st++) {
-          const hue = (bH + st * 137.508) % 360, dH = hslToHex(hue, 76, st % 2 ? 54 : 64), lH = hslToHex(hue, 72, st % 2 ? 34 : 42);
-          if (!usedD.has(dH) && !usedL.has(lH)) { picked = [dH, lH]; break; }
-        }
-      }
-      usedD.add(picked[0]); usedL.add(picked[1]);
-      out[id] = { idx: fbIdx && Number.isInteger(fbIdx[id]) ? fbIdx[id] : seq % 10, dark: picked[0], light: picked[1], camp };
-      seq += 1;
-    }
-    return out;
-  };
+  const resolveHomeModelColours = (ids, fbIdx) => getStoreApi()?.resolveHomeModelColours?.(ids, fbIdx) || {};
   const isLightHomeTheme = (d) => d?.documentElement?.getAttribute?.('data-ag-cs-theme') === 'light' || /(?:^|\s)(?:theme-light|light-theme|light)(?:\s|$)/.test(String(d?.body?.className || ''));
   const applyModelSwatchColor = (el, spec, lightNow) => {
     if (!el || !spec) return el;
@@ -105,7 +77,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const isColdRec = (id, r) => (stApi ? stApi.isColdId(id, r) : !!r?._cold);
     let lastUsageFetchAt = 0, lastQuotaFetchAt = 0, lastQuotaFailAt = 0, lastQuotaTabTriggerAt = 0, lastManualRefreshAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, quotaBindingSeq = 0, usageDataEpoch = 0, deferredUsageTimer = 0, heatTipRaf = 0;
     let liveQuotaSnap = null, quotaPending = null, cachedAggData = null, panelSeat = null, panelEl = null, panelBody = null, heatTipEl = null, shownHeatCell = null, pendingHeatCell = null, pendingHeatGrid = null;
-    let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local';
+    let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local', selectedModel = '';
     const scopePrefKey = 'ag-prism:homeSessionScope.v1', HC = 'ag-cs-home-', QC = 'ag-cs-quota-';
     const modelColours = usageCore?.createHomeModelColours ? usageCore.createHomeModelColours() : () => ({});
     const mk = (tag, cls, txt, attrs) => {
@@ -169,7 +141,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       clearQuota();
       cacheStore?.x();
       curScope = norm; localSaveBlocked = false; syncScopeAttr(curScope);
-      activeWorkspace = 'all'; detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = ''; lastUsageFetchAt = 0; cachedAggData = null; usageDataEpoch += 1;
+      activeWorkspace = 'all'; selectedModel = detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = ''; lastUsageFetchAt = 0; cachedAggData = null; usageDataEpoch += 1;
       loadScopeCache(curScope);
       return true;
     };
@@ -634,41 +606,50 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           ap(panel, heat, mkFt(funEl));
         } else {
           const models = data.models || [], emptyMsg = ui.noModelUsage || 'No model usage data yet';
-          if (!models.length) return ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${scL[3]} ${ar})` : emptyMsg), mkFt());
-          const ids = models.map((m) => m.id), columns = data.modelDays || [];
+          if (!models.length) { selectedModel = ''; return ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${scL[3]} ${ar})` : emptyMsg), mkFt()); }
+          if (selectedModel && !models.some((m) => m.id === selectedModel)) selectedModel = '';
+          const ids = models.map((m) => m.id), columns = data.modelDays || [], cC = HC + 'chart-', colMeta = [];
           for (const col of columns) for (const id in col.models || {}) ids.push(id);
           const baseColours = modelColours(ids), colourSpecs = resolveHomeModelColours(ids, baseColours), mcOf = (id) => colourSpecs[id] || { idx: baseColours[id] ?? 0, dark: '#4F8BFF', light: '#2563EB' }, lightNow = isLightHomeTheme(d);
+          let chartEl = null;
 
           if (columns.length) {
             let peak = 0, peakIdx = -1;
             const dayTotals = columns.map((col, ci) => { let sum = 0; for (const k in col.models) sum += col.models[k]; if (sum > peak) { peak = sum; peakIdx = ci; } return sum; });
-            const top = usageCore.axisMax(peak), cC = HC + 'chart-', plot = dv(cC + 'plot'), bars = dv(cC + 'bars');
+            const top = usageCore.axisMax(peak), plot = dv(cC + 'plot'), bars = dv(cC + 'bars');
             for (const at of [1, 0.75, 0.5, 0.25, 0]) { const tick = sp(cC + 'tick', top > 0 ? fmtTok(top * at) : ''); tick.style.bottom = `${at * 100}%`; ap(plot, tick); }
             for (let ci = 0; ci < columns.length; ci++) {
-              const col = columns[ci], dayTotal = dayTotals[ci], colEl = sp(cC + 'col');
-              colEl.title = `${fmtD(fmt, col.date)} · ${fmtTok(dayTotal)}`;
+              const col = columns[ci], dayTotal = dayTotals[ci], colEl = sp(cC + 'col'), dateLbl = fmtD(fmt, col.date), segs = [];
+              colEl.title = `${dateLbl} · ${fmtTok(dayTotal)}`;
               colEl.style.height = `${top > 0 ? (dayTotal / top) * 100 : 0}%`;
-            for (const [mId, tok] of Object.entries(col.models).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) { const seg = applyModelSwatchColor(sp(cC + 'seg'), mcOf(mId), lightNow); seg.style.height = `${dayTotal > 0 ? (tok / dayTotal) * 100 : 0}%`; ap(colEl, seg); }
-            ap(bars, colEl);
-          }
-          ap(plot, bars);
-          if (top > 0 && isFn(d?.createElementNS)) {
-            const sv = (t, a) => mkSv(d, t, a), nP = dayTotals.length, f = (v) => v.toFixed(1), cl = (v, a, b) => Math.max(a, Math.min(b, v)), vE = 'vector-effect', nS = 'non-scaling-stroke';
-            const svg = sv('svg', ['class', cC + 'svg', 'viewBox', '0 0 1000 160', 'preserveAspectRatio', 'none', 'aria-hidden', 'true']), lg = sv('linearGradient', ['id', 'ag-cs-ag', 'x1', 0, 'y1', 0, 'x2', 0, 'y2', 1]);
-            for (const [o, p] of [[0, .22], [62, .05], [100, 0]]) ap(lg, sv('stop', ['offset', o + '%', 'stop-color', 'currentColor', 'stop-opacity', p]));
-            ap(svg, ap(sv('defs', []), lg));
-            for (const y of [0, 40, 80, 120]) ap(svg, sv('line', ['class', cC + 'grid', 'x1', 0, 'y1', y, 'x2', 1000, 'y2', y, vE, nS]));
-            const pts = dayTotals.map((v, i) => [nP < 2 ? 500 : ((i + 0.5) / nP) * 1000, Math.max(2, 160 - (v / top) * 160)]);
-            let dl = nP < 2 ? `M0 ${f(pts[0][1])} L1000 ${f(pts[0][1])}` : `M${f(pts[0][0])} ${f(pts[0][1])}`;
-            for (let i = 0; i < nP - 1; i++) {
-              const a = pts[i ? i - 1 : 0], b = pts[i], c = pts[i + 1], e = pts[i + 2 < nP ? i + 2 : nP - 1], lo = Math.min(b[1], c[1]), hi = Math.max(b[1], c[1]);
-              dl += ` C${f(b[0] + (c[0] - a[0]) / 6)} ${f(cl(b[1] + (c[1] - a[1]) / 6, lo, hi))} ${f(c[0] - (e[0] - b[0]) / 6)} ${f(cl(c[1] - (e[1] - b[1]) / 6, lo, hi))} ${f(c[0])} ${f(c[1])}`;
+              for (const [mId, tok] of Object.entries(col.models).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+                const seg = applyModelSwatchColor(sp(cC + 'seg', { 'data-model': mId }), mcOf(mId), lightNow);
+                seg.style.height = `${dayTotal > 0 ? (tok / dayTotal) * 100 : 0}%`;
+                segs.push([mId, seg]);
+                ap(colEl, seg);
+              }
+              colMeta.push({ el: colEl, date: dateLbl, total: dayTotal, models: col.models, segs });
+              ap(bars, colEl);
             }
-            ap(plot, ap(svg, sv('path', ['class', cC + 'area', 'd', `${dl} L${nP < 2 ? 1000 : f(pts[nP - 1][0])} 160 L${nP < 2 ? 0 : f(pts[0][0])} 160 Z`, 'fill', 'url(#ag-cs-ag)']), sv('path', ['class', cC + 'line', 'd', dl, 'fill', 'none', vE, nS])));
-            if (peak > 0 && peakIdx >= 0) { const dot = sp(cC + 'peak', { 'aria-hidden': 'true' }); dot.style.left = `${nP < 2 ? 50 : ((peakIdx + 0.5) / nP) * 100}%`; dot.style.bottom = `${Math.min(99, (peak / top) * 100).toFixed(2)}%`; ap(plot, dot); }
-          }
+            ap(plot, bars);
+            if (top > 0 && isFn(d?.createElementNS)) {
+              const sv = (t, a) => mkSv(d, t, a), nP = dayTotals.length, f = (v) => v.toFixed(1), cl = (v, a, b) => Math.max(a, Math.min(b, v)), vE = 'vector-effect', nS = 'non-scaling-stroke';
+              const svg = sv('svg', ['class', cC + 'svg', 'viewBox', '0 0 1000 160', 'preserveAspectRatio', 'none', 'aria-hidden', 'true']), lg = sv('linearGradient', ['id', 'ag-cs-ag', 'x1', 0, 'y1', 0, 'x2', 0, 'y2', 1]);
+              for (const [o, p] of [[0, .22], [62, .05], [100, 0]]) ap(lg, sv('stop', ['offset', o + '%', 'stop-color', 'currentColor', 'stop-opacity', p]));
+              ap(svg, ap(sv('defs', []), lg));
+              for (const y of [0, 40, 80, 120]) ap(svg, sv('line', ['class', cC + 'grid', 'x1', 0, 'y1', y, 'x2', 1000, 'y2', y, vE, nS]));
+              const pts = dayTotals.map((v, i) => [nP < 2 ? 500 : ((i + 0.5) / nP) * 1000, Math.max(2, 160 - (v / top) * 160)]);
+              let dl = nP < 2 ? `M0 ${f(pts[0][1])} L1000 ${f(pts[0][1])}` : `M${f(pts[0][0])} ${f(pts[0][1])}`;
+              for (let i = 0; i < nP - 1; i++) {
+                const a = pts[i ? i - 1 : 0], b = pts[i], c = pts[i + 1], e = pts[i + 2 < nP ? i + 2 : nP - 1], lo = Math.min(b[1], c[1]), hi = Math.max(b[1], c[1]);
+                dl += ` C${f(b[0] + (c[0] - a[0]) / 6)} ${f(cl(b[1] + (c[1] - a[1]) / 6, lo, hi))} ${f(c[0] - (e[0] - b[0]) / 6)} ${f(cl(c[1] - (e[1] - b[1]) / 6, lo, hi))} ${f(c[0])} ${f(c[1])}`;
+              }
+              ap(plot, ap(svg, sv('path', ['class', cC + 'area', 'd', `${dl} L${nP < 2 ? 1000 : f(pts[nP - 1][0])} 160 L${nP < 2 ? 0 : f(pts[0][0])} 160 Z`, 'fill', 'url(#ag-cs-ag)']), sv('path', ['class', cC + 'line', 'd', dl, 'fill', 'none', vE, nS])));
+              if (peak > 0 && peakIdx >= 0) { const dot = sp(cC + 'peak', { 'aria-hidden': 'true' }); dot.style.left = `${nP < 2 ? 50 : ((peakIdx + 0.5) / nP) * 100}%`; dot.style.bottom = `${Math.min(99, (peak / top) * 100).toFixed(2)}%`; ap(plot, dot); }
+            }
             const axis = dv(cC + 'axis');
-            ap(panel, ap(dv(HC + 'chart'), plot, axis));
+            chartEl = ap(dv(HC + 'chart'), plot, axis);
+            ap(panel, chartEl);
             G.requestAnimationFrame?.(() => {
               if (isDestroyed() || !axis.isConnected) return;
               const labels = columns.map((c) => fmtD(fmt, c.date)), ticks = usageCore.homeChartTicks(labels.map((l) => Math.max(32, l.length * 6.5)), plot.clientWidth || 420);
@@ -676,12 +657,14 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             });
           }
 
-      const totalAll = models.reduce((s, m) => s + m.tokens, 0), rowCap = usageCore.HOME_MODEL_ROWS, shown = modelsExpanded ? models : models.slice(0, rowCap), mC = HC + 'model', listEl = dv(mC + 's');
-      for (const m of shown) {
-        const row = dv(mC), inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
-        row.title = `${m.id} · ${m.sessions} ${ui.sessionsUnit || 'sessions'}${m.tokens > 0 && m.subagentTokens > 0 ? ` · ${ui.swarmBadge || fb[2]} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : ''}`;
-        ap(listEl, ap(row, applyModelSwatchColor(sp(mC + '-swatch'), mcOf(m.id), lightNow), sp(mC + '-name', m.id), sp(mC + '-split', `${fmtTok(inp)} ${ui.tokensInShort || fb[3]} · ${fmtTok(m.output || 0)} ${ui.tokensOutShort || fb[4]}${isFin(m.cacheHitRate) ? ` · ${Math.round(m.cacheHitRate * 100)}% ${ui.cacheShort || 'Cache'}` : ''}`), sp(mC + '-share', totalAll > 0 ? (Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%' : '—')));
-      }
+          const totalAll = models.reduce((s, m) => s + m.tokens, 0), rowCap = usageCore.HOME_MODEL_ROWS, shown = modelsExpanded ? models : models.slice(0, rowCap), mC = HC + 'model', listEl = dv(mC + 's'), rowItems = [];
+          for (const m of shown) {
+            const row = dv(mC, { role: 'button', tabindex: '0', 'data-model': m.id, 'aria-pressed': 'false' }), sw = applyModelSwatchColor(sp(mC + '-swatch'), mcOf(m.id), lightNow), inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
+            row.title = `${m.id} · ${m.sessions} ${ui.sessionsUnit || 'sessions'}${m.tokens > 0 && m.subagentTokens > 0 ? ` · ${ui.swarmBadge || fb[2]} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : ''}`;
+            rowItems.push({ id: m.id, el: row, sw });
+            ap(listEl, ap(row, sw, sp(mC + '-name', m.id), sp(mC + '-split', `${fmtTok(inp)} ${ui.tokensInShort || fb[3]} · ${fmtTok(m.output || 0)} ${ui.tokensOutShort || fb[4]}${isFin(m.cacheHitRate) ? ` · ${Math.round(m.cacheHitRate * 100)}% ${ui.cacheShort || 'Cache'}` : ''}`), sp(mC + '-share', totalAll > 0 ? (Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%' : '—')));
+          }
+          stApi?.bindModelHighlight?.({ chartEl, listEl, colMeta, rowItems, rowCls: mC, segCls: cC + 'seg', getSelected: () => selectedModel, setSelected: (v) => { selectedModel = v; }, setAttrIfChanged, runGuardedMut, fmtTok });
           if (models.length > rowCap) { const hc = models.length - rowCap; ap(listEl, bt(mC + 's-more', modelsExpanded ? ui.showLess || 'Show less' : isFn(ui.showMoreN) ? ui.showMoreN(hc) : `Show ${hc} more`, () => { modelsExpanded = !modelsExpanded; renderHomePanel(); })); }
           ap(panel, listEl, mkFt());
         }
@@ -692,7 +675,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const dispose = () => {
       if (disposed) return;
       flushUsageCacheNow();
-      disposed = true; usageLoading = false; unmountPanelSeat(); restoreGreetings(); usageRecords.clear();
+      disposed = true; usageLoading = false; selectedModel = ''; unmountPanelSeat(); restoreGreetings(); usageRecords.clear();
       cachedAggData = null; clearQuota();
     };
 

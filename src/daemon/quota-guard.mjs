@@ -20,7 +20,7 @@ export function withoutQuotaForce({ forceRefresh, ...body }) {
   return body;
 }
 
-const QUOTA_CADENCE_RE = /(?:5\s*h(?:r|ours?)?|five_?hours?|week(?:ly)?|1w|7\s*d(?:ays?)?|7_?days?)/i;
+const QUOTA_CADENCE_RE = /(?:5\s*h(?:r|ours?)?|five[\s_-]?hours?|week(?:ly)?|1\s*w|1[\s_-]?week|7\s*d(?:ays?)?|7[\s_-]?days?)/i;
 const NON_QUOTA_CADENCE_RE = /(?:^|[-_])(?:daily|monthly|annual|yearly|hourly)(?:$|[-_])/i;
 
 function isUsableQuotaBucket(b) {

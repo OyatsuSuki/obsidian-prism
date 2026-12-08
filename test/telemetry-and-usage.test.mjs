@@ -2541,3 +2541,338 @@ test('Recent-consumption quota forecast: avoids false weekly exhaust alarms, rea
   assert.equal(fc5h.status, 'exhaust');
   assert.ok(fc5h.exhaustInMs > 0 && fc5h.exhaustInMs < 3600e3, `Expected <1h ETA, got ${fc5h.exhaustInMs}`);
 });
+
+test('Home Studio quota regression: proto3 empty window="", space/limit labels, flat buckets & Orchestrator (Neon) fallback grouping', async () => {
+  const { normalizeRendererQuotaSummary, buildRendererRpcExpression } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
+  const { quotaMetrics } = await import('../vendor/pulse-dashboard/sidecars/panel/metrics.mjs');
+  const { MetricsStore, fallbackQuotaFromUserStatus } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+  const now = Date.UTC(2026, 11, 8, 11, 0, 0);
+  const reset5h = new Date(now + 4 * 3600e3 + 28 * 60e3).toISOString();
+  const resetWk = new Date(now + 5 * 86400e3 + 14 * 3600e3).toISOString();
+
+  // 1) Proto3 default empty string window:"" from @bufbuild/protobuf must NOT kill bucket cadence
+  const proto3Raw = {
+    response: {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          description: 'Gemini 4 Neon, Gemini 4 Carbon, Gemini 3.8 Flash',
+          buckets: [
+            { bucketId: 'gemini-5h', displayName: '5h limit', window: '', disabled: false, remaining: { case: 'remainingFraction', value: 0.97 }, resetTime: { seconds: String(Math.floor(Date.parse(reset5h) / 1000)), nanos: 0 } },
+            { bucketId: 'gemini-weekly', displayName: 'Weekly limit', window: '', disabled: false, remaining: { case: 'remainingFraction', value: 0.57 }, resetTime: { seconds: String(Math.floor(Date.parse(resetWk) / 1000)), nanos: 0 } },
+          ],
+        },
+        {
+          displayName: 'Gemini 4 Argon',
+          buckets: [
+            { bucketId: 'gemini-argon-weekly', displayName: 'Weekly limit', window: '', disabled: false, remaining: { case: 'remainingFraction', value: 0.57 }, resetTime: { seconds: String(Math.floor(Date.parse(resetWk) / 1000)), nanos: 0 } },
+          ],
+        },
+        {
+          displayName: 'Claude and GPT models',
+          buckets: [
+            { bucketId: 'claude-5h', window: '5 hours', disabled: false, remainingFraction: 1, resetTime: reset5h },
+            { bucketId: 'claude-weekly', window: 'Weekly limit', disabled: false, remainingFraction: 0.61, resetTime: resetWk },
+          ],
+        },
+      ],
+    },
+  };
+  const normGroups = normalizeRendererQuotaSummary(proto3Raw);
+  assert.equal(Object.hasOwn(normGroups.response.groups[0].buckets[0], 'window'), false, 'Empty proto3 window="" must be omitted during normalization');
+  const parsed = quotaMetrics(normGroups, now);
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].windows['5h'].available, true, 'Gemini 5h window must remain available when proto3 window=""');
+  assert.equal(parsed[0].windows['5h'].remaining, 0.97);
+  assert.equal(parsed[0].windows.weekly.available, true, 'Gemini weekly window must remain available when proto3 window=""');
+  assert.equal(parsed[0].windows.weekly.remaining, 0.57);
+  assert.equal(parsed[1].windows.weekly.available, true, 'Argon weekly window must remain available');
+  assert.equal(parsed[1].windows.weekly.remaining, 0.57);
+  assert.equal(parsed[2].windows['5h'].available, true, 'Space-separated window="5 hours" must parse as 5h');
+  assert.equal(parsed[2].windows.weekly.available, true, 'Human-readable window="Weekly limit" must parse as weekly');
+  assert.equal(parsed[2].windows.weekly.remaining, 0.61);
+
+  // Also test direct quotaMetrics() receiving raw proto3 window:"" without going through normalizeRendererQuotaSummary
+  const directEmptyWin = quotaMetrics({
+    groups: [
+      {
+        displayName: 'Gemini',
+        buckets: [
+          { bucketId: 'gemini-5h', window: '', remaining: { case: 'remainingFraction', value: 0.84 }, resetTime: reset5h },
+          { bucketId: 'opaque_wk_id', displayName: 'Weekly limit', window: '', remainingFraction: 0.52, resetTime: resetWk },
+        ],
+      },
+      {
+        displayName: 'Non-Standard Explicit',
+        buckets: [
+          { bucketId: 'other-5h', window: 'monthly', remainingFraction: 0.5, resetTime: reset5h },
+        ],
+      },
+    ],
+  }, now);
+  assert.equal(directEmptyWin[0].windows['5h'].available, true);
+  assert.equal(directEmptyWin[0].windows['5h'].remaining, 0.84);
+  assert.equal(directEmptyWin[0].windows.weekly.available, true, 'Opaque bucketId with displayName="Weekly limit" and empty window="" must parse as weekly');
+  assert.equal(directEmptyWin[0].windows.weekly.remaining, 0.52);
+  assert.equal(directEmptyWin[1].windows['5h'].available, false, 'Explicit non-standard window="monthly" must still not be reinterpreted');
+
+  // 2) Flat response.buckets preserved by normalizeRendererQuotaSummary & in-page renderer dispatcher
+  const flatRaw = {
+    response: {
+      buckets: [
+        { bucketId: 'gemini-5h', window: '', remaining: { case: 'remainingFraction', value: 0.77 }, resetTime: reset5h },
+        { bucketId: 'gemini-weekly', window: '', remaining: { case: 'remainingFraction', value: 0.44 }, resetTime: resetWk },
+      ],
+    },
+  };
+  const normFlat = normalizeRendererQuotaSummary(flatRaw);
+  const parsedFlat = quotaMetrics(normFlat, now);
+  assert.equal(parsedFlat.length, 1);
+  assert.equal(parsedFlat[0].windows['5h'].remaining, 0.77);
+  assert.equal(parsedFlat[0].windows.weekly.remaining, 0.44);
+
+  const mockLs = {
+    getUserStatus: async () => ({}),
+    getCascadeTrajectory: async () => ({}),
+    retrieveUserQuotaSummary: async () => flatRaw,
+  };
+  const fakeRoot = { __reactFiber$1: { memoizedProps: { value: mockLs } } };
+  const rpcSb = {
+    document: { getElementById: () => fakeRoot, body: fakeRoot, documentElement: { getAttribute: () => '' } },
+    location: { href: 'vscode-file://vscode-app/workbench.html' },
+    WeakRef, Date, Set, Map, Array, Object, Number, String, Boolean, Math, JSON, RegExp, Error, Promise,
+  };
+  rpcSb.globalThis = rpcSb;
+  rpcSb.window = rpcSb;
+  const rpcOut = await vm.runInNewContext(buildRendererRpcExpression('RetrieveUserQuotaSummary', {}), rpcSb);
+  assert.equal(rpcOut.ok, true);
+  assert.equal(quotaMetrics(normalizeRendererQuotaSummary(rpcOut.data), now)[0]?.windows?.weekly?.remaining, 0.44, 'In-page renderer RPC must preserve flat buckets and omit empty window=""');
+
+  // 3) MetricsStore must stay live (non-degraded) on proto3 empty-window RetrieveUserQuotaSummary instead of falling back to GetUserStatus
+  const userStatusWithOrch = {
+    userStatus: {
+      email: 'dev@example.com',
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { label: 'Gemini 4 Neon (High)', modelOrAlias: { choice: { case: 'model', value: 1500 } }, quotaInfo: { remainingFraction: 1, resetTime: reset5h } },
+          { label: 'Orchestrator (Neon)', modelOrAlias: { choice: { case: 'model', value: 1537 } }, quotaInfo: { remainingFraction: 1, resetTime: reset5h } },
+          { label: 'Gemini 4 Argon (High)', modelOrAlias: { choice: { case: 'model', value: 1417 } }, quotaInfo: { remainingFraction: 1, resetTime: reset5h } },
+          { label: 'Orchestrator (Argon)', modelOrAlias: { choice: { case: 'model', value: 1299 } }, quotaInfo: { remainingFraction: 0.9, resetTime: reset5h } },
+          { label: 'Claude Opus 4.6', modelOrAlias: { choice: { case: 'model', value: 1600 } }, quotaInfo: { remainingFraction: 1, resetTime: reset5h } },
+        ],
+      },
+    },
+  };
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-quota-proto3-'));
+  try {
+    const store = new MetricsStore({
+      async call(method) {
+        if (method === 'GetUserStatus') return userStatusWithOrch;
+        if (method === 'RetrieveUserQuotaSummary') return normalizeRendererQuotaSummary(proto3Raw);
+        return {};
+      },
+    }, { dataDir: tmpDir, transcripts: null });
+    await store.refreshQuota(true);
+    assert.equal(store.quotaDegraded, false, 'Proto3 empty-window quota summary must not degrade to GetUserStatus fallback');
+    assert.equal(store.quota.length, 3);
+    assert.equal(store.quota[0].windows.weekly.remaining, 0.57);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4) Even when fallbackQuotaFromUserStatus is genuinely triggered, Orchestrator (Neon/Argon) merge into unified Gemini (no phantom Argon pool)
+  const fbGroups = fallbackQuotaFromUserStatus(userStatusWithOrch, now);
+  assert.deepEqual(fbGroups.map((g) => g.name).sort(), ['Claude / GPT', 'Gemini']);
+  assert.equal(fbGroups.find((g) => g.id === 'gemini')?.windows?.['5h']?.remaining, 0.9, 'Unified Gemini fallback must fold Orchestrator (Argon) conservatively without creating a phantom Argon pool');
+
+  // 4b) Antigravity v2.38+ renderer path: activeLs lacks retrieveUserQuotaSummary -> reads Redux modelQuotaApi.queries
+  const v238Ls = {
+    getUserStatus: async () => ({}),
+    getCascadeTrajectory: async () => ({}),
+  };
+  const v238Store = {
+    getState: () => ({
+      modelQuotaApi: {
+        queries: {
+          all: {
+            status: 'fulfilled',
+            fulfilledTimeStamp: now,
+            data: {
+              groups: [
+                {
+                  displayName: 'Gemini Models',
+                  description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)',
+                  buckets: [
+                    { bucketId: 'gemini-weekly', displayName: 'Weekly Limit Remaining', window: 'weekly', remaining: { case: 'remainingFraction', value: 0.61 }, disabled: false, resetTime: { seconds: String(Math.floor(Date.parse(resetWk) / 1000)), nanos: 0 } },
+                    { bucketId: 'gemini-5h', displayName: 'Five Hour Limit Remaining', window: '5h', remaining: { case: 'remainingFraction', value: 0.97 }, disabled: false, resetTime: { seconds: String(Math.floor(Date.parse(reset5h) / 1000)), nanos: 0 } },
+                  ],
+                },
+                {
+                  displayName: 'Claude and GPT models',
+                  description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5.5',
+                  buckets: [
+                    { bucketId: '3p-weekly', displayName: 'Weekly Limit Remaining', window: 'weekly', remaining: { case: 'remainingFraction', value: 1 }, disabled: false },
+                    { bucketId: '3p-5h', displayName: 'Five Hour Limit Remaining', window: '5h', remaining: { case: 'remainingFraction', value: 1 }, disabled: false },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    }),
+  };
+  const v238Anchor = { __reactFiber$1: { memoizedProps: { store: v238Store }, return: null } };
+  const v238Root = { __reactFiber$1: { memoizedProps: { value: v238Ls } } };
+  const v238Sb = {
+    document: {
+      getElementById: () => v238Root,
+      body: v238Root,
+      documentElement: { getAttribute: () => '' },
+      querySelectorAll: () => [v238Anchor],
+    },
+    location: { href: 'vscode-file://vscode-app/workbench.html' },
+    WeakRef, Date, Set, Map, Array, Object, Number, String, Boolean, Math, JSON, RegExp, Error, Promise,
+  };
+  v238Sb.globalThis = v238Sb;
+  v238Sb.window = v238Sb;
+  const v238Out = await vm.runInNewContext(buildRendererRpcExpression('RetrieveUserQuotaSummary', { forceRefresh: true }), v238Sb);
+  assert.equal(v238Out.ok, true);
+  const v238Parsed = quotaMetrics(normalizeRendererQuotaSummary(v238Out.data), now);
+  assert.equal(v238Parsed.length, 2, 'v2.38+ modelQuotaApi must return exactly 2 unified pools (Gemini + Claude/GPT)');
+  assert.equal(usageCore.quotaGroupLabel(v238Parsed[0], 'zh-CN'), 'Gemini');
+  assert.equal(v238Parsed[0].windows['5h'].remaining, 0.97);
+  assert.equal(v238Parsed[0].windows.weekly.remaining, 0.61);
+  assert.equal(usageCore.quotaGroupLabel(v238Parsed[1], 'zh-CN'), 'Claude / GPT');
+  assert.equal(v238Parsed[1].windows['5h'].remaining, 1);
+  assert.equal(v238Parsed[1].windows.weekly.remaining, 1);
+
+  // 5) usageCore classifies Orchestrator (Neon) & Gemini 4 Neon into gemini pool
+  assert.equal(usageCore.quotaGroupKind({ id: 'orchestrator-neon', name: 'Orchestrator (Neon)' }), 'gemini');
+  assert.equal(usageCore.chooseQuotaGroup([
+    { id: 'claude', name: 'Claude / GPT', windows: { '5h': { available: true, remaining: 0.9 } } },
+    { id: 'gemini', name: 'Gemini', windows: { '5h': { available: true, remaining: 0.8 } } },
+  ], 'Orchestrator (Neon)')?.id, 'gemini');
+});
+
+test('Home Studio Models tab: hover preview, click-to-pin, chart segment click, Escape & gray-out dimming of other models', () => {
+  const dom = createStudioDom();
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLs = globalThis.localStorage;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const stubUsageCore = {
+    ...usageCore,
+    HOME_MODEL_ROWS: 6,
+    aggregateUsageRollup: () => ({
+      sessions: 4, activeSessions: 4, archivedSessions: 0, hasArchived: false, subagentSessions: 0,
+      calls: 12, tokens: 90000, mainTokens: 90000, subagentTokens: 0, totalInput: 60000, cacheReadTokens: 30000,
+      cacheHitRate: 0.5, activeDays: 2, peakHour: '2 PM', model: 'Gemini 4 Neon',
+      grid: { cells: [{ date: '2026-12-07', tokens: 40000, level: 3 }, { date: '2026-12-08', tokens: 50000, level: 4 }], peak: 50000 },
+      funBook: null,
+      models: [
+        { id: 'Gemini 4 Neon', tokens: 60000, input: 30000, output: 10000, cacheRead: 20000, cacheWrite: 0, calls: 8, sessions: 3, cacheHitRate: 0.4 },
+        { id: 'Claude Opus 4.6', tokens: 30000, input: 15000, output: 5000, cacheRead: 10000, cacheWrite: 0, calls: 4, sessions: 1, cacheHitRate: 0.4 },
+      ],
+      modelDays: [
+        { date: '2026-12-07', models: { 'Gemini 4 Neon': 40000 } },
+        { date: '2026-12-08', models: { 'Gemini 4 Neon': 20000, 'Claude Opus 4.6': 30000 } },
+      ],
+      workspaces: [],
+    }),
+  };
+  const fire = (el, type, extra = {}) => {
+    for (let cur = el; cur; cur = cur.parentElement) {
+      cur.dispatchEvent?.({ type, target: el, ...extra });
+      if (type === 'mouseleave') break;
+    }
+  };
+  try {
+    globalThis.localStorage = createMemoryStorage();
+    globalThis.document = dom.doc;
+    globalThis.window = { document: dom.doc };
+    globalThis.requestAnimationFrame = () => 1;
+    const ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore: stubUsageCore,
+      isDestroyed: () => false,
+      getHomeLayout: () => 'studio',
+      getLang: () => 'en',
+      uiText: () => ({}),
+      getDisplayName: () => '',
+      ensureHooks: () => null,
+      canMountRealCanvas: () => false,
+      setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+      runGuardedMut: (fn) => fn(),
+    });
+    try {
+      ctl.renderHomePanel(true);
+      dom.home.querySelector('[data-tab="models"]').click();
+      const chart = dom.home.querySelector('.ag-cs-home-chart');
+      const list = dom.home.querySelector('.ag-cs-home-models');
+      const cols = dom.home.querySelectorAll('.ag-cs-home-chart-col');
+      const segs = dom.home.querySelectorAll('.ag-cs-home-chart-seg');
+      const rows = dom.home.querySelectorAll('.ag-cs-home-model');
+      assert.equal(cols.length, 2);
+      assert.equal(segs.length, 3);
+      assert.equal(rows.length, 2);
+      const claudeRow = rows.find((r) => r.getAttribute('data-model') === 'Claude Opus 4.6');
+      const geminiRow = rows.find((r) => r.getAttribute('data-model') === 'Gemini 4 Neon');
+      const claudeSeg = segs.find((s) => s.getAttribute('data-model') === 'Claude Opus 4.6');
+      const geminiSegs = segs.filter((s) => s.getAttribute('data-model') === 'Gemini 4 Neon');
+      const origCol1Title = cols[1].title;
+
+      // 1) Hover preview highlights Claude Opus 4.6 and grays out Gemini 4 Neon + day without Claude
+      fire(claudeRow, 'mouseover');
+      assert.equal(chart.getAttribute('data-ag-hl'), '1');
+      assert.equal(list.getAttribute('data-ag-hl'), '1');
+      assert.equal(claudeSeg.getAttribute('data-hl'), '1');
+      assert.equal(claudeSeg.hasAttribute('data-ag-dim'), false);
+      assert.ok(geminiSegs.every((s) => s.getAttribute('data-ag-dim') === '1' && !s.hasAttribute('data-hl')));
+      assert.equal(cols[0].getAttribute('data-ag-dim'), '1', 'Day with 0 tokens for highlighted model must dim');
+      assert.equal(cols[1].hasAttribute('data-ag-dim'), false, 'Day with tokens for highlighted model must stay bright');
+      assert.ok(cols[1].title.includes('Claude Opus 4.6'), 'Column tooltip must show highlighted model breakdown');
+      assert.equal(geminiRow.getAttribute('data-ag-dim'), '1');
+      assert.equal(claudeRow.getAttribute('data-hl'), '1');
+      assert.equal(claudeRow.getAttribute('aria-pressed'), 'false', 'Hover preview must not set aria-pressed');
+
+      // 2) Mouseleave clears unpinned hover preview and restores tooltips
+      fire(list, 'mouseleave');
+      assert.equal(chart.hasAttribute('data-ag-hl'), false);
+      assert.equal(geminiSegs[0].hasAttribute('data-ag-dim'), false);
+      assert.equal(cols[1].title, origCol1Title);
+
+      // 3) Click pins model, survives mouseleave & hover over other row, toggles off on second click
+      fire(claudeRow, 'click');
+      assert.equal(claudeRow.getAttribute('data-selected'), '1');
+      assert.equal(claudeRow.getAttribute('aria-pressed'), 'true');
+      fire(list, 'mouseleave');
+      fire(geminiRow, 'mouseover');
+      assert.equal(claudeSeg.getAttribute('data-hl'), '1', 'Pinned selection must survive mouseleave and other-row hover');
+      fire(claudeRow, 'click');
+      assert.equal(chart.hasAttribute('data-ag-hl'), false, 'Clicking pinned row again must clear selection');
+      assert.equal(claudeRow.getAttribute('aria-pressed'), 'false');
+
+      // 4) Clicking chart segment directly pins its model; Escape clears it
+      fire(claudeSeg, 'click');
+      assert.equal(claudeRow.getAttribute('data-selected'), '1');
+      assert.equal(claudeSeg.getAttribute('data-hl'), '1');
+      fire(claudeRow, 'keydown', { key: 'Escape' });
+      assert.equal(chart.hasAttribute('data-ag-hl'), false, 'Escape must clear pinned model selection');
+
+      // 5) Keyboard Enter toggles pin; clicking empty chart area clears pin
+      fire(geminiRow, 'keydown', { key: 'Enter' });
+      assert.equal(geminiRow.getAttribute('data-selected'), '1');
+      assert.ok(geminiSegs.every((s) => s.getAttribute('data-hl') === '1'));
+      assert.equal(claudeSeg.getAttribute('data-ag-dim'), '1');
+      fire(chart, 'click');
+      assert.equal(chart.hasAttribute('data-ag-hl'), false, 'Clicking empty chart area must clear pinned model');
+    } finally {
+      ctl.dispose();
+    }
+  } finally {
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+  }
+});
