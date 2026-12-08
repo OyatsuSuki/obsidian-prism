@@ -908,3 +908,16 @@ test('sidebar overflow [data-ag-sb-more-item="1"] and nested .pl-5 project rows 
     'flattened style.css must preserve the nested .pl-5 project conversation row padding-left rule'
   );
 });
+
+test('forked conversation scroll stage uses flex-column so .agy-scroll-bottom stays above composer without overflowing', () => {
+  const stageLine = styleCss.split('\n').find((l) => l.includes('[data-testid="conversation-view"]{')) || '';
+  assert.ok(
+    stageLine.includes('&>div.self-stretch.min-h-0{display:flex!important;flex-flow:column!important}'),
+    'style.css must lay out the conversation scroll stage as a vertical flex column so flex-1 autoscroll overlay host fills remaining height below forked banner'
+  );
+  assert.equal(stageLine.includes(':has('), false, 'must use 0 :has()');
+  assert.ok(
+    flatStyleCss.includes('html[data-ag-cs-style] [data-testid="conversation-view"]>div.self-stretch.min-h-0{display:flex!important;flex-flow:column!important}'),
+    'flattened style.css must contain the flex-column scroll stage rule'
+  );
+});
