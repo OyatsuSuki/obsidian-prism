@@ -7,6 +7,17 @@
  const PANE = '[data-testid="conversation-view"],[data-tiling-pane],[data-side-panel-body]';
  const CSS = '.ag-cs-crab[data-ag-mascot-sb-yield="1"]{z-index:8!important;pointer-events:none!important;opacity:.34!important;transition:opacity .12s ease}.ag-cs-crab[data-ag-mascot-sb-yield="1"] :is(.ag-v2-mascot-actor,.ag-v2-mini-pile,.ag-v2-mini-crab-canvas,canvas){pointer-events:none!important;cursor:default!important}';
  const ACTIVE = new WeakMap(), isFin = (v) => typeof v === 'number' && Number.isFinite(v);
+ const TOP_SB_RE = /(?:scroll\s*to\s*top|back\s*to\s*top|\u9876\u90e8|\u9802\u90e8|\u5148\u982d|oben)/i;
+ function isScrollTopBtn(el) {
+  if (!el) return false;
+  const cls = typeof el.className === 'string' ? el.className : String(el.getAttribute?.('class') || '');
+  if (el.classList?.contains?.('bottom-4') || /\bbottom-\d+\b/.test(cls)) return false;
+  if (el.classList?.contains?.('top-4') || /\btop-\d+\b/.test(cls)) return true;
+  const meta = `${el.getAttribute?.('aria-label') || ''} ${el.getAttribute?.('title') || ''} ${el.getAttribute?.('data-testid') || ''}`;
+  if (TOP_SB_RE.test(meta) || (el.style?.top && !el.style?.bottom)) return true;
+  const pd = el.querySelector?.('path')?.getAttribute?.('d') || '';
+  return Boolean(pd && pd.includes('L480-780') && !pd.includes('L480-180'));
+ }
 
  function isPtOverScrollBottom(win, doc, h, x, y) {
   if (!h || !isFin(x) || !isFin(y)) return false;
@@ -16,7 +27,7 @@
   const btns = (h.closest?.(PANE) || doc)?.querySelectorAll?.('.agy-scroll-bottom');
   if (!btns?.length) return false;
   for (const b of btns) {
-   if (!b || b.hidden || b.getAttribute?.('aria-hidden') === 'true') continue;
+   if (!b || b.hidden || b.getAttribute?.('aria-hidden') === 'true' || isScrollTopBtn(b)) continue;
    try {
     const cs = win?.getComputedStyle?.(b);
     if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none' || (isFin(parseFloat(cs.opacity)) && parseFloat(cs.opacity) <= 0.05))) continue;

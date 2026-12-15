@@ -203,7 +203,7 @@ async function readResponseBufferWithLimit(res, maxBytes) {
   throw new Error('unsupported_response_body');
 }
 
-function readPackageVersion(fallback = '1.2.0-oyatsu.5') {
+function readPackageVersion(fallback = '1.2.0-oyatsu.6') {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
@@ -233,6 +233,7 @@ export class UpdateService {
     config = null,
     getConfig = null,
     proxyOptions = null,
+    targetDir = '',
   } = {}) {
     this.fetchFn =
       typeof fetchFn === 'function'
@@ -248,6 +249,7 @@ export class UpdateService {
     this.maxAssetBytes = Math.max(1024, Number(maxAssetBytes) || MAX_ASSET_BYTES);
     this.lstatSyncFn = typeof lstatSyncFn === 'function' ? lstatSyncFn : fs.lstatSync;
     this.nowFn = typeof nowFn === 'function' ? nowFn : Date.now;
+    this.targetDir = typeof targetDir === 'string' && targetDir.trim() ? targetDir.trim() : '';
 
     this._lastCheckAt = 0;
     this._lastManualCheckAt = 0;
@@ -731,6 +733,7 @@ export class UpdateService {
           stageAndSpawnLinuxUpgrade({
             buf,
             tmpDir,
+            targetDir: this.targetDir,
             lstatSyncFn: this.lstatSyncFn,
             spawnFn: this.spawnFn,
           });

@@ -78,8 +78,16 @@ export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
     if (/claude|anthropic|gpt|openai|\bo[134]\b/.test(hay)) { family = 'claude'; displayName = 'Claude / GPT'; }
     else if (/gemini|google|neon|carbon|hydrogen|argon|orchestrator/.test(hay)) { family = 'gemini'; displayName = 'Gemini'; }
     else if (modelId || label) { family = (modelId || label).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'model'; }
-    const winKey = typeof qi.window === 'string' && /week|7d|7_days/i.test(qi.window) ? 'weekly' : '5h';
     const resetTime = toIsoResetTime(qi.resetTime ?? qi.resetAt);
+    let winKey = '5h';
+    if (typeof qi.window === 'string' && qi.window.trim()) {
+      winKey = /week|7d|7_days/i.test(qi.window) ? 'weekly' : '5h';
+    } else if (resetTime) {
+      const resetMs = Date.parse(resetTime);
+      if (Number.isFinite(resetMs) && resetMs - now > 6 * 3600 * 1000) {
+        winKey = 'weekly';
+      }
+    }
     const bucket = {
       bucketId: `${family}-${winKey}`,
       window: winKey,

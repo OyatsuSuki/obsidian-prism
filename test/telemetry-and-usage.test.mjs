@@ -2876,3 +2876,28 @@ test('Home Studio Models tab: hover preview, click-to-pin, chart segment click, 
     if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
   }
 });
+
+test('Upstream #443: fallbackQuotaFromUserStatus classifies resetTime >6h as weekly window and <=6h as 5h', async () => {
+  const { fallbackQuotaFromUserStatus } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+  const now = Date.UTC(2026, 11, 16, 0, 0, 0);
+  const res = fallbackQuotaFromUserStatus(
+    {
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            { label: 'Gemini 4 Neon', quotaInfo: { remainingFraction: 0.72, resetTime: new Date(now + 7 * 3600 * 1000).toISOString() } },
+            { label: 'Claude 5 Sonnet', quotaInfo: { remainingFraction: 0.85, resetTime: new Date(now + 4 * 3600 * 1000).toISOString() } },
+          ],
+        },
+      },
+    },
+    now
+  );
+  const gem = res.find((g) => g.id === 'gemini');
+  const cla = res.find((g) => g.id === 'claude');
+  assert.ok(gem && cla, 'must produce both Gemini and Claude quota groups');
+  assert.equal(gem.windows.weekly.available, true, 'reset >6h must classify as weekly');
+  assert.equal(gem.windows['5h'].available, false, 'reset >6h must not populate 5h');
+  assert.equal(cla.windows['5h'].available, true, 'reset <=6h must classify as 5h');
+  assert.equal(cla.windows.weekly.available, false, 'reset <=6h must not populate weekly');
+});

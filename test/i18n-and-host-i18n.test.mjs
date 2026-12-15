@@ -611,15 +611,17 @@ test('Backend service-locale.cjs, 4-locale catalogs, ThoughtTranslatorService, s
 
 // ==================== 3. v2.38 Static-Shell host-i18n ====================
 
-test('host-i18n dictionary hygiene: 4804 exact + 466 patterns, compact JSON, engine safety, 0 private terms & safe regexes', () => {
+test('host-i18n dictionary hygiene: 4806 exact + 466 patterns, compact JSON, engine safety, 0 private terms & safe regexes', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json'), 'utf8');
   assert.equal(raw.includes('\n  '), false, 'zh-CN.json must be compact JSON');
   const exactKeys = Object.keys(HOST_ZH_DICT.exact || {});
-  assert.equal(exactKeys.length, 4804);
+  assert.equal(exactKeys.length, 4806);
   assert.equal((HOST_ZH_DICT.patterns || []).length, 466);
   assert.equal(HOST_ZH_DICT.exact['Unlock the power of agent swarms.'], '解锁智能体 Swarm 协作的强大能力。');
   assert.equal(HOST_ZH_DICT.exact['Select Environment'], '选择环境');
   assert.equal(HOST_ZH_DICT.exact['Prevent sleep'], '阻止系统休眠');
+  assert.equal(HOST_ZH_DICT.exact['Instructions and tools'], '指令与工具');
+  assert.equal(HOST_ZH_DICT.exact['Scroll to Top'], '滚动到顶部');
 
   const eng = hostI18nRuntime.createHostI18nEngine({ dict: HOST_ZH_DICT });
   assert.equal(eng.translateText('Settings'), '设置');

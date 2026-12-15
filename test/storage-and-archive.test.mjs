@@ -1736,3 +1736,47 @@ test('remove.js and tools/install-plugin.cjs preserve addons/ on default uninsta
     fs.rmSync(rootTmp, { recursive: true, force: true });
   }
 });
+
+test('Upstream #417: buildStorageScanReport spares subagents of running, excluded, or recent protectedMain parents', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-417-'));
+  try {
+    const convDir = path.join(tmpDir, 'conversations');
+    const archiveDir = path.join(tmpDir, 'archive');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+    const now = Date.now();
+    const oldMs = now - 48 * 3600 * 1000;
+    const recentMs = now - 10 * 60 * 1000;
+
+    const pRun = '11111111-1111-4111-8111-111111111111';
+    const pOld = '22222222-2222-4222-8222-222222222222';
+    const sRun = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const sOld = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+    for (const [id, mtime] of [[pRun, recentMs], [pOld, oldMs], [sRun, oldMs], [sOld, oldMs]]) {
+      const p = path.join(convDir, `${id}.db`);
+      fs.writeFileSync(p, Buffer.alloc(64, 1));
+      fs.utimesSync(p, mtime / 1000, mtime / 1000);
+    }
+
+    const report = arch.scanConversationStorage({
+      convDir,
+      archiveDir,
+      now,
+      keepRecentMain: 1,
+      subagentMaxAgeHours: 12,
+      mainMaxAgeDays: 30,
+      summaries: {
+        [pRun]: { status: 'CASCADE_RUN_STATUS_RUNNING', summary: 'Running Main' },
+        [pOld]: { status: 'CASCADE_RUN_STATUS_IDLE', summary: 'Old Main' },
+        [sRun]: { status: 'CASCADE_RUN_STATUS_IDLE', summary: 'Sub of Running', parentConversationId: pRun, isSubagent: true },
+        [sOld]: { status: 'CASCADE_RUN_STATUS_IDLE', summary: 'Sub of Old', parentConversationId: pOld, isSubagent: true },
+      },
+    });
+    const archIds = report.archivableSubagents.map((x) => x.id);
+    assert.equal(archIds.includes(sRun), false, 'subagent of running parent must be spared');
+    assert.equal(archIds.includes(sOld), true, 'subagent of inactive old parent remains archivable');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

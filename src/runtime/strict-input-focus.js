@@ -11,8 +11,8 @@
   const C_TIDS = mkSet('agent-input-box,composer-editor,composer-editor-input,subagent-tab-composer,composer-input,chat-input-box');
   const C_CLS = 'surface-composer-card,agy-composer,surface-composer'.split(',');
   const PANE_TIDS = mkSet('conversation-view,subagent-tab-content,side-question-panel,aux-pane-split');
-  const EX_TIDS = mkSet('ag-prism-dock-host,conversation-list-sidebar,prism-prompt-enhancer-panel');
-  const EX_IDS = mkSet('ag-cs-settings-sec,ag-prism-periodic-picker-root');
+  const EX_TIDS = mkSet('conversation-list-sidebar');
+  const EX_IDS = mkSet('ag-cs-settings-sec');
   const SEND_TIDS = mkSet('input-send-button,send-button');
   const FOOT_TIDS = mkSet('composer-footer,agent-input-footer,input-box-bottom-toolbar');
   const NON_TXT = mkSet('button,submit,reset,checkbox,radio,file,hidden,image,range,color');
@@ -45,7 +45,7 @@
       c = par(c);
     }
   };
-  const isEx = (e) => { const t = tidOf(e); return EX_TIDS.has(t) || t.startsWith('prism-prompt-enhancer-') || EX_IDS.has(idOf(e)) || attr(e, 'data-ag-prism-pe-owned') === '1' || attr(e, 'role') === 'dialog' || hasC(e, 'ag-prism-omni-pane') || hasC(e, 'ag-prism-sidebar-popover'); };
+  const isEx = (e) => { const t = tidOf(e); return EX_TIDS.has(t) || EX_IDS.has(idOf(e)) || attr(e, 'role') === 'dialog' || hasC(e, 'ag-prism-omni-pane'); };
   const hasEx = (e) => B(walk(e, 24, (c) => (isEx(c) ? true : undefined)));
   const isEd = (n) => {
     if (!isEl(n)) return false;
@@ -87,7 +87,7 @@
     if (!ev || typeof ev !== 'object' || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return false;
     return SC_KEYS.has(typeof ev.key === 'string' ? ev.key.toLowerCase() : '') || SC_CODES.has(String(ev.code || ''));
   }
-  const isEnh = (t) => B(walk(t, 10, (c) => { const d = tidOf(c); if (/^prism-prompt-enhancer-(?:btn|restore|replace)$/.test(d) || attr(c, 'data-ag-prism-compact-btn') === '1') return true; }));
+  const isEnh = (t) => B(walk(t, 10, (c) => (attr(c, 'data-ag-prism-compact-btn') === '1' ? true : undefined)));
   const isSlash = (t) => B(walk(t, 12, (c) => { const d = tidOf(c), id = idOf(c), r = attr(c, 'role'); if (d.includes('slash') || d.includes('typeahead') || (r === 'option' && (id.startsWith('typeahead-item-') || attr(par(c), 'role') === 'listbox'))) return true; }));
   const slashOpen = (doc, ae) => B((ae && (attr(ae, 'aria-activedescendant') || attr(ae, 'aria-expanded') === 'true')) || (() => { try { const m = doc?.querySelector?.('[data-testid="slash-command-menu"],[id^="typeahead-item-"][role="option"]'); return B(m && m.hidden !== true); } catch { return false; } })());
 

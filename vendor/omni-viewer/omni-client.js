@@ -24,7 +24,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '1.2.0-oyatsu.5';
+  const VERSION = '1.2.0-oyatsu.6';
   const STYLE_EL_ID = 'ag-prism-omni-css';
   const HL_URL_NAME = 'ag-omni-url';
   const HL_PATH_NAME = 'ag-omni-path';
@@ -1954,13 +1954,11 @@
       }
     }
 
+    const AUX_SUB_REF_IGNORE_SEL = 'a,.ag-omni-pill,.inline-pill,[data-testid="artifact-view"],[data-testid="planner-response-text"],[data-testid="agent-response"]';
     function extractAuxFileRef(viewEl) {
       if (!viewEl) return '';
       const directAttr = firstAttr(viewEl, ['data-omni-aux-file', 'data-active-file-uri', 'data-file-uri', 'data-uri', 'data-file-path']);
       if (directAttr) return directAttr;
-      const subNode = viewEl.querySelector?.('[data-active-file-uri], [data-file-uri], [data-uri]');
-      const subAttr = firstAttr(subNode, ['data-active-file-uri', 'data-file-uri', 'data-uri']);
-      if (subAttr) return subAttr;
       const fromSelf = readFiberFileHint(viewEl, 20);
       if (fromSelf) return fromSelf;
       if (viewEl.firstElementChild) {
@@ -1968,7 +1966,15 @@
         if (fromChild) return fromChild;
       }
       if (viewEl.parentElement && viewEl.parentElement !== D?.body && viewEl.parentElement !== D?.documentElement) {
-        return readFiberFileHint(viewEl.parentElement, 20);
+        const fromParent = readFiberFileHint(viewEl.parentElement, 20);
+        if (fromParent) return fromParent;
+      }
+      const subNodes = viewEl.querySelectorAll?.('[data-active-file-uri], [data-file-uri], [data-uri]') || [];
+      for (let i = 0; i < subNodes.length; i++) {
+        const node = subNodes[i];
+        if (!node || findClosest(node, AUX_SUB_REF_IGNORE_SEL)) continue;
+        const subAttr = firstAttr(node, ['data-active-file-uri', 'data-file-uri', 'data-uri']);
+        if (subAttr) return subAttr;
       }
       return '';
     }

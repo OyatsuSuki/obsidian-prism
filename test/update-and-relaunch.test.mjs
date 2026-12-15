@@ -1344,3 +1344,44 @@ test('win-lnk reg.exe dual-encoding decoder (GB18030/UTF-8/collision), async Sym
   assert.equal(restoreRes.restored.some((p) => path.resolve(p).toLowerCase() === path.resolve(lnkPath).toLowerCase()), true);
   assert.equal(winLnk.readWindowsLnkFileSync(lnkPath).arguments, '');
 });
+
+test('Upstream #354 (ff35f59c): stageAndSpawnLinuxUpgrade forwards --target when targetDir is provided', async () => {
+  const { stageAndSpawnLinuxUpgrade } = await import('../src/daemon/linux-release-updater.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-lin-upd-'));
+  try {
+    const entryName = 'obsidian-prism-linux/native-plugin/tools/install-plugin.cjs';
+    const content = Buffer.from('// stub\n', 'utf8');
+    const hdr = Buffer.alloc(512, 0);
+    hdr.write(entryName, 0, 'utf8');
+    hdr.write('0000644\0', 100, 'ascii');
+    hdr.write('0000000\0', 108, 'ascii');
+    hdr.write('0000000\0', 116, 'ascii');
+    hdr.write(content.length.toString(8).padStart(11, '0') + '\0', 124, 'ascii');
+    hdr.write('00000000000\0', 136, 'ascii');
+    hdr.write('        ', 148, 'ascii');
+    hdr[156] = 0x30;
+    hdr.write('ustar\0', 257, 'ascii');
+    hdr.write('00', 263, 'ascii');
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += hdr[i];
+    hdr.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 'ascii');
+    const pad = Buffer.alloc((512 - (content.length % 512)) % 512, 0);
+    const tar = Buffer.concat([hdr, content, pad, Buffer.alloc(1024, 0)]);
+    const gz = zlib.gzipSync(tar);
+
+    let spawnedArgs = null;
+    const customTarget = path.join(tmpDir, 'custom-plugin-dir');
+    stageAndSpawnLinuxUpgrade({
+      buf: gz,
+      tmpDir,
+      targetDir: customTarget,
+      spawnFn: (_bin, args) => { spawnedArgs = args; return { on() {}, unref() {} }; },
+    });
+    assert.ok(Array.isArray(spawnedArgs), 'must invoke spawnFn');
+    assert.equal(spawnedArgs[1], '--install');
+    assert.equal(spawnedArgs[2], '--target');
+    assert.equal(spawnedArgs[3], path.resolve(customTarget));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

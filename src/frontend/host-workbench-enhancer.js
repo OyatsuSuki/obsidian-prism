@@ -1188,8 +1188,17 @@ if (ha(cur, 'data-autoscroll-overlay-host') || isM(cur, S_PANE_SCOPE)) break;
 }
 return null;
 }
+const TOP_BTN_RE = /(?:scroll|back)\s*to\s*top|\u9876\u90e8|\u9802\u90e8|\u5148\u982d|oben/i;
+function isScrollTopBtn(el) {
+if (!el) return false;
+const c = typeof el.className === 'string' ? el.className : String(ga(el, 'class') || '');
+if (/\bbottom-\d+\b/.test(c)) return false;
+if (/\btop-\d+\b/.test(c) || (el.style?.top && !el.style?.bottom) || TOP_BTN_RE.test(`${ga(el, 'aria-label') || ''} ${ga(el, 'title') || ''} ${ga(el, 'data-testid') || ''}`)) return true;
+const pd = ga(qs(el, 'path'), 'd') || '';
+return Boolean(pd && pd.includes('L480-780') && !pd.includes('L480-180'));
+}
 function runFastScrollToBottom(btnEl) {
-if (isDead() || !doc || !win) return false;
+if (isDead() || !doc || !win || isScrollTopBtn(btnEl)) return false;
 const cfg = getConfig() || {};
 if (cfg.scrollBottomMotion === 'instant' || isReducedMotionNow()) return false;
 const vp = findLocalScrollViewport(btnEl);

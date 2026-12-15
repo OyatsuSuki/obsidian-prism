@@ -5,6 +5,20 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.6] - 2026-12-16
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.6`**：选择性移植上游 `v1.0.9..v1.1.0-beta.5` 中的高价值修复与 Antigravity `2.40.0 / 2.40.1` 兼容适配，完整保留本分支精简 12 通道架构与全部个人定制。
+
+### 上游高价值修复与 Antigravity 2.40.0 / 2.40.1 适配
+- **配额周窗口重置阈值修正（`#443`）**：在 `vendor/pulse-dashboard/sidecars/panel/store.mjs` 的 `fallbackQuotaFromUserStatus` 中，当 `quotaInfo.window` 缺省时依据 `resetTime - now > 6h` 识别为 `weekly` 窗口，避免 6–12 小时内重置的周配额被误判为 `5h`。
+- **2.40.0 / 2.40.1 界面与词典适配（`#446`、`#429`、`#419`）**：
+  - 在 `src/frontend/style.css` 为 2.40.1 侧栏自动化角标（`sidecar-workspace-overlay`）补全悬停不透明遮底，并在模型选择器文本上补充 `overflow: clip visible` + `line-height: 18px` + `text-box: normal` 修复 `Extra High` 下伸笔画裁切；同时将设置面板专属 `[data-ag-cs-hi-warn]` 样式迁回 Ch9（`src/frontend/settings-panel.js`），保持 `Ch1[auto]` 净缩减。
+  - 在 `src/frontend/host-workbench-enhancer.js` 与 `src/runtime/mascot-scroll-yield.js` 中区分 2.40.0+ 顶部「滚动到顶部」与底部「回到底部」按钮，防止点击顶滚钮误触发快速回底或悬停顶滚钮误淡出底部桌宠。
+  - 在 `vendor/host-i18n/zh-CN.json` 补齐 `"Instructions and tools"`（`指令与工具`）与 `"Scroll to Top"`（`滚动到顶部`）译词（精确词条 4,806 条）。
+- **离线归档活跃父会话子代理豁免（`#417`）**：在 `sidecars/daemon/conversation-archive.mjs` 扫描阶段保护运行中、已排除或近期受保护主会话所属的子代理，避免离线归档误收活跃任务上下文。
+- **Omni 辅助预览防劫持 Markdown / Plan Artifact（`PR #430`）**：在 `vendor/omni-viewer/omni-client.js` 的 `extractAuxFileRef` 中优先读取 React Fiber 文件引用，并跳过正文/链接/内联胶囊内的 `[data-file-uri]` / `[data-uri]`，防止文档中嵌套的 `.html` 链接误触发整个 Artifact 面板自动切换为 HTML 预览。
+- **Linux 静默自更新 `targetDir` 透传加固（`#354`）**：在 `src/daemon/update-storage-subsystem.mjs`、`sidecars/daemon/update-service.mjs` 与 `src/daemon/linux-release-updater.mjs` 中将当前安装目录 `rootDir` 作为 `--target` 显式透传给 `.tar.gz` 升级安装器。
+
 ## [1.2.0-oyatsu.5] - 2026-12-09
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.5`**：修复 Fork 会话（含顶部「Forked from ...」横幅）中「回到底部」按钮（`.agy-scroll-bottom`）与滚动视口向下溢出 29px 并被输入框遮挡错位的问题。
