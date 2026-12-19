@@ -29,35 +29,17 @@ const VENDOR_SLIDER_PATH = path.join(REPO_ROOT, 'vendor', 'effort-slider', 'upst
 const CDP_MODULE_PATH = path.join(REPO_ROOT, 'cdp.js');
 const HOST_MIRROR_DIR = path.join(REPO_ROOT, '.antigravity', 'host-mirror');
 
-const ROOT_WATCH_FILES = [
-  path.join('src', 'frontend', 'style.css'),
-  path.join('src', 'frontend', 'ui-runtime.js'),
-  path.join('src', 'frontend', 'dual-mascot-rig.js'),
-  path.join('src', 'frontend', 'host-workbench-enhancer.js'),
-  path.join('src', 'frontend', 'stream-choreography.js'),
-  path.join('src', 'frontend', 'settings-panel.js'),
-  path.join('src', 'frontend', 'home-studio-panel.js'),
-  path.join('src', 'frontend', 'home-ripple-host.js'),
-  path.join('src', 'frontend', 'conv-aura.js'),
-  path.join('vendor', 'inline-diff', 'inline-diff-client.js'),
-];
-
-const PRISM_CACHE_SOURCE_PATHS = Array.from(
-  new Set([
-    CDP_MODULE_PATH,
-    ...ROOT_WATCH_FILES.map((rel) => path.join(REPO_ROOT, rel)),
-    VENDOR_SLIDER_PATH,
-    path.join(REPO_ROOT, 'src', 'frontend', 'i18n-locales.js'),
-    path.join(REPO_ROOT, 'src', 'frontend', 'prism-rim-canvas.js'),
-    path.join(REPO_ROOT, 'src', 'frontend', 'ripple-core.js'),
-    path.join(REPO_ROOT, 'src', 'frontend', 'motion-engine.js'),
-    path.join(REPO_ROOT, 'src', 'frontend', 'animated-icons.js'),
-    path.join(REPO_ROOT, 'src', 'frontend', 'model-glyph-crystal.js'),
-    path.join(REPO_ROOT, 'src', 'frontend', 'crystal-prism-core.js'),
-    path.join(REPO_ROOT, 'vendor', 'omni-viewer', 'omni-client.js'),
-    path.join(REPO_ROOT, 'vendor', 'omni-viewer', 'workbench-page.mjs'),
-  ])
-);
+function compilerSources() {
+  const { createBundleCacheIo } = require('../src/compiler/bundle-cache-io.cjs');
+  const { CHANNEL_STATIC_SPECS } = require('../src/channels/registry.cjs');
+  const files = createBundleCacheIo({ rootDir: REPO_ROOT }).getBundleSourceFiles();
+  return [...new Set([
+    ...files.map(file => file.fullPath),
+    ...CHANNEL_STATIC_SPECS.flatMap(ch => ch.files.map(rel => path.join(REPO_ROOT, rel))),
+    path.join(REPO_ROOT, 'src', 'config', 'store.cjs'),
+  ])];
+}
+let sourcePaths = compilerSources();
 
 const MAX_PRISM_CACHE_ENTRIES = 24;
 let cachedPrismSig = '';
@@ -66,11 +48,11 @@ const prismCompileCache = new Map();
 
 function computePrismSourceSig() {
   const parts = [];
-  for (let i = 0; i < PRISM_CACHE_SOURCE_PATHS.length; i++) {
-    const p = PRISM_CACHE_SOURCE_PATHS[i];
+  for (let i = 0; i < sourcePaths.length; i++) {
+    const p = sourcePaths[i];
     try {
       const st = fs.statSync(p);
-      parts.push(`${Math.trunc(st.mtimeMs)}:${st.size}`);
+      parts.push(`${st.mtimeMs}:${st.size}`);
     } catch {
       parts.push('0:0');
     }
@@ -82,7 +64,8 @@ function getCachedCdpAndCache() {
   const sig = computePrismSourceSig();
   if (!cachedCdpMod || sig !== cachedPrismSig) {
     cachedCdpMod = loadFreshCdp();
-    cachedPrismSig = sig;
+    sourcePaths = compilerSources();
+    cachedPrismSig = computePrismSourceSig();
     prismCompileCache.clear();
   }
   return { cdpMod: cachedCdpMod, cache: prismCompileCache };
@@ -98,34 +81,21 @@ function putPrismCache(cache, key, val) {
 }
 
 function loadFreshCdp() {
-  try {
-    const resolved = require.resolve(CDP_MODULE_PATH);
-    delete require.cache[resolved];
-  } catch {}
+  for (const file of sourcePaths) delete require.cache[file];
   return require(CDP_MODULE_PATH);
 }
 
 function parseReplicaPrismConfig(searchParams) {
   const cfg = {
     enabled: true,
-    thoughtTranslateMode: 'off',
-    omniViewer: 'off',
+    thoughtTranslate: 'off',
+    omniModule: 'off',
   };
-  const allow = {
-    palette: ['obsidian', 'warm', 'host'],
-    lightPreset: ['crystal', 'alabaster'],
-    cornerStyle: ['sharp', 'balanced', 'soft'],
-    sidebarNavFold: ['off', 'on'],
-    scrollBottomMotion: ['smooth', 'instant'],
-    motionLevel: ['off', 'subtle', 'standard', 'ultra'],
-    accentTone: ['follow', 'mono', 'cobalt', 'iris', 'amber'],
-    homeLayout: ['studio', 'classic', 'off'],
-    telemetryModule: ['auto', 'on', 'off'],
-    effortSliderModule: ['auto', 'on', 'off'],
-    language: ['zh-CN', 'en', 'ja', 'de'],
-    codeFont: ['default', 'jetbrains', 'cascadia', 'sfmono'],
-  };
-  for (const [k, vals] of Object.entries(allow)) {
+  const { CONFIG_SCHEMA } = require('../src/config/schema.cjs');
+  const allowed = ['palette', 'lightPreset', 'cornerStyle', 'scrollBottomMotion', 'motionLevel', 'accentTone',
+    'homeLayout', 'telemetryModule', 'effortSliderModule', 'language', 'codeFont', 'ambientIntensity',
+    'thoughtTranslate', 'omniModule'];
+  for (const k of allowed) {
     const raw = searchParams.get(k);
     let v = raw;
     if (k === 'language' && raw) {
@@ -136,7 +106,7 @@ function parseReplicaPrismConfig(searchParams) {
       else if (lo === 'de' || lo.startsWith('de-')) v = 'de';
       else if (/^(?:ko|es|fr|tr)(?:$|[-])/.test(lo)) v = 'en';
     }
-    if (v && vals.includes(v)) cfg[k] = v;
+    if (v && CONFIG_SCHEMA[k]?.values?.includes(v)) cfg[k] = v;
   }
   const cornersAlias = searchParams.get('corners');
   if (!cfg.cornerStyle && cornersAlias) {
@@ -148,11 +118,6 @@ function parseReplicaPrismConfig(searchParams) {
     const v = searchParams.get(bk);
     if (v === '1' || v === 'true') cfg[bk] = true;
     else if (v === '0' || v === 'false') cfg[bk] = false;
-  }
-  const amb = searchParams.get('ambientIntensity');
-  if (amb !== null && amb !== '') {
-    const n = Number(amb);
-    if (Number.isFinite(n)) cfg.ambientIntensity = Math.max(0, Math.min(2, n));
   }
   return cfg;
 }
@@ -434,12 +399,9 @@ function createWorkbenchServer(options = {}) {
 
   // 每实例独立随机 Token 与严格 mkdtemp 私有沙盒（绝不触碰 ~/.gemini/config）
   const studioToken = crypto.randomBytes(24).toString('hex');
-  let studioSandboxRoot = null;
-  let studioService = null;
-  let studioServicePromise = null;
-
-  const ensureStudioService = () =>
-    Promise.reject(Object.assign(new Error('Studio sandbox unavailable'), { statusCode: 503 }));
+  let studioServicePromise;
+  const ensureStudioService = () => studioServicePromise ??= import('./shared/sidebar-state-machine.mjs')
+    .then(({ createStudioFixture }) => createStudioFixture());
 
   const buildStudioEnvelope = (svc, payload) => {
     const audit = typeof svc.getPermissionAudit === 'function' ? svc.getPermissionAudit() : null;
@@ -474,9 +436,9 @@ function createWorkbenchServer(options = {}) {
     } catch {
       watcher = null;
     }
-    for (const rel of ROOT_WATCH_FILES) {
+    for (const file of sourcePaths) {
       try {
-        const w = fs.watch(path.join(REPO_ROOT, rel), () => {
+        const w = fs.watch(file, () => {
           clearTimeout(reloadTimer);
           reloadTimer = setTimeout(broadcastReload, 140);
         });
@@ -801,7 +763,7 @@ function createWorkbenchServer(options = {}) {
   });
 
   server.getStudioToken = () => studioToken;
-  server.getStudioSandboxRoot = () => studioSandboxRoot;
+  server.getStudioSandboxRoot = () => null;
 
   const origClose = server.close.bind(server);
   server.close = (cb) => {
@@ -825,35 +787,8 @@ function createWorkbenchServer(options = {}) {
     }
     sseClients.clear();
 
-    const cleanupStudio = async () => {
-      try {
-        if (studioServicePromise) {
-          const svc = await studioServicePromise.catch(() => null);
-          if (svc && typeof svc.dispose === 'function') {
-            await svc.dispose();
-          }
-        } else if (studioService && typeof studioService.dispose === 'function') {
-          await studioService.dispose();
-        }
-      } catch {
-        // 忽略关闭期间排空异常
-      }
-      if (studioSandboxRoot) {
-        const rootToClean = studioSandboxRoot;
-        studioSandboxRoot = null;
-        try {
-          fs.rmSync(rootToClean, { recursive: true, force: true });
-        } catch {
-          // 忽略临时目录清理异常
-        }
-      }
-    };
-
-    return origClose((closeErr) => {
-      void cleanupStudio().finally(() => {
-        if (typeof cb === 'function') cb(closeErr);
-      });
-    });
+    studioServicePromise = null;
+    return origClose(cb);
   };
 
   return server;
@@ -875,4 +810,5 @@ module.exports = {
   DEFAULT_TOKENS,
   validateAndNormalizeTokens,
   createWorkbenchServer,
+  parseReplicaPrismConfig,
 };

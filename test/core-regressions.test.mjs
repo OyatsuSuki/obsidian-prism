@@ -2145,3 +2145,38 @@ test('upstream PRs (#186/#209/#250/#259/#274/#275/#277/#284): permission icons, 
   assert.ok(fs.readFileSync(path.join(ROOT, 'src', 'frontend', 'dual-mascot-rig.js'), 'utf8').includes('lostpointercapture'));
   assert.ok(fs.readFileSync(path.join(ROOT, 'installer', 'macos', 'Watcher', 'main.swift'), 'utf8').includes('autoreleasepool'));
 });
+
+test('BOM config survives transient parse failures and only retired keys leave runtime payloads', t => {
+  const { createConfigStore } = require('../src/config/store.cjs');
+  const { projectRuntimeConfig } = require('../src/compiler/bundle-cache.cjs');
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-config-'));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const store = createConfigStore({ rootDir });
+  const retired = ['telemetryQuotaMode', 'periodicModelPicker', 'sidebarNavFold', 'projectPartitions',
+    'contextMenu', 'sidebarStudio'];
+  const raw = { palette: 'warm', futureOption: 'future-kept',
+    ...Object.fromEntries(retired.map(k => [k, 'retired-probe-' + k])) };
+  fs.writeFileSync(store.CONFIG_FILE, '\uFEFF' + JSON.stringify(raw));
+  const cfg = store.readConfig({ strict: true });
+  store.writeConfig({ ...cfg, language: 'de' });
+  assert.deepEqual(projectRuntimeConfig(raw), { palette: 'warm', futureOption: 'future-kept' });
+  const disk = JSON.parse(fs.readFileSync(store.CONFIG_FILE, 'utf8'));
+  for (const k of retired) assert.equal(disk[k], raw[k]);
+  const cdp = require('../cdp.js');
+  for (const expr of [cdp.buildInjectExpression(cfg), cdp.buildConfigRefreshExpression(cfg)]) {
+    assert.ok(expr.includes('future-kept'));
+    assert.ok(!expr.includes('retired-probe-'));
+  }
+  for (const broken of ['{', 'null', '[]']) {
+    fs.writeFileSync(store.CONFIG_FILE, broken);
+    assert.equal(store.readConfig().language, 'de');
+    assert.throws(() => store.writeConfig({ language: 'en' }));
+    assert.equal(fs.readFileSync(store.CONFIG_FILE, 'utf8'), broken);
+  }
+  fs.unlinkSync(store.CONFIG_FILE);
+  fs.mkdirSync(store.CONFIG_FILE);
+  assert.equal(store.readConfig().futureOption, 'future-kept');
+  assert.throws(() => store.readConfig({ strict: true }));
+  fs.rmdirSync(store.CONFIG_FILE);
+  assert.equal(store.readConfig({ strict: true }).futureOption, undefined);
+});

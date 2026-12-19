@@ -529,8 +529,8 @@ export async function runBroadcastConfigRefresh(orch) {
         const id = spec.id;
         const enabled = isPersistentChannelEnabled(orch, spec, currentCfg);
         let snap = orch.getChannelExpr(id);
-        if (enabled && !snap && id !== 'omni' && id !== 'hostI18n') {
-          snap = orch.buildChannelExpr(spec, currentCfg);
+        if (enabled && id !== 'omni' && id !== 'hostI18n') {
+          snap = orch.ensureChannelExpr(spec, currentCfg);
         }
         const hash = snap ? orch.getChannelExprHash(spec, snap) : '';
         const sig = enabled ? (id === 'omni' ? snap : orch.getChannelCfgSig(spec, currentCfg, snap)) : '';

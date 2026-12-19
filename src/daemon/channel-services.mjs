@@ -21,15 +21,16 @@ export class ChannelServiceManager {
     this._onOmniServerStarted = onOmniServerStarted;
     this._omniExecHooks = omniExecHooks;
 
+    this._generation = 0;
+    this._thoughtServicePromise = null;
     this.omniServer = null;
     this._omniServerPromise = null;
     this._lazyThoughtService = thoughtService;
     this._lazyWallpaperService = wallpaperService;
     this._wallpaperServicePromise = null;
-    this._wallpaperStopped = false;
+    this._stopped = false;
     this._lazySuggesterService = suggesterService;
     this._suggesterServicePromise = null;
-    this._suggesterStopped = false;
   }
 
   setRootDir(dir) {
@@ -37,131 +38,84 @@ export class ChannelServiceManager {
   }
 
   markStarted() {
-    this._wallpaperStopped = false;
-    this._suggesterStopped = false;
+    this._stopped = false;
   }
 
   markStopping() {
-    this._wallpaperStopped = true;
-    this._suggesterStopped = true;
+    this._generation++;
+    this._stopped = true;
+    this._omniServerPromise = this._thoughtServicePromise = null;
+    this._suggesterServicePromise = this._wallpaperServicePromise = null;
   }
 
-  async ensureThoughtService() {
-    if (this._lazyThoughtService) return this._lazyThoughtService;
-    const modUrl = new URL('../../vendor/thought-translator/translator-service.mjs', import.meta.url);
-    const { ThoughtTranslatorService } = await import(modUrl.href);
-    this._lazyThoughtService = new ThoughtTranslatorService({
-      getLanguage: () => this._getCdp?.()?.readConfig?.()?.language || '',
+  async _ensure(field, pending, create) {
+    if (this._stopped) return null;
+    if (this[field]) return this[field];
+    if (this[pending]) return this[pending];
+    const generation = this._generation;
+    const task = Promise.resolve().then(create).then(async service => {
+      if (this._generation !== generation || this[pending] !== task) {
+        await dispose(service);
+        return null;
+      }
+      this[field] = service;
+      if (field === 'omniServer') this._onOmniServerStarted?.(service);
+      return service;
     });
-    return this._lazyThoughtService;
+    this[pending] = task;
+    try { return await task; }
+    finally { if (this[pending] === task) this[pending] = null; }
   }
 
-  async ensureWallpaperService() {
-    if (this._wallpaperStopped) return null;
-    if (this._lazyWallpaperService) return this._lazyWallpaperService;
-    if (this._wallpaperServicePromise) return this._wallpaperServicePromise;
-    this._wallpaperServicePromise = (async () => {
-      const svcPath = path.join(this._rootDir, 'vendor', 'wallpaper', 'wallpaper-service.mjs');
-      if (!fs.existsSync(svcPath)) return null;
-      const mod = await import(pathToFileURL(svcPath).href);
-      const factory = mod?.createWallpaperService || mod?.default;
-      if (this._wallpaperStopped || typeof factory !== 'function') return null;
-      const svc = factory({ logger: (m) => this._log(m) });
-      if (this._wallpaperStopped) {
-        try {
-          if (typeof svc?.dispose === 'function') await svc.dispose();
-        } catch {}
-        return null;
-      }
-      this._lazyWallpaperService = svc;
-      return svc;
-    })();
-    try {
-      return await this._wallpaperServicePromise;
-    } finally {
-      this._wallpaperServicePromise = null;
-    }
+  ensureThoughtService() {
+    return this._ensure('_lazyThoughtService', '_thoughtServicePromise', async () => {
+      const { ThoughtTranslatorService } = await import('../../vendor/thought-translator/translator-service.mjs');
+      return new ThoughtTranslatorService({ getLanguage: () => this._getCdp?.()?.readConfig?.()?.language || '' });
+    });
   }
 
-  async ensureSuggesterService() {
-    if (this._suggesterStopped) return null;
-    if (this._lazySuggesterService) return this._lazySuggesterService;
-    if (this._suggesterServicePromise) return this._suggesterServicePromise;
-    this._suggesterServicePromise = (async () => {
-      const svcPath = path.join(this._rootDir, 'vendor', 'prompt-suggester', 'suggester-service.mjs');
-      if (!fs.existsSync(svcPath)) return null;
-      const mod = await import(pathToFileURL(svcPath).href);
-      const factory = mod?.createPromptSuggesterService || mod?.default;
-      if (this._suggesterStopped || typeof factory !== 'function') return null;
-      const svc = factory({ getTranslatorService: () => this.ensureThoughtService() });
-      if (this._suggesterStopped) {
-        try {
-          if (typeof svc?.dispose === 'function') await svc.dispose();
-        } catch {}
-        return null;
-      }
-      this._lazySuggesterService = svc;
-      return svc;
-    })();
-    try {
-      return await this._suggesterServicePromise;
-    } finally {
-      this._suggesterServicePromise = null;
-    }
+  ensureWallpaperService() {
+    return this._ensure('_lazyWallpaperService', '_wallpaperServicePromise', async () => {
+      const file = path.join(this._rootDir, 'vendor', 'wallpaper', 'wallpaper-service.mjs');
+      if (!fs.existsSync(file)) return null;
+      const mod = await import(pathToFileURL(file).href);
+      return (mod.createWallpaperService || mod.default)?.({ logger: m => this._log(m) });
+    });
   }
 
-  async ensureOmniServer() {
-    if (this.omniServer && this.omniServer.running) return this.omniServer;
-    if (this._omniServerPromise) return this._omniServerPromise;
-    this._omniServerPromise = (async () => {
+  ensureSuggesterService() {
+    return this._ensure('_lazySuggesterService', '_suggesterServicePromise', async () => {
+      const file = path.join(this._rootDir, 'vendor', 'prompt-suggester', 'suggester-service.mjs');
+      if (!fs.existsSync(file)) return null;
+      const mod = await import(pathToFileURL(file).href);
+      return (mod.createPromptSuggesterService || mod.default)?.({ getTranslatorService: () => this.ensureThoughtService() });
+    });
+  }
+
+  ensureOmniServer() {
+    if (!this.omniServer?.running) this.omniServer = null;
+    return this._ensure('omniServer', '_omniServerPromise', async () => {
       const srv = new OmniServer({ rootDir: this._rootDir, execHooks: this._omniExecHooks });
-      await srv.start();
-      this.omniServer = srv;
-      this._onOmniServerStarted?.(srv);
+      try { await srv.start(); }
+      catch (err) { await dispose(srv); throw err; }
       return srv;
-    })();
-    try {
-      return await this._omniServerPromise;
-    } finally {
-      this._omniServerPromise = null;
-    }
+    });
   }
 
   async stopOmniServer() {
-    if (!this.omniServer) return;
-    const oldSrv = this.omniServer;
-    this.omniServer = null;
-    this._omniServerPromise = null;
-    await oldSrv.stop?.().catch?.(() => {});
+    const server = this.omniServer;
+    this.omniServer = this._omniServerPromise = null;
+    await dispose(server);
   }
 
   async disposeAll() {
     this.markStopping();
-    if (this._lazyThoughtService) {
-      const th = this._lazyThoughtService;
-      this._lazyThoughtService = null;
-      try {
-        if (typeof th.dispose === 'function') await th.dispose();
-        else if (typeof th.close === 'function') await th.close();
-        else if (typeof th.stop === 'function') await th.stop();
-      } catch {}
-    }
-    await this.stopOmniServer();
-    await this._wallpaperServicePromise?.catch(() => null);
-    if (this._lazyWallpaperService) {
-      const wp = this._lazyWallpaperService;
-      this._lazyWallpaperService = null;
-      try {
-        if (typeof wp.dispose === 'function') await wp.dispose();
-      } catch {}
-    }
-    await this._suggesterServicePromise?.catch(() => null);
-    if (this._lazySuggesterService) {
-      const sg = this._lazySuggesterService;
-      this._lazySuggesterService = null;
-      try {
-        if (typeof sg.dispose === 'function') await sg.dispose();
-      } catch {}
-    }
+    const services = [this.omniServer, this._lazyThoughtService, this._lazyWallpaperService, this._lazySuggesterService];
+    this.omniServer = this._lazyThoughtService = this._lazyWallpaperService = this._lazySuggesterService = null;
+    await Promise.all(services.map(dispose));
   }
+}
+
+async function dispose(service) {
+  try { await (service?.dispose || service?.close || service?.stop)?.call(service); } catch {}
 }

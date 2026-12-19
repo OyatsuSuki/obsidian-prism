@@ -39,7 +39,8 @@ function anyChannelNeedsEarlySync(orch, entry, cfg, now, force = false) {
       continue;
     }
     if (spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]) continue;
-    if (!entry[f.scriptField] || !entry[f.mountedField]) return true;
+    if (!entry[f.scriptField] || (f.mountedField && !entry[f.mountedField])) return true;
+    if (orch.channelConfigChanged(spec, cfg)) return true;
     if (spec.id !== 'thought' && !isAlwaysOnTrackable && exprNow && f.sigField && f.scriptSigField) {
       const expSig = orch.getChannelCfgSig(spec, cfg, exprNow);
       if (expSig && (entry[f.sigField] !== expSig || entry[f.scriptSigField] !== expSig)) {

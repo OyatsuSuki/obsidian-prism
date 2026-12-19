@@ -445,7 +445,9 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
     if (context) {
       if (dispatchedQuota) effectiveBody = withoutQuotaForce(body);
       const decision = tel._quotaForceRefreshGuard.prepare(effectiveBody, context, allowReplay);
-      if (decision.action === 'cached') return { ...decision.result, fetchedAt: decision.fetchedAt };
+      if (decision.action === 'cached') {
+        return { ...decision.result, fetchedAt: decision.fetchedAt, ...(decision.result?.quotaSource ? { cached: true } : {}) };
+      }
       effectiveBody = decision.body;
     }
     try {
@@ -484,6 +486,10 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
         const normalized = normalizeRendererQuotaSummary(raw);
         const fetchedAt = tel._quotaForceRefreshGuard.recordSuccess(normalized, context);
         const result = { ...normalized, fetchedAt };
+        if (body?.forceRefresh) {
+          if (normalized?.quotaSource === 'redux-cache') result.cached = true;
+          if (normalized?.refreshCapable === false || normalized?.quotaReadFailed === true) result.degraded = true;
+        }
         if (isValidQuotaSuccess(normalized)) {
           dispatchedQuota = true;
           return result;

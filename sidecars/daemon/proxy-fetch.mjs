@@ -168,8 +168,8 @@ function createTtlCachedLoader(ttlMs, nowFn, loadFn) {
   };
 }
 
-let globalProxyCacheEpoch = 0;
-export function invalidateAllProxyFetchCaches() { globalProxyCacheEpoch += 1; }
+import { globalProxyCacheEpoch } from './proxy-cache-epoch.mjs';
+export { invalidateAllProxyFetchCaches } from './proxy-cache-epoch.mjs';
 
 export function createProxyFetch(options = {}) {
   const env = options.env || process.env;

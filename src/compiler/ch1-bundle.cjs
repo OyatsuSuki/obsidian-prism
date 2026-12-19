@@ -4,7 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 const { getFileSig, sha256Text, computeHash } = require('../utils/fs-safe.cjs');
-const { minifyCss, serializeJsValue, packCssJsExpr } = require('./css-pack.cjs');
+const { packSharedPair } = require('./pack-deflate-b91.cjs');
+const { minifyCss, serializeJsValue, packCssJsExpr, flattenNestedCss, PROTECTED_CSS_LITERALS } = require('./css-pack.cjs');
 const { tokenizeJs } = require('./js-tokenizer.cjs');
 const { mangleSafeLocals } = require('./js-mangler.cjs');
 const {
@@ -184,7 +185,8 @@ function createCh1Compiler({
       return String.fromCharCode(HI_CHAR_BASE + (rem >> 6), POOL_IDX_BASE + (rem & 63));
     };
 
-    const packedPoolExpr = packTextJsExpr(sharedPoolList.join(SEP), 5600);
+    const pool = sharedPoolList.join(SEP);
+    const packedPoolExpr = packTextJsExpr(pool, 5600);
     const bootstrapHeader =
       `globalThis.__agSP=${packedPoolExpr}.split(${JSON.stringify(SEP)});` +
       `globalThis.__agM=s=>{let p=globalThis.__agSP,r=[],i=0;for(;i<s.length;i++){let c=s.charCodeAt(i);r.push(p[c<${POOL_IDX_BASE}?(c<60?c-35:c<92?c-38:c-39):c<${HI_CHAR_BASE}?c-${POOL_IDX_BASE - ASCII_SLOT_COUNT}:${SINGLE_TOTAL_LIMIT}+((c-${HI_CHAR_BASE})<<6)+s.charCodeAt(++i)-${POOL_IDX_BASE}])}return r};`;
@@ -233,7 +235,7 @@ function createCh1Compiler({
 
     const bundleCode = orderedCodes.join('\n');
     if (process.env.AG_PRISM_DEV_WATCH !== '1') _mangledUnitCache.clear();
-    _unifiedBundleCache = { sig: totalSig, bundleCode, partCodeByName };
+    _unifiedBundleCache = { sig: totalSig, bundleCode, partCodeByName, pool, packedPoolExpr };
     return _unifiedBundleCache;
   }
 
@@ -283,15 +285,20 @@ function createCh1Compiler({
     const idx = tpl.indexOf(marker);
     const hasUniqueMarker = idx >= 0 && tpl.indexOf(marker, idx + marker.length) === -1;
     if (hasUniqueMarker) {
+      const { pool, packedPoolExpr } = _unifiedBundleCache;
+      const pair = tpl.startsWith('{') && !bundle.includes('__agDecode') && !tpl.includes('__agDecode') &&
+        packSharedPair(minifyCss(flattenNestedCss(readCss())), pool, PROTECTED_CSS_LITERALS,
+          Buffer.byteLength(packedCss + packedPoolExpr));
       const tokenMap = {
-        __AG_INJ_CSS__: packedCss,
+        __AG_INJ_CSS__: pair ? pair.cssExpr : packedCss,
         __AG_INJ_CSSHASH__: cssHashJson,
         __AG_INJ_CODEHASH__: codeHashJson,
-        '__AG_INJ_BUNDLE__();': bundle,
+        '__AG_INJ_BUNDLE__();': pair ? bundle.replace(packedPoolExpr, () => pair.poolExpr) : bundle,
       };
       const applyTokens = (s) =>
         s.replace(/__AG_INJ_CSSHASH__|__AG_INJ_CSS__|__AG_INJ_CODEHASH__|__AG_INJ_BUNDLE__\(\);/g, (m) => tokenMap[m]);
-      const basePrefix = applyTokens(tpl.slice(0, idx));
+      const prefix = applyTokens(tpl.slice(0, idx));
+      const basePrefix = pair ? '{' + pair.header + prefix.slice(1) : prefix;
       const baseSuffix = applyTokens(tpl.slice(idx + marker.length));
       const baseSha256 = sha256Text(`${basePrefix}\0${baseSuffix}`);
       return { codeHash, basePrefix, baseSuffix, baseSha256 };

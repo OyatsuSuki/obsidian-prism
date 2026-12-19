@@ -42,6 +42,21 @@ function unwrapConfigAndOpts(config, opts, cfgKeys) {
   return { resolvedCfg, resolvedOpts };
 }
 
+const { CHANNEL_STATIC_SPECS } = require('./registry.cjs');
+const runtimeSpecs = new Map(CHANNEL_STATIC_SPECS.map(spec => [spec.id, spec]));
+
+function expressionBuilder(id, compile) {
+  const spec = runtimeSpecs.get(id);
+  const build = (...args) => build.detailed(...args).expr;
+  build.detailed = (...args) => {
+    const result = compile(...args);
+    if (!result) return { expr: '', codeHash: '', configSig: '' };
+    const { expr, codeHash, cfg } = result;
+    return { expr, codeHash, configSig: spec.cfgSig(cfg) + ':' + codeHash };
+  };
+  return build;
+}
+
 function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
   // ── Channel 13: Telemetry Bar & Native Popover Fusion ──
   function shouldEnableTelemetry(config = null) {
@@ -50,14 +65,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
   }
 
   function readCompiledTelemetryAssets(opts = null) {
-    const rels = [
-      'vendor/pulse-dashboard/vial-shader.js',
-      'vendor/pulse-dashboard/vial-2d.js',
-      'vendor/pulse-dashboard/vial-core.js',
-      'vendor/pulse-dashboard/classic-card-style.js',
-      'vendor/pulse-dashboard/telemetry-popover-fusion.js',
-      'vendor/pulse-dashboard/telemetry-bar.js',
-    ];
+    const { assets, files: rels } = runtimeSpecs.get('telemetry');
     const absPaths = rels.map((rel) => path.join(rootDir, ...rel.split('/')));
     if (absPaths.some((p) => !fs.existsSync(p))) {
       return { sig: '', minRuntime: '', codeHash: '' };
@@ -77,8 +85,8 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       compileFn: () => {
         const minParts = absPaths.map((p, idx) => {
           let rawSrc = fs.readFileSync(p, 'utf8');
-          if (idx === 0) rawSrc = minifyEmbeddedGlslTemplates(rawSrc);
-          else if (idx >= 3) rawSrc = minifyEmbeddedCssTemplate(rawSrc);
+          if (assets[idx].preprocess === 'glsl') rawSrc = minifyEmbeddedGlslTemplates(rawSrc);
+          else if (assets[idx].preprocess === 'css') rawSrc = minifyEmbeddedCssTemplate(rawSrc);
           return minifySingleSource(rawSrc, { allowMemberProps: false });
         });
         const minRuntime = minParts.join(';\n');
@@ -161,7 +169,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     return _telWrapperTpl;
   }
 
-  function buildTelemetryChannelExpression(config = null, opts = null) {
+  function compileTelemetry(config = null, opts = null) {
     const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryMetrics', 'telemetryPopoverStyle', 'language', 'lang']);
     const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
     if (!shouldEnableTelemetry(cfg)) return '';
@@ -178,7 +186,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       __AG_TEL_HASH__: serializeJsonForEval(codeHash),
       '__AG_TEL_RT__();': `;${minRuntime};`,
     };
-    return getTelemetryWrapperTpl().replace(/__AG_TEL_BOOT__|__AG_TEL_HASH__|__AG_TEL_RT__\(\);/g, (m) => tokenMap[m]);
+    const expr = getTelemetryWrapperTpl().replace(/__AG_TEL_BOOT__|__AG_TEL_HASH__|__AG_TEL_RT__\(\);/g, (m) => tokenMap[m]);
+    return { expr, codeHash, cfg };
   }
 
   // ── Channel 14: Effort Slider (crystal-prism-core + upstream-client + slider-coexist) ──
@@ -244,7 +253,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     });
   }
 
-  function buildEffortSliderChannelExpression(config = null, opts = null) {
+  function compileEffortSlider(config = null, opts = null) {
     const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['effortSliderModule', 'effortSlider', 'effortMemory']);
     const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
     if (!shouldEnableEffortSlider(cfg)) return '';
@@ -254,7 +263,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const bootCfgJson = serializeJsonForEval(cfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
+    const expr = `(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -327,6 +336,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     return { ok: false, status: 'error', channel: 'effortSlider', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
   })()`;
+    return { expr, codeHash, cfg };
   }
 
   // ── Channel 15: Workbench Enhancer (host-workbench-enhancer.js) ────────────
@@ -442,7 +452,7 @@ return M();})()`;
     });
   }
 
-  function buildWorkbenchEnhancerChannelExpression(config = null, opts = null) {
+  function compileWorkbenchEnhancer(config = null, opts = null) {
     const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, [
       'workbenchEnhancer', 'sidebarRestyle', 'sidebar', 'scrollBottomMotion', 'motionLevel',
     ]);
@@ -452,16 +462,17 @@ return M();})()`;
     if (!minRuntime || !codeHash) return '';
 
     const hashJson = serializeJsonForEval(codeHash);
-    return `(()=>{try{const targetHash=${hashJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(e&&e.message||e).slice(0,300),stack:String(e&&e.stack||'').slice(0,600)}}})()`;
+    const expr = `(()=>{try{const targetHash=${hashJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(e&&e.message||e).slice(0,300),stack:String(e&&e.stack||'').slice(0,600)}}})()`;
+    return { expr, codeHash, cfg };
   }
 
   return {
     shouldEnableTelemetry,
-    buildTelemetryChannelExpression,
+    buildTelemetryChannelExpression: expressionBuilder('telemetry', compileTelemetry),
     shouldEnableEffortSlider,
-    buildEffortSliderChannelExpression,
+    buildEffortSliderChannelExpression: expressionBuilder('effortSlider', compileEffortSlider),
     shouldEnableWorkbenchEnhancer,
-    buildWorkbenchEnhancerChannelExpression,
+    buildWorkbenchEnhancerChannelExpression: expressionBuilder('workbenchEnhancer', compileWorkbenchEnhancer),
   };
 }
 

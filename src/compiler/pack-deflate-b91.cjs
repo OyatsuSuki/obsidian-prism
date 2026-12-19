@@ -90,7 +90,29 @@ function packDeflateBase91Expr(text, opts = {}) {
   return lzExpr !== null ? lzExpr : packTextJsExpr(text, lzThreshold);
 }
 
+function packSharedPair(css, pool, protectedLiterals, maxBytes) {
+  const callee = '__agDecode';
+  let encoded = css;
+  const literals = protectedLiterals.filter(s => css.includes(s));
+  if (literals.length > 9) return null;
+  for (const [index, literal] of literals.entries()) {
+    const marker = String.fromCharCode(1 + index);
+    if (css.includes(marker)) return null;
+    encoded = encoded.split(literal).join(marker);
+  }
+  const options = { callee, forceB91: true };
+  const decodeCss = packDeflateBase91Expr(encoded, options);
+  const poolExpr = packDeflateBase91Expr(pool, options);
+  if (!decodeCss.startsWith(callee) || !poolExpr.startsWith(callee)) return null;
+  const cssExpr = literals.length
+    ? decodeCss + '.replace(/[\\x01-\\x0' + literals.length + ']/g,c=>' + JSON.stringify(literals) + '[c.charCodeAt(0)-1])'
+    : decodeCss;
+  const header = 'const ' + callee + '=' + PACK_DEFLATE_B91_DEC + ';';
+  return Buffer.byteLength(header + cssExpr + poolExpr) < maxBytes ? { header, cssExpr, poolExpr } : null;
+}
+
 module.exports = {
+  packSharedPair,
   SAFE_B91_CHARS,
   encodeSafeBase91,
   PACK_DEFLATE_B91_DEC,

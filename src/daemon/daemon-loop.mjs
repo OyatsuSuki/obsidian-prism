@@ -1,3 +1,4 @@
+import { getDefaultWindowsAppStoragePath } from '../../sidecars/daemon/archive-host-control.mjs';
 // Obsidian Prism 守护进程主循环、fs.watch 端口/配置实时唤醒、24h 自适应退避与启停生命周期（Tier 3，独立组合类）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -110,6 +111,9 @@ export class DaemonLoop {
     this._invokeLog = invokeLog;
 
     this.running = false;
+    this._generation = 0;
+    this._stopping = false;
+    this._shutdownPromise = null;
     this.busy = false;
     this.timer = null;
     this.fsw = null;
@@ -186,7 +190,7 @@ export class DaemonLoop {
       rootDir: this._getRootDir(),
       defaultRootDir: DEFAULT_ROOT_DIR,
       extraMarkerPath: this._pendingRunInBgMarkerPath,
-      getDefaultAppStoragePath: conversationArchive.getDefaultAntigravityAppStoragePath,
+      getDefaultAppStoragePath: getDefaultWindowsAppStoragePath,
       log: (m) => this.log(m),
     });
   }
@@ -236,12 +240,13 @@ export class DaemonLoop {
       this.timer = null;
     }
     const delayMs = this._computeNextPollDelayMs();
+    const generation = this._generation;
     this.timer = setTimeout(async () => {
       if (!this.running) return;
       try {
         await this._tick();
       } catch {}
-      if (this.running) this._scheduleNextPollTimer();
+      if (this.running && generation === this._generation) this._scheduleNextPollTimer();
     }, delayMs);
   }
 
@@ -290,7 +295,7 @@ export class DaemonLoop {
     for (const [realDir, info] of byDir.entries()) {
       try {
         const watcher = fs.watch(realDir, { persistent: false }, (_eventType, filename) => {
-          if (!this.running) return;
+          if (!this.running || generation !== this._generation) return;
           const base = filename ? path.basename(String(filename)).toLowerCase() : '';
           if (base && !info.names.has(base)) return;
           this._verifyPortFileAndWake(info.files, 0);
@@ -328,10 +333,11 @@ export class DaemonLoop {
       this._pendingTick = true;
       return { attached: reg.sessions.size };
     }
+    const generation = this._generation;
     this.busy = true;
     this._pendingTick = false;
     try {
-      if (!this._isCurrentOwner()) {
+      if ((this._claimPid || this.pidLock.claimed) && !this._isCurrentOwner()) {
         await this._stop(false, { skipAutoArchive: true });
         return { attached: 0, superseded: true };
       }
@@ -423,6 +429,7 @@ export class DaemonLoop {
       let rawPages = [];
       try {
         rawPages = await cdp.listPages(port);
+        if (generation !== this._generation) return { attached: 0 };
         reg._lastListPagesAt = Date.now();
         reg._forceListPagesNextTick = false;
       } catch {
@@ -503,6 +510,7 @@ export class DaemonLoop {
 
       if (!ch.injectExpr) this._rebuildBundle();
 
+      if (generation !== this._generation) return { attached: 0 };
       await Promise.allSettled(
         eligible.map((target) => {
           if (!reg.sessions.has(target.webSocketDebuggerUrl)) {
@@ -512,6 +520,7 @@ export class DaemonLoop {
         })
       );
 
+      if (generation !== this._generation) return { attached: 0 };
       const nowAttachedCount = reg.sessions.size;
       reg.hostFsmState = nowAttachedCount > 0 ? HOST_FSM_STATES.ATTACHED : HOST_FSM_STATES.DISCOVERING;
       if (nowAttachedCount > 0) {
@@ -553,6 +562,11 @@ export class DaemonLoop {
 
   start({ claimPid = true, watchFiles = true } = {}) {
     if (this.running) return;
+    if (this._stopping) throw new Error('Shutdown in progress');
+    this._shutdownPromise = null;
+    if (claimPid && !this.pidLock.claimOwnership()) throw new Error('Could not acquire daemon ownership');
+    const generation = ++this._generation;
+    this._claimPid = claimPid;
     const reg = this.sessionRegistry;
     const ch = this.channelOrchestrator;
     const upd = this.updateStorageSubsystem;
@@ -561,11 +575,11 @@ export class DaemonLoop {
     ch.services.markStarted();
     this.running = true;
     reg.hostFsmState = HOST_FSM_STATES.DISCOVERING;
-    if (claimPid) this.pidLock.claimOwnership();
     this.recoverPendingRunInBackgroundOnBoot();
     const initialPort = discoverActivePort(this._getOverridePort(), this._getPortFile());
     this.log(`[boot] PrismDaemon started (pid=${process.pid}, activePort=${initialPort || 'none'}, root=${rootDir})`);
     this._rebuildBundle();
+    if (!this.running || generation !== this._generation) return;
     const configPath = ch.resolveWatchedConfigPath();
     ch.syncConfigFingerprintFromDisk(configPath);
 
@@ -613,7 +627,7 @@ export class DaemonLoop {
           const delayMs = pendingCodeChange ? 180 : 120;
           this._reloadTimer = setTimeout(async () => {
             this._reloadTimer = null;
-            if (!this.running) return;
+            if (!this.running || generation !== this._generation) return;
             const isCodeChange = pendingCodeChange;
             pendingCodeChange = false;
             try {
@@ -642,6 +656,7 @@ export class DaemonLoop {
 
     this._scheduleNextPollTimer();
     void this._tick();
+    if (!this.running || generation !== this._generation) return;
     upd.startTimers();
     if (this._enableCompileCacheGuard) {
       const ccDir = this._compileCacheDir || resolveDefaultCompileCacheDir();
@@ -657,7 +672,21 @@ export class DaemonLoop {
     }
   }
 
-  async stop(cleanPageDom = false, _testOverrides = null) {
+  stop(cleanPageDom = false, overrides = null) {
+    if (this._shutdownPromise) return this._shutdownPromise;
+    this.running = false;
+    this._generation++;
+    this.sessionRegistry.invalidateAttachments();
+    this.channelOrchestrator.services.markStopping();
+    this._stopping = true;
+    this._shutdownPromise = this._shutdown(cleanPageDom, overrides).finally(() => {
+      this._releaseOwnership();
+      this._stopping = false;
+    });
+    return this._shutdownPromise;
+  }
+
+  async _shutdown(cleanPageDom, _testOverrides) {
     const reg = this.sessionRegistry;
     const ch = this.channelOrchestrator;
     const tel = this.telemetrySubsystem;
@@ -667,8 +696,6 @@ export class DaemonLoop {
     tel.flushUsageDiskCache();
     upd.triggerDetachedExitArchiveSync(conversationArchive, cleanPageDom, _testOverrides);
 
-    ch.services.markStopping();
-    this.running = false;
     this._compileCacheMaint?.cancel?.();
     this._compileCacheMaint = null;
     upd.stopTimers();
@@ -692,7 +719,6 @@ export class DaemonLoop {
     await this._detachAll(cleanPageDom);
     await tel.disposeAll();
     await ch.services.disposeAll();
-    this._releaseOwnership();
     this.logger?.flush?.();
     reg.hostFsmState = HOST_FSM_STATES.IDLE;
   }

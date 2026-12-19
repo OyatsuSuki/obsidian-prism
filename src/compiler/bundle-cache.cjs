@@ -21,6 +21,14 @@ const {
 } = require('./cache-validate.cjs');
 const { createBundleCacheIo } = require('./bundle-cache-io.cjs');
 
+const RETIRED_KEYS = ['telemetryQuotaMode', 'periodicModelPicker', 'sidebarNavFold', 'projectPartitions', 'contextMenu', 'sidebarStudio'];
+
+function projectRuntimeConfig(config) {
+  const payload = { ...config };
+  for (const key of RETIRED_KEYS) delete payload[key];
+  return payload;
+}
+
 function createInitialBundleCacheStats() {
   const channelHitsByName = {};
   for (const name of CHANNEL_CACHE_NAMES) {
@@ -465,7 +473,7 @@ function createBundleCache({
   }
 
   function buildInjectExpression(customConfig, opts = null) {
-    const config = customConfig ? reconcileConfigAliases(customConfig) : readConfig();
+    const config = projectRuntimeConfig(customConfig ? reconcileConfigAliases(customConfig) : readConfig());
     let _lazyUiSlice = undefined;
     const getUiSlice = () => {
       if (_lazyUiSlice === undefined) _lazyUiSlice = templates.buildRuntimeUiSlicePayload(config);
@@ -693,6 +701,7 @@ function createBundleCache({
 }
 
 module.exports = {
+  projectRuntimeConfig,
   BUNDLE_CACHE_SCHEMA_VERSION,
   BUNDLE_CACHE_FILENAME,
   BUNDLE_CACHE_SHARD_DIRNAME,

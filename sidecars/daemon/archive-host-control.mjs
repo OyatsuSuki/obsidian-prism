@@ -1,3 +1,4 @@
+import { readResponseBufferWithLimit } from './response-limit.mjs';
 // 离线归档宿主机控制模块：GoMemLimit 探测、runInBackground 挂起恢复、CDP 优雅关闭、重启及独立任务派生
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -276,9 +277,12 @@ export async function requestCdpBrowserClose(cdpPort, opts = {}) {
     const controller = new AbortController();
     const fetchTimer = setTimeout(() => controller.abort(), Math.min(1500, timeoutMs));
     try {
-      const res = await fetchImpl(`http://127.0.0.1:${port}${endpointPath}`, { signal: controller.signal });
-      if (!res || !res.ok) return null;
-      return await res.json();
+      const res = await fetchImpl(`http://127.0.0.1:${port}${endpointPath}`, { signal: controller.signal, redirect: 'error' });
+      if (!res?.ok || res.redirected || (res.status >= 300 && res.status < 400)) {
+        try { await res?.body?.cancel?.(); } catch {}
+        return null;
+      }
+      return JSON.parse((await readResponseBufferWithLimit(res, 1024 * 1024)).toString('utf8'));
     } catch {
       return null;
     } finally {

@@ -6,7 +6,7 @@ import {
   recordChannelSkipped,
 } from './session-fsm.mjs';
 import { evalChannelExpressionSafe, recordChannelEvalFailure } from './channel-sync-engine.mjs';
-import { CHANNEL_STATIC_SPECS, extractTargetCodeHash } from './channel-coordinator.mjs';
+import { CHANNEL_STATIC_SPECS } from './channel-coordinator.mjs';
 
 const require = createRequire(import.meta.url);
 const { buildPageHealthProbeExpression } = require('../channels/registry.cjs');
@@ -87,7 +87,7 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
           : [];
       const needsIsoSync = uncheckedIsoCtxs.length > 0 || (expectedMode !== 'off' && Boolean(entry.isolatedHostI18nPaused));
       const curExpr = orch.getChannelExpr('hostI18n');
-      const expectedHash = enabled && curExpr ? extractTargetCodeHash(curExpr) : '';
+      const expectedHash = enabled && curExpr ? orch.getChannelExprHash(spec, curExpr) : '';
       const hashMismatch = Boolean(expectedHash && probe.hostI18nCodeHash && probe.hostI18nCodeHash !== expectedHash);
       const needsHeal =
         !isChannelInCooldown(entry, 'hostI18n', now) &&

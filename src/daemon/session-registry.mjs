@@ -44,6 +44,8 @@ export class SessionRegistry {
   constructor(deps = {}) {
     this._deps = deps;
     this.sessions = new Map();
+    this._attaching = new Map();
+    this.generation = 0;
     this.ignoredTargets = new Map();
     this.browserSession = null;
     this.browserPort = null;
@@ -233,13 +235,29 @@ export class SessionRegistry {
     }
   }
 
+  invalidateAttachments() {
+    this.generation++;
+    this._attaching.clear();
+  }
+
   async attachTarget(target) {
     const wsUrl = target.webSocketDebuggerUrl;
     if (this.isTargetIgnored(target)) return null;
+    if (this._attaching.has(wsUrl)) return this._attaching.get(wsUrl);
     if (this.sessions.has(wsUrl)) return this.sessions.get(wsUrl);
+    const pending = this._attach(target, wsUrl, this.generation);
+    this._attaching.set(wsUrl, pending);
+    try { return await pending; }
+    finally { if (this._attaching.get(wsUrl) === pending) this._attaching.delete(wsUrl); }
+  }
 
+  async _attach(target, wsUrl, generation) {
     const cdp = this._deps.getCdp();
     const session = await cdp.CdpSession.connect(wsUrl, 3500);
+    if (generation !== this.generation) {
+      session.close();
+      return null;
+    }
     const entry = ensureEntryFsm(
       initRegistryChannelEntryFields(
         {
@@ -427,6 +445,7 @@ export class SessionRegistry {
         omniEnabled ? addUniqueBinding(OMNI_BINDING) : null,
       ].filter(Boolean);
       await Promise.all(handshakeTasks);
+      if (generation !== this.generation || session.closed) return null;
       entry.thoughtBindingAdded = true;
       entry.inlineDiffBindingAdded = true;
       if (omniEnabled) entry.omniBindingAdded = true;
@@ -458,10 +477,11 @@ export class SessionRegistry {
       session.on('Page.loadEventFired', healOnNav);
 
       const res = await this._deps.onApplyEntry(entry);
+      if (generation !== this.generation || session.closed) return null;
       if (res && res.status === 'skipped-non-host') {
         this.markTargetIgnored(target, entry.url || target.url);
         session.close();
-        this.sessions.delete(wsUrl);
+        if (this.sessions.get(wsUrl) === entry) this.sessions.delete(wsUrl);
         this._deps.log(`[↷] Ignored non-host target: ${this._deps.redact(entry.title)}`);
         return null;
       }
@@ -474,17 +494,18 @@ export class SessionRegistry {
         await this._deps.onTeardownEntry(entry, session, { removeBindings: false, resetHomeStudio: false });
       } catch {}
       session.close();
-      this.sessions.delete(wsUrl);
+      if (this.sessions.get(wsUrl) === entry) this.sessions.delete(wsUrl);
       throw err;
     }
   }
 
   async detachAll(cleanPageDom = false) {
+    this.invalidateAttachments();
     this.closeBrowserDiscovery();
-    const entries = [...this.sessions.values()];
+    const entries = [...this.sessions];
     const removeExpr = this._deps.getCdp()?.REMOVE_EXPRESSION;
     await Promise.allSettled(
-      entries.map(async (entry) => {
+      entries.map(async ([, entry]) => {
         try {
           await this._deps.onTeardownEntry(entry, entry.session, { removeBindings: true });
           if (cleanPageDom && !entry.session.closed && removeExpr) {
@@ -502,6 +523,8 @@ export class SessionRegistry {
         entry.session.close();
       })
     );
-    this.sessions.clear();
+    for (const [wsUrl, entry] of entries) {
+      if (this.sessions.get(wsUrl) === entry) this.sessions.delete(wsUrl);
+    }
   }
 }

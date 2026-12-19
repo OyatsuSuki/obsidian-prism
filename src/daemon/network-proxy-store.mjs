@@ -1,3 +1,4 @@
+import { invalidateAllProxyFetchCaches } from '../../sidecars/daemon/proxy-cache-epoch.mjs';
 // Independent network proxy SSOT store (~/.gemini/config/obsidian-prism-proxy.json).
 // One-time atomic migration from legacy obsidian-prism-thought.json; never writes back to thought config.
 
@@ -94,6 +95,7 @@ function migrateLegacyProxyToDiskSync(proxyFile, doc) {
       assertNotSymlinkSync(proxyFile, NETWORK_PROXY_FILENAME);
       fs.mkdirSync(path.dirname(proxyFile), { recursive: true, mode: 0o700 });
       writeFileAtomicSync(proxyFile, JSON.stringify(doc, null, 2) + '\n', { mode: 0o600 });
+      invalidateAllProxyFetchCaches();
       migrated = true;
     });
   } catch {}
@@ -320,6 +322,7 @@ export function saveNetworkProxySync(payload = {}, opts = {}) {
     assertNotSymlinkSync(proxyFile, NETWORK_PROXY_FILENAME);
     fs.mkdirSync(path.dirname(proxyFile), { recursive: true, mode: 0o700 });
     writeFileAtomicSync(proxyFile, JSON.stringify(nextDoc, null, 2) + '\n', { mode: 0o600 });
+    invalidateAllProxyFetchCaches();
 
     const parsedNext = nextCustomProxyUrl ? parseProxyUrl(nextCustomProxyUrl) : null;
     return {

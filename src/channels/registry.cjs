@@ -46,7 +46,8 @@ function defineSpec(cfg) {
     staticRuntimePack: Boolean(cfg.staticRuntimePack),
     label: cfg.label,
     configKeys: Object.freeze(cfg.configKeys || []),
-    files: Object.freeze(cfg.files || []),
+    files: Object.freeze(cfg.assets?.map(asset => asset.path) || cfg.files || []),
+    assets: Object.freeze((cfg.assets || []).map(asset => Object.freeze(asset))),
     mountGlobal: cfg.mountGlobal,
     bindingConst: cfg.bindingConst || null,
     probeKey: cfg.probeKey !== undefined ? cfg.probeKey : `has${cap(cfg.id)}`,
@@ -239,13 +240,13 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'telemetry', channelNumber: 13, order: 130, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,
     label: 'Telemetry Bar & Dual-Style Vial/Native Popover', configKeys: ['telemetryModule', 'telemetryMetrics', 'telemetryPopoverStyle', 'language'],
-    files: [
-      'vendor/pulse-dashboard/vial-shader.js',
-      'vendor/pulse-dashboard/vial-2d.js',
-      'vendor/pulse-dashboard/vial-core.js',
-      'vendor/pulse-dashboard/classic-card-style.js',
-      'vendor/pulse-dashboard/telemetry-popover-fusion.js',
-      'vendor/pulse-dashboard/telemetry-bar.js',
+    assets: [
+      { path: 'vendor/pulse-dashboard/vial-shader.js', preprocess: 'glsl' },
+      { path: 'vendor/pulse-dashboard/vial-2d.js' },
+      { path: 'vendor/pulse-dashboard/vial-core.js' },
+      { path: 'vendor/pulse-dashboard/classic-card-style.js', preprocess: 'css' },
+      { path: 'vendor/pulse-dashboard/telemetry-popover-fusion.js', preprocess: 'css' },
+      { path: 'vendor/pulse-dashboard/telemetry-bar.js', preprocess: 'css' },
     ],
     mountGlobal: '__agPrismTelemetry', respectSkippedByLiveCfg: true, budgetBytes: 128 * 1024,
     probeLines: [
@@ -376,6 +377,7 @@ function createChannelRegistry({ builders, readConfig }) {
       ...spec,
       shouldEnable: resolvedShouldEnable,
       build,
+      buildDetailed: build?.detailed,
       teardown: CHANNEL_TEARDOWN_MAP[id] || '',
       _buildForReport: buildForReport || ((cfg, opts) => build(cfg, opts)),
     });

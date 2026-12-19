@@ -1,4 +1,5 @@
 // Obsidian Prism .daemon.pid 锁抢占、存活检测、释放与优雅关闭既有 daemon（Tier 0，无原型 Mixin）
+import { lockPidFile, readPidRecord } from '../utils/pid-file.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -240,7 +241,7 @@ export class PidLockManager {
     this._getCdp = getCdp;
     this._loadedCdpVerifier = typeof loadedCdpVerifier === 'function' ? loadedCdpVerifier : null;
     this._daemonPidVerifier = typeof daemonPidVerifier === 'function' ? daemonPidVerifier : null;
-    this._ownerFileCache = null;
+    this.claimed = false;
   }
 
   setLoadedCdpVerifier(fn) {
@@ -252,7 +253,7 @@ export class PidLockManager {
     inspectCommandLine = null,
     inspectProcess = null,
     queryTasklist = null,
-      killProcess = null,
+    killProcess = null,
   } = {}) {
     try {
       if (!this.pidFile) return false;
@@ -344,65 +345,46 @@ export class PidLockManager {
   }
 
   claimOwnership() {
-    this.stopExistingDaemon();
-    this._ownerFileCache = null;
+    if (!this.ownerToken || !this.pidFile) return false;
+    const release = lockPidFile(this.pidFile);
     try {
-      try {
-        const st = fs.lstatSync(this.pidFile);
-        if (st.isSymbolicLink()) return;
-      } catch (err) {
-        if (err && err.code !== 'ENOENT') return;
+      const old = readPidRecord(this.pidFile);
+      if (old?.pid === process.pid) return this.claimed && this.isCurrentOwner();
+      if (old && isPidAlive(old.pid)) {
+        if (!this.stopExistingDaemon()) return false;
+        // Previous owner may exit without unlinking while we hold the handoff lock.
+        const deadline = Date.now() + 3000;
+        const wait = new Int32Array(new SharedArrayBuffer(4));
+        while (isPidAlive(old.pid)) {
+          if (Date.now() >= deadline) return false;
+          Atomics.wait(wait, 0, 0, 25);
+        }
       }
-      writeFileAtomicSync(
-        this.pidFile,
-        JSON.stringify({ pid: process.pid, token: this.ownerToken, startedAt: Date.now() }),
-        { mode: 0o600 }
-      );
-      this._ownerFileCache = null;
-    } catch {}
+      const current = readPidRecord(this.pidFile);
+      if (current && current.raw !== old?.raw) return false;
+      writeFileAtomicSync(this.pidFile, JSON.stringify({
+        pid: process.pid, token: this.ownerToken, startedAt: Date.now(),
+      }), { mode: 0o600 });
+      this.claimed = this.isCurrentOwner();
+      return this.claimed;
+    } finally { release(); }
   }
 
   isCurrentOwner() {
     try {
-      let st;
-      try {
-        st = fs.statSync(this.pidFile);
-      } catch {
-        this._ownerFileCache = null;
-        return true;
-      }
-      if (!st.isFile()) {
-        this._ownerFileCache = null;
-        return true;
-      }
-      const sig = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
-      if (this._ownerFileCache && this._ownerFileCache.path === this.pidFile && this._ownerFileCache.sig === sig) {
-        return this._ownerFileCache.owned;
-      }
-      const cur = JSON.parse(fs.readFileSync(this.pidFile, 'utf8'));
-      const owned = !cur || !cur.token || cur.token === this.ownerToken;
-      this._ownerFileCache = { path: this.pidFile, sig, owned };
-      return owned;
-    } catch {
-      this._ownerFileCache = null;
-      return true;
-    }
+      const owner = readPidRecord(this.pidFile);
+      return Boolean(this.ownerToken && owner?.pid === process.pid && owner.token === this.ownerToken);
+    } catch { return false; }
   }
 
   releaseOwnership() {
-    this._ownerFileCache = null;
+    if (!this.claimed) return;
+    this.claimed = false;
     try {
-      let st;
+      const release = lockPidFile(this.pidFile);
       try {
-        st = fs.lstatSync(this.pidFile);
-      } catch {
-        return;
-      }
-      if (st.isSymbolicLink() || !st.isFile()) return;
-      const cur = JSON.parse(fs.readFileSync(this.pidFile, 'utf8'));
-      if (cur && cur.token === this.ownerToken) {
-        fs.unlinkSync(this.pidFile);
-      }
-    } catch {}
+        if (this.isCurrentOwner()) fs.unlinkSync(this.pidFile);
+      } finally { release(); }
+    } catch {} // A pending takeover holds the lock and owns retirement of this record.
   }
 }

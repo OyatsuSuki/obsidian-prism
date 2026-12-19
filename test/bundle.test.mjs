@@ -4143,3 +4143,17 @@ test('Issue #175 / PR #114: home toolbarPlacement="top" stays compact (no 46px g
     for (const id of timers) clearTimeout(id);
   }
 });
+
+test('Ch1 shared decoder restores protected CSS and pool exactly and keeps the smaller candidate', () => {
+  const { packSharedPair } = require('../src/compiler/pack-deflate-b91.cjs');
+  const literals = ['.ag-prism-test', '.ag-prism-pseudo'];
+  const css = '.ag-prism-test{content:"日本語"}.ag-prism-pseudo{color:inherit}'.repeat(240);
+  const pool = '春\u0000冬\u0000é\u0000✓'.repeat(700);
+  const packed = packSharedPair(css, pool, literals, Infinity);
+  for (const literal of literals) assert.ok(packed.cssExpr.includes(literal));
+  const script = packed.header + '[' + packed.cssExpr + ',' + packed.poolExpr + ']';
+  assert.deepEqual(Array.from(vm.runInNewContext(script, { TextDecoder })), [css, pool]);
+  assert.equal(packSharedPair(css, pool, literals, 0), null);
+  assert.equal(packSharedPair(css + '\x01', pool, literals, Infinity), null);
+  assert.equal(cdp.buildInjectExpression().split('const __agDecode=').length, 2);
+});

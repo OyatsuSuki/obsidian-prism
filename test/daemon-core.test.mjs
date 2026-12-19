@@ -4370,3 +4370,141 @@ test('LS Guard Wave 5 P0: Watcher handoff (.archive-task-pending.json), ownDaemo
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('PID handoff fails closed and preserves a replacement owner during stop and release', async t => {
+  const { PidLockManager } = await import('../src/daemon/pid-lock.mjs');
+  const { stopPidOwner } = require('../src/utils/pid-file.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-owner-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const pidFile = path.join(tmp, '.daemon.pid');
+  const first = new PidLockManager({ pidFile, ownerToken: 'one' });
+  assert.equal(first.isCurrentOwner(), false);
+  assert.equal(first.claimOwnership(), true);
+  assert.equal(new PidLockManager({ pidFile, ownerToken: 'two' }).claimOwnership(), false);
+  for (const raw of ['bad', String(process.pid), JSON.stringify({ pid: process.pid })]) {
+    fs.writeFileSync(pidFile, raw);
+    assert.equal(first.isCurrentOwner(), false);
+  }
+  const next = JSON.stringify({ pid: process.pid, token: 'replacement' });
+  fs.writeFileSync(pidFile, next);
+  first.releaseOwnership();
+  assert.equal(fs.readFileSync(pidFile, 'utf8'), next);
+  const pid = process.pid + 1;
+  fs.writeFileSync(pidFile, JSON.stringify({ pid, token: 'old' }));
+  let running = true;
+  await stopPidOwner(pidFile, {
+    expected: n => n === pid, alive: () => running,
+    terminate: async () => {
+      fs.writeFileSync(pidFile, next);
+      running = false;
+      return { signaled: true, exited: true };
+    },
+  });
+  assert.equal(fs.readFileSync(pidFile, 'utf8'), next);
+});
+
+test('failed PID claim aborts before boot and a stop during the initial tick cannot arm timers', async () => {
+  const daemon = new PrismDaemon({ rootDir: ROOT, silent: true, enableAutoUpdateTimer: false });
+  const loop = daemon.daemonLoop;
+  let boots = 0, timers = 0;
+  loop.pidLock.claimOwnership = () => false;
+  loop.recoverPendingRunInBackgroundOnBoot = loop._rebuildBundle = () => { boots++; };
+  loop.updateStorageSubsystem.startTimers = () => timers++;
+  assert.throws(() => daemon.start(), /ownership/);
+  assert.equal(boots, 0);
+  assert.equal(loop.running, false);
+  let stopped;
+  loop._tick = () => { stopped = daemon.stop(); };
+  daemon.start({ claimPid: false, watchFiles: false });
+  assert.equal(stopped, daemon.stop());
+  await stopped;
+  assert.equal(daemon.stop(), stopped);
+  assert.equal(boots, 2);
+  assert.equal(timers, 0);
+  assert.equal(loop.timer, null);
+});
+
+test('late CDP attachments and lazy services coalesce and close on invalidation', async t => {
+  const { ChannelServiceManager } = await import('../src/daemon/channel-services.mjs');
+  const { OmniServer } = await import('../vendor/omni-viewer/omni-server.mjs');
+  let finish, connects = 0, closed = 0;
+  const registry = new SessionRegistry({ getCdp: () => ({
+    CdpSession: { connect() { connects++; return new Promise(resolve => { finish = resolve; }); } },
+  }) });
+  const target = { webSocketDebuggerUrl: 'ws://127.0.0.1/page/one', id: 'one' };
+  const pending = [registry.attachTarget(target), registry.attachTarget(target)];
+  assert.equal(connects, 1);
+  await registry.detachAll();
+  finish({ close() { closed++; } });
+  assert.deepEqual(await Promise.all(pending), [null, null]);
+  assert.equal(closed, 1);
+  assert.equal(registry.sessions.size, 0);
+
+  const manager = new ChannelServiceManager({ rootDir: ROOT });
+  const [a, b] = await Promise.all([manager.ensureThoughtService(), manager.ensureThoughtService()]);
+  assert.ok(a);
+  assert.equal(a, b);
+  let release, starts = 0, stops = 0;
+  t.mock.method(OmniServer.prototype, 'start', () => new Promise(resolve => { starts++; release = resolve; }));
+  t.mock.method(OmniServer.prototype, 'stop', () => { stops++; });
+  const servers = [manager.ensureOmniServer(), manager.ensureOmniServer()];
+  await Promise.resolve();
+  assert.equal(starts, 1);
+  await manager.disposeAll();
+  release();
+  assert.deepEqual(await Promise.all(servers), [null, null]);
+  assert.equal(stops, 1);
+  assert.equal(manager.omniServer, null);
+});
+
+test('persistent channel hashes round-trip through the renderer with no healthy re-evaluations', async () => {
+  const { verifyAndHealEntryUnlocked } = await import('../src/daemon/session-heal.mjs');
+  const { PAGE_HEALTH_PROBE_EXPRESSION } = await import('../src/daemon/session-heal-channels.mjs');
+  const daemon = new PrismDaemon({ rootDir: ROOT, silent: true, bundleCachePath: false });
+  const cfg = { ...cdp.DEFAULT_CONFIG, language: 'zh-CN', hostLocalization: 'on', omniModule: 'on',
+    thoughtTranslate: 'ai', mascot: 'crab', homeLayout: 'studio', telemetryModule: 'on',
+    effortSliderModule: 'on', workbenchEnhancer: 'on' };
+  daemon.cdp = { ...cdp, readConfig: () => cfg };
+  const orch = daemon.channelOrchestrator;
+  const probe = { ready: true, isHostDom: true, hasPrism: true, hasRepoBridge: true, hasThoughtBridge: true,
+    hasUsageBridge: true, prismAttr: cdp.PLUGIN_VERSION, omniMode: 'on', hostI18nMode: 'on',
+    hasOmniBridge: true, hasOmniServerMeta: true };
+  let probes = 0, evaluations = 0;
+  const entry = { mainFrameId: 'main', sidebarHostVerified: true, session: {
+    async evaluate(expr) {
+      if (expr === PAGE_HEALTH_PROBE_EXPRESSION) { probes++; return probe; }
+      evaluations++;
+      return { ok: true };
+    },
+  } };
+  for (const ch of cdp.CHANNEL_REGISTRY) {
+    if (ch.injectMode === 'on-demand-rpc') continue;
+    assert.ok(orch.isChannelEnabled(ch, cfg), ch.id);
+    const expr = orch.buildChannelExpr(ch, cfg, { noDiskCache: true });
+    assert.ok(expr, ch.id);
+    entry[ch.fields.scriptField] = ch.id;
+    if (ch.fields.mountedField) entry[ch.fields.mountedField] = true;
+    if (ch.fields.scriptSigField) entry[ch.fields.scriptSigField] = orch.getChannelCfgSig(ch, cfg, expr);
+    probe[ch.probeKey] = true;
+    for (const key of ch.probeExtraKeys || []) if (!key.startsWith('needs')) probe[key] = true;
+    if (!ch.probeHashKey) continue;
+    const sandbox = { document: { title: 'Antigravity', addEventListener() {}, querySelector: () => null } };
+    sandbox.self = sandbox.top = sandbox.window = sandbox;
+    const report = vm.runInNewContext(expr, sandbox);
+    const hash = report?.codeHash || expr.match(/const targetHash\s*=\s*"([^"]+)"/)?.[1];
+    assert.ok(hash, ch.id);
+    if (ch.buildDetailed) {
+      assert.equal(report.codeHash, hash, ch.id);
+      assert.equal(orch.channelConfigChanged(ch, cfg), false);
+    }
+    assert.equal(orch.getChannelExprHash(ch, expr), hash, ch.id);
+    probe[ch.probeHashKey] = hash;
+  }
+  for (let pass = 1; pass <= 2; pass++) {
+    const result = await verifyAndHealEntryUnlocked(orch, entry, true);
+    assert.equal(result.ready, true);
+    assert.equal(probes, pass);
+    assert.equal(evaluations, 0);
+    assert.equal(entry.healthyStreak, pass);
+  }
+});

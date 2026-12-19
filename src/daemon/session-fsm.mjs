@@ -1,3 +1,4 @@
+import { parseConfigJson } from '../config/store.cjs';
 // Obsidian Prism 显式分层有限状态机（Host FSM + Per-Window Entry FSM + Per-Channel 熔断器 + 配置 SHA-256 指纹 + 目标事件过滤）
 import crypto from 'node:crypto';
 import { sanitizeLogLine } from '../../sidecars/daemon/redact.mjs';
@@ -309,7 +310,7 @@ export function computeConfigFingerprint(cfgOrRaw) {
     const trimmed = cfgOrRaw.replace(/^\uFEFF/, '').trim();
     if (!trimmed) return '';
     try {
-      obj = JSON.parse(trimmed);
+      obj = parseConfigJson(trimmed);
     } catch {
       return crypto.createHash('sha256').update(trimmed, 'utf8').digest('hex');
     }

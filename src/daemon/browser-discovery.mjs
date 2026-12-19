@@ -173,10 +173,11 @@ export async function ensureBrowserDiscovery(reg, port) {
   if (reg.browserSession && !reg.browserSession.closed && reg.browserPort === port) return;
   closeBrowserDiscovery(reg);
   try {
+    const generation = reg.generation;
     const browserWs = await cdp.getBrowserWsUrl(port);
-    if (!browserWs || !reg._deps.isRunning()) return;
+    if (!browserWs || generation !== reg.generation || !reg._deps.isRunning()) return;
     const bSession = await cdp.CdpSession.connect(browserWs, 1800);
-    if (!reg._deps.isRunning()) {
+    if (generation !== reg.generation || !reg._deps.isRunning()) {
       bSession.close();
       return;
     }

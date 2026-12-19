@@ -12,7 +12,6 @@ export const CDP_WATCHED_SRC_DIRS = Object.freeze(['utils', 'config', 'platform'
 
 const STATIC_SPEC_BY_ID = new Map(CHANNEL_STATIC_SPECS.map((s) => [s.id, s]));
 
-
 export function lookupRegistryChannel(cdpMod, id) {
   if (!id) return null;
   if (cdpMod && typeof cdpMod.findChannel === 'function') {
@@ -29,7 +28,7 @@ export function lookupRegistryChannel(cdpMod, id) {
 export function extractTargetCodeHash(expr) {
   const str = typeof expr === 'string' ? expr : '';
   if (!str) return '';
-  const m = /const targetHash = "([^"]+)"/.exec(str);
+  const m = /const targetHash\s*=\s*"([^"]+)"/.exec(str);
   if (m && m[1]) return m[1];
   return crypto.createHash('sha256').update(str).digest('hex').slice(0, 16);
 }
@@ -41,6 +40,7 @@ export function hashExpressionShort(expr) {
 }
 
 export function computeChannelHash(spec, expr) {
+  if (typeof expr?.codeHash === 'string') return expr.codeHash;
   if (spec?.hashMode === 'sha256') return hashExpressionShort(expr);
   if (spec?.hashMode === 'none') return '';
   return extractTargetCodeHash(expr);

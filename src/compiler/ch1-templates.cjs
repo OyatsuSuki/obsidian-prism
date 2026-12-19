@@ -2,6 +2,8 @@
 'use strict';
 
 const fs = require('fs');
+const { projectRuntimeConfig } = require('./bundle-cache.cjs');
+const { parseConfigJson } = require('../config/store.cjs');
 const path = require('path');
 const { getFileSig } = require('../utils/fs-safe.cjs');
 const {
@@ -79,7 +81,7 @@ function createCh1Templates({
       }
       const sig = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
       if (_diskPerfCache.sig === sig) return _diskPerfCache;
-      const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      const raw = parseConfigJson(fs.readFileSync(cfgPath, 'utf8'));
       const explicit = isPerformanceModeExplicit(raw);
       const isAuto = Boolean(
         raw &&
@@ -247,7 +249,7 @@ function createCh1Templates({
       __fromFile: true,
     };
     return getConfigRefreshTemplate()
-      .replace('__AG_REF_CFG__', () => JSON.stringify(bootCfg))
+      .replace('__AG_REF_CFG__', () => JSON.stringify(projectRuntimeConfig(bootCfg)))
       .replace('__AG_REF_VER__', () => JSON.stringify(pluginVersion))
       .replace('__AG_REF_HASH__', () => JSON.stringify(codeHash));
   }

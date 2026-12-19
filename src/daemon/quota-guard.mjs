@@ -125,9 +125,10 @@ export class QuotaForceRefreshGuard {
   }
 
   recordSuccess(result, context = '') {
-    const fetchedAt = this.now();
-    if (isValidQuotaSuccess(result)) {
-      Object.assign(this.slotFor(context, fetchedAt), { result, fetchedAt, lastForceRefreshAt: fetchedAt });
+    const now = this.now();
+    const fetchedAt = Number.isFinite(result?.sourceUpdatedAt) ? result.sourceUpdatedAt : now;
+    if (isValidQuotaSuccess(result) && result.refreshCapable !== false && result.quotaReadFailed !== true) {
+      Object.assign(this.slotFor(context, now), { result, fetchedAt, lastForceRefreshAt: now });
     }
     return fetchedAt;
   }

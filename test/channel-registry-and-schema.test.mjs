@@ -927,6 +927,32 @@ test('AddonRegistry bundled status (0 network), install/upgrade SHA-256/redirect
     const v2FileUrl = 'https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/addons/demo-pack/v2.js';
     routes.set(v2GoodUrl, () => makeMockAddonResponse({ status: 200, body: JSON.stringify({ id: 'demo-pack', version: '2.0.0', entry: 'index.js', files: [{ path: 'index.js', url: v2FileUrl, sha256: sha256Hex(v2Body) }] }) }));
     routes.set(v2FileUrl, () => makeMockAddonResponse({ status: 200, body: v2Body }));
+    // Fail after publishing the new directory. The previous version must still be recoverable.
+    const realpath = registry.realpathSyncFn;
+    registry.realpathSyncFn = p => {
+      if (p === installedDir && fs.readFileSync(path.join(p, 'index.js'), 'utf8') === v2Body) {
+        throw new Error('final validation failed');
+      }
+      return realpath(p);
+    };
+    const rejected = await registry.install({ manifestUrl: v2GoodUrl });
+    assert.equal(rejected.error, 'final validation failed');
+    assert.equal(fs.readFileSync(path.join(installedDir, 'index.js'), 'utf8'), file1Body);
+    assert.deepEqual(fs.readdirSync(addonsDir), ['demo-pack']);
+    const rename = fs.renameSync;
+    try {
+      fs.renameSync = (src, dst) => {
+        if (dst === installedDir && path.basename(src).startsWith('.backup-')) throw new Error('rollback blocked');
+        return rename(src, dst);
+      };
+      const failed = await registry.install({ manifestUrl: v2GoodUrl });
+      assert.equal(failed.rollbackError, 'rollback blocked');
+      assert.equal(fs.readFileSync(path.join(failed.backupDir, 'index.js'), 'utf8'), file1Body);
+      rename(failed.backupDir, installedDir);
+    } finally {
+      fs.renameSync = rename;
+      registry.realpathSyncFn = realpath;
+    }
     const v2GoodRes = await registry.install({ manifestUrl: v2GoodUrl });
     assert.equal(v2GoodRes.ok, true);
     assert.equal(v2GoodRes.version, '2.0.0');

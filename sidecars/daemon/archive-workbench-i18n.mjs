@@ -4,18 +4,10 @@ import _sl from '../../src/utils/service-locale.cjs';
 const { SUPPORTED_SERVICE_LOCALES, normalizeServiceLocale } = _sl;
 
 const DEFAULT_SUBAGENT_MAX_AGE_HOURS = 2;
-const REPORT_URL_CREDENTIALS_RE = /https?:\/\/[^/\s:@]+:[^/\s@]+@/gi;
-const REPORT_URL_SECRET_QUERY_RE = /([?&](?:token|auth|signature|key|secret)=)[^&\s#"']+/gi;
-const REPORT_BEARER_RE = /\bBearer\s+[A-Za-z0-9._\-]{8,}\b/gi;
-const REPORT_SECRET_TOKEN_RE = /(?:(?:sk|rk|pk|ak)[_-][A-Za-z0-9_\-]{6,}|AIza[A-Za-z0-9_\-]{12,}|AKIA[0-9A-Z]{12,}|xai-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})/gi;
+import { sanitizeSecretText } from './redact.mjs';
 
 export function sanitizeTitleForReport(raw) {
-  return String(raw || '')
-    .replace(/[\x00-\x1f\x7f]/g, ' ')
-    .replace(REPORT_URL_CREDENTIALS_RE, 'https://***@')
-    .replace(REPORT_URL_SECRET_QUERY_RE, '$1[REDACTED]')
-    .replace(REPORT_BEARER_RE, 'Bearer [REDACTED]')
-    .replace(REPORT_SECRET_TOKEN_RE, '[REDACTED]')
+  return sanitizeSecretText(String(raw || '').replace(/[\x00-\x1f\x7f]/g, ' '), '[REDACTED]')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 72);

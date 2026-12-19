@@ -58,25 +58,16 @@ export class DaemonLogger {
       const bst = fs.lstatSync(backupFile);
       if (bst.isSymbolicLink()) return;
     } catch {}
-    let rotated = false;
+    if (this._asyncFlushPromise) return;
     try {
       fs.renameSync(this.logFile, backupFile);
-      rotated = true;
     } catch {
       try {
-        try { fs.unlinkSync(backupFile); } catch {}
-        fs.renameSync(this.logFile, backupFile);
-        rotated = true;
-      } catch {
-        try {
-          fs.copyFileSync(this.logFile, backupFile);
-          rotated = true;
-        } catch {}
-      }
+        fs.copyFileSync(this.logFile, backupFile);
+        if (!fs.readFileSync(this.logFile).equals(fs.readFileSync(backupFile))) return;
+      } catch { return; }
     }
-    if (rotated) {
-      try { fs.chmodSync(backupFile, 0o600); } catch {}
-    }
+    try { fs.chmodSync(backupFile, 0o600); } catch {}
     fs.writeFileSync(this.logFile, '', { encoding: 'utf8', mode: 0o600 });
     try { fs.chmodSync(this.logFile, 0o600); } catch {}
     this._logBytes = 0;

@@ -1,4 +1,5 @@
 // 出网 SSRF / DNS Rebinding 防护与防符号链接独占原子落盘工具（L3 安全底座）
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import dns from 'node:dns';
 import fs from 'node:fs';
@@ -529,7 +530,8 @@ export async function atomicWriteFileExclusiveAsync(filePath, content, mode = 0o
 }
 
 const LOCK_SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4));
-const ACTIVE_LOCK_DEPTH = new Map();
+const lockContext = new AsyncLocalStorage();
+const activeLocks = new Map();
 
 function lockSyncSleepMs(ms) {
   if (ms <= 0) return;
@@ -544,22 +546,10 @@ export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
   const resolvedTarget = path.resolve(String(targetFilePath || ''));
   const lockFile = `${resolvedTarget}.lock`;
   const lockKey = process.platform === 'win32' ? lockFile.toLowerCase() : lockFile;
-  const currentDepth = ACTIVE_LOCK_DEPTH.get(lockKey) || 0;
-  if (currentDepth > 0) {
-    ACTIVE_LOCK_DEPTH.set(lockKey, currentDepth + 1);
-    let asyncHeld = false;
-    const dec = () => {
-      const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
-      if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
-      else ACTIVE_LOCK_DEPTH.set(lockKey, left);
-    };
-    try {
-      const res = fn();
-      if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(dec); }
-      return res;
-    } finally {
-      if (!asyncHeld) dec();
-    }
+  const owner = activeLocks.get(lockKey);
+  if (owner) {
+    if (lockContext.getStore()?.get(lockKey) === owner) return fn();
+    throw Object.assign(new Error('Config write in progress'), { code: 'config_write_conflict' });
   }
 
   const lockTimeoutMs = opts.lockTimeoutMs !== undefined ? Math.max(1, Number(opts.lockTimeoutMs) || 1) : 5000;
@@ -689,13 +679,13 @@ export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
   }
   if (!acquired) throw lastWinErr || Object.assign(new Error('Config lock timeout'), { code: 'config_write_conflict' });
 
-  ACTIVE_LOCK_DEPTH.set(lockKey, 1);
+  const context = new Map(lockContext.getStore());
+  context.set(lockKey, nonce);
+  activeLocks.set(lockKey, nonce);
   let asyncHeld = false;
   const release = () => {
-    const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
-    if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
-    else ACTIVE_LOCK_DEPTH.set(lockKey, left);
-    if (left > 0) return;
+    if (activeLocks.get(lockKey) !== nonce) return;
+    activeLocks.delete(lockKey);
     try {
       const st = fs.lstatSync(lockFile);
       if (st.isSymbolicLink() || !st.isFile()) return;
@@ -705,8 +695,8 @@ export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
     } catch {}
   };
   try {
-    const res = fn();
-    if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(release); }
+    const res = lockContext.run(context, fn);
+    if (res && typeof res.then === 'function') { asyncHeld = true; return Promise.resolve(res).finally(release); }
     return res;
   } finally {
     if (!asyncHeld) release();

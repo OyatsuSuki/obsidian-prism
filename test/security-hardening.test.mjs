@@ -542,11 +542,13 @@ test('Daemon Security 2: verifyAndHealEntry serializes CDP ops, _handleStorageAc
       assert.equal(fs.readFileSync(victimFile, 'utf8'), 'KEEP_INTACT');
     } catch {}
 
-    const fsAtomicSrc = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'fs-atomic.mjs'), 'utf8');
-    const copyIdx = fsAtomicSrc.indexOf('fs.copyFileSync(tmpPath, resolvedTarget)');
+    const atomic = require('../src/utils/fs-atomic.cjs');
+    assert.equal(writeFileAtomicSync, atomic.writeFileAtomicSync);
+    const safeSrc = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'fs-safe.cjs'), 'utf8');
+    const copyIdx = safeSrc.indexOf('fs.copyFileSync(tmpPath, resolved)');
     assert.ok(copyIdx > 0);
-    const beforeCopyWindow = fsAtomicSrc.slice(Math.max(0, copyIdx - 220), copyIdx);
-    assert.ok(beforeCopyWindow.includes("assertNotSymlinkSync(dir, 'target directory')") && beforeCopyWindow.includes("assertNotSymlinkSync(resolvedTarget, 'target file')"));
+    const beforeCopy = safeSrc.slice(copyIdx - 400, copyIdx);
+    assert.match(beforeCopy, /isSymlinkPathSync\(dir\) \|\| isSymlinkPathSync\(resolved\)/);
 
     const installerSrc = fs.readFileSync(path.join(ROOT, 'tools', 'install-plugin.cjs'), 'utf8');
     assert.ok(installerSrc.includes('crypto.randomBytes(8).toString("hex")'));
@@ -621,6 +623,7 @@ test('Daemon Security 3: retired SIDEBAR_BINDING zero exposure, OMNI_BINDING laz
     await daemon.stop(false);
     fs.watch = origWatch;
 
+    daemon.start({ claimPid: false, watchFiles: false });
     const timeline = [];
     const bindingCalls = [];
     let probeScriptSeen = '';
@@ -1770,7 +1773,15 @@ test('Sidecar Security 4: inject.js isolates injectOnce errors, preserves Channe
     mockProcess.kill = () => { throw new Error('ESRCH'); };
     mockProcess.exit = (code) => { throw new Error(`process.exit(${code})`); };
     const moduleObj = { exports: {} };
-    const reqFn = (spec) => { if (spec === 'fs') return mockFs; if (spec === 'path') return path; if (spec === './cdp') return mockCdp; throw new Error(`Unexpected: ${spec}`); };
+    const reqFn = (spec) => {
+      if (spec === 'fs') return mockFs;
+      if (spec === 'path') return path;
+      if (spec === './cdp') return mockCdp;
+      if (spec === 'node:crypto') return crypto;
+      if (spec === './src/utils/pid-file.cjs') return { lockPidFile: () => () => {}, readPidRecord: () => null };
+      if (spec === './src/utils/fs-atomic.cjs') return { writeFileAtomicSync: mockFs.writeFileSync };
+      throw new Error('Unexpected: ' + spec);
+    };
     reqFn.cache = {}; reqFn.resolve = (s) => s; reqFn.main = {};
     vm.runInNewContext(injectSrc, {
       require: reqFn, module: moduleObj, exports: moduleObj.exports, __dirname: ROOT, __filename: path.join(ROOT, 'inject.js'),
@@ -2537,4 +2548,144 @@ test('FE Security 2: host-workbench-enhancer iframe postMessage allowlist & seal
     const firstLine = fs.readFileSync(path.join(ROOT, rel), 'utf8').split(/\r?\n/)[0];
     assert.ok(firstLine.includes('Obsidian Prism') && !/\bv\d+\.\d+\.\d+/.test(firstLine));
   }
+});
+
+test('Windows daemon recovery finds app_storage.json without a marker override', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-boot-recovery-'));
+  const appStorage = path.join(dir, 'Antigravity', 'app_storage.json');
+  const oldPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const oldAppData = process.env.APPDATA;
+  t.after(() => {
+    Object.defineProperty(process, 'platform', oldPlatform);
+    if (oldAppData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = oldAppData;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.dirname(appStorage));
+  fs.writeFileSync(appStorage, JSON.stringify({ runInBackground: true }));
+  assert.equal(cdp.suspendAntigravityRunInBackground(appStorage).modified, true);
+  const daemon = new PrismDaemon({ rootDir: ROOT, silent: true, logFile: path.join(dir, 'recovery.log') });
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  process.env.APPDATA = dir;
+  daemon._recoverPendingRunInBackgroundOnBoot();
+  assert.equal(JSON.parse(fs.readFileSync(appStorage, 'utf8')).runInBackground, true);
+  assert.ok(!fs.existsSync(path.join(path.dirname(appStorage), '.pending-restore-run-in-bg.json')));
+});
+
+test('degraded quota snapshots retain renderer time and never reserve a force cooldown', async () => {
+  const { QuotaForceRefreshGuard } = await import('../src/daemon/quota-guard.mjs');
+  const guard = new QuotaForceRefreshGuard({ now: () => 200000 });
+  const data = { buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.8 }], sourceUpdatedAt: 1000 };
+  for (const flags of [{ refreshCapable: false }, { quotaReadFailed: true }]) {
+    assert.equal(guard.recordSuccess({ ...data, ...flags, quotaSource: 'redux-cache' }), 1000);
+    assert.equal(guard.getState().lastForceRefreshAt, 0);
+    assert.equal(guard.prepare({ forceRefresh: true }).body.forceRefresh, true);
+  }
+  assert.equal(guard.recordSuccess({ ...data, quotaSource: 'rpc' }), 1000);
+  assert.equal(guard.getState().lastForceRefreshAt, 200000);
+  assert.equal(guard.prepare({ forceRefresh: true }).action, 'forward');
+});
+
+test('shared redaction covers Basic proxy auth, SOCKS and signed URL variants', async () => {
+  const { sanitizeSecretText } = await import('../sidecars/daemon/redact.mjs');
+  const line = sanitizeSecretText('Proxy-Authorization: Basic aHiddenValue== socks5h://me:Hidden@proxy.test ' +
+    'https://host.test/?access_token=Hidden&X-Api-Key=Hidden&X-Amz-Signature=Hidden&ordinary=visible');
+  assert.ok(!line.includes('Hidden'));
+  assert.ok(line.includes('ordinary=visible'));
+});
+
+test('response limits cover identity, compressed, oversized metadata and loopback redirects', async () => {
+  const { Readable } = await import('node:stream');
+  const { gzipSync } = await import('node:zlib');
+  const { buildDecodedBodyStream } = await import('../sidecars/daemon/proxy-fetch-transport.mjs');
+  const { requestCdpBrowserClose } = await import('../sidecars/daemon/archive-host-control.mjs');
+  const { readResponseBufferWithLimit } = await import('../sidecars/daemon/response-limit.mjs');
+  const payload = Buffer.alloc(9000, 'A');
+  for (const encoding of ['identity', 'gzip']) {
+    const source = Readable.from([encoding === 'gzip' ? gzipSync(payload) : payload]);
+    source.headers = { 'content-encoding': encoding };
+    const { streamForBody } = buildDecodedBodyStream(source, 1024);
+    await assert.rejects(async () => { for await (const chunk of streamForBody) assert.ok(chunk.length <= 1024); }, /exceeded/);
+  }
+  let cancelled = 0;
+  const res = { ok: true, headers: { 'content-length': '2097152' }, body: { cancel() { cancelled++; } } };
+  await assert.rejects(readResponseBufferWithLimit(res, 1024), /too_large/);
+  for (const redirected of [true, false]) {
+    let redirect;
+    assert.equal(await requestCdpBrowserClose(9222, {
+      fetchImpl: async (_url, opts) => { redirect = opts.redirect; return { ...res, redirected }; },
+    }), false);
+    assert.equal(redirect, 'error');
+  }
+  assert.equal(cancelled, 3);
+});
+
+test('config locks are owner-bound and a failed log rotation retains every original byte', async t => {
+  const { withCrossProcessConfigLock } = await import('../src/security/net-guard.mjs');
+  const { DaemonLogger } = await import('../src/daemon/logger.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-lock-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state');
+  let release;
+  const pending = withCrossProcessConfigLock(file, async () => {
+    await new Promise(resolve => { release = resolve; });
+    return withCrossProcessConfigLock(file, () => 42);
+  });
+  assert.throws(() => withCrossProcessConfigLock(file, () => {}), { code: 'config_write_conflict' });
+  release();
+  assert.equal(await pending, 42);
+  assert.ok(!fs.existsSync(file + '.lock'));
+  fs.writeFileSync(file, 'log must remain');
+  fs.mkdirSync(file + '.1');
+  new DaemonLogger({ logFile: file })._rotateLogFile();
+  assert.equal(fs.readFileSync(file, 'utf8'), 'log must remain');
+});
+
+test('macOS memory limit clear verifies launchctl and retains failures', async t => {
+  const { clearGoMemLimit } = await import('../sidecars/daemon/gomemlimit-service.mjs');
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-launchctl-'));
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  for (const mode of ['unsetenv', 'getenv', 'stale', 'cleared']) {
+    const result = await clearGoMemLimit({ platform: 'darwin', homeDir, env: {}, execAsync: async (_bin, args) => {
+      if (args[0] === mode) throw new Error('launchctl failed');
+      return mode === 'stale' ? '2GiB' : '';
+    } });
+    assert.equal(result.ok, mode === 'cleared', mode);
+  }
+});
+
+test('standalone fallback injection resumes paused isolated host localization', async () => {
+  const { _createFastConfigRefreshBroadcaster } = require('../inject.js');
+  const isolated = [];
+  const entry = {
+    isolatedHostI18nPaused: true, mainFrameId: 'main',
+    contextFrames: new Map([[7, { frameId: 'main', type: 'isolated' }]]),
+    session: {
+      async evaluate(expr) { return expr === 'refresh' ? { refreshed: false } : { status: 'ok' }; },
+      async send(method, params) {
+        if (method === 'Runtime.evaluate') isolated.push(params.contextId);
+        return { identifier: 'new' };
+      },
+    },
+  };
+  await _createFastConfigRefreshBroadcaster({
+    attached: new Map([['entry', entry]]), readConfig: () => ({ omniModule: 'off', hostLocalization: 'on' }),
+    buildInjectExpression: () => 'boot', buildConfigRefreshExpression: () => 'refresh',
+    shouldEnableHostI18n: () => true, buildHostI18nExpression: () => 'localize',
+    getThoughtHooks: () => ({}), getInlineDiffHooks: () => ({}),
+  })();
+  assert.deepEqual(isolated, [7]);
+  assert.equal(entry.isolatedHostI18nPaused, false);
+});
+
+test('proxy writes invalidate readers immediately and rejected writes leave caches alone', async t => {
+  const { saveNetworkProxySync } = await import('../src/daemon/network-proxy-store.mjs');
+  const epoch = await import('../sidecars/daemon/proxy-cache-epoch.mjs');
+  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-epoch-'));
+  t.after(() => fs.rmSync(configDir, { recursive: true, force: true }));
+  const before = epoch.globalProxyCacheEpoch;
+  assert.equal(saveNetworkProxySync({ proxyMode: 'direct' }, { configDir }).ok, true);
+  assert.equal(epoch.globalProxyCacheEpoch, before + 1);
+  assert.equal(saveNetworkProxySync({ customProxyUrl: 'file:///invalid' }, { configDir }).ok, false);
+  assert.equal(epoch.globalProxyCacheEpoch, before + 1);
 });

@@ -276,3 +276,38 @@ test('workbench & host runtime enforce GPU compositor optimization, 32% aura hei
   }
   assert.equal(badCssChars, 0, 'style.css must stay strictly free of 0x00A1..0x1360 chars for packCssJsExpr');
 });
+
+test('Studio serves an isolated sidebar fixture and the replica accepts current schema values', async t => {
+  const { parseReplicaPrismConfig } = require('../workbench/server.cjs');
+  for (const intensity of ['0', '35', '70', '100']) {
+    const cfg = parseReplicaPrismConfig(new URLSearchParams({
+      ambientIntensity: intensity, thoughtTranslate: 'ai', omniModule: 'on', sidebarNavFold: 'on',
+    }));
+    assert.equal(cfg.ambientIntensity, intensity);
+    assert.equal(cfg.thoughtTranslate, 'ai');
+    assert.equal(cfg.omniModule, 'on');
+    assert.ok(!('sidebarNavFold' in cfg));
+  }
+  function request(url) {
+    const server = createWorkbenchServer({ watch: false });
+    t.after(() => server.close());
+    return new Promise(resolve => {
+      server.emit('request', { method: 'GET', url, socket: { remoteAddress: '127.0.0.1' },
+        headers: { host: 'localhost' } }, {
+        setHeader() {},
+        writeHead(status, headers) { Object.assign(this, { status, headers }); },
+        end(data) { resolve({ ...this, text: String(data) }); },
+      });
+    });
+  }
+  const script = await request('/shared/sidebar-state-machine.mjs');
+  assert.equal(script.status, 200);
+  assert.match(script.text, /export function parseView/);
+  assert.match(script.headers['Content-Type'], /javascript/);
+  const state = await request('/api/studio/state');
+  assert.equal(state.status, 200);
+  const first = JSON.parse(state.text);
+  assert.equal(first.ok, true);
+  assert.equal(first.snapshot.activeMode, 'code');
+  assert.notEqual(first.snapshot.storeId, JSON.parse((await request('/api/studio/state')).text).snapshot.storeId);
+});

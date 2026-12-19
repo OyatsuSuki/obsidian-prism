@@ -385,7 +385,6 @@ export function buildDecodedBodyStream(incomingRes, maxBytes) {
   const decompressor = enc === 'gzip' || enc === 'x-gzip' ? zlib.createGunzip({ maxOutputLength: maxBytes })
     : enc === 'deflate' ? zlib.createInflate({ maxOutputLength: maxBytes })
     : enc === 'br' ? zlib.createBrotliDecompress({ maxOutputLength: maxBytes }) : null;
-  if (!decompressor) return { streamForBody: incomingRes, decompressor: null };
 
   let totalBytes = 0;
   const limiter = new Transform({
@@ -393,17 +392,17 @@ export function buildDecodedBodyStream(incomingRes, maxBytes) {
       totalBytes += chunk.byteLength;
       if (totalBytes > maxBytes) {
         const err = new Error(`Decompressed response exceeded ${maxBytes} bytes`);
-        if (!decompressor.destroyed) decompressor.destroy(err);
+        decompressor?.destroy(err);
         if (!incomingRes.destroyed) incomingRes.destroy();
         return cb(err);
       }
       cb(null, chunk);
     },
   });
-  incomingRes.on('error', (err) => { if (!decompressor.destroyed) decompressor.destroy(err); if (!limiter.destroyed) limiter.destroy(err); });
-  decompressor.on('error', (err) => { if (!limiter.destroyed) limiter.destroy(err); });
-  const streamForBody = incomingRes.pipe(decompressor).pipe(limiter);
-  streamForBody.once('close', () => { if (!decompressor.destroyed) decompressor.destroy(); });
+  incomingRes.on('error', (err) => { decompressor?.destroy(err); if (!limiter.destroyed) limiter.destroy(err); });
+  decompressor?.on('error', (err) => { if (!limiter.destroyed) limiter.destroy(err); });
+  const streamForBody = (decompressor ? incomingRes.pipe(decompressor) : incomingRes).pipe(limiter);
+  streamForBody.once('close', () => { decompressor?.destroy(); if (!incomingRes.destroyed) incomingRes.destroy(); });
   return { streamForBody, decompressor };
 }
 

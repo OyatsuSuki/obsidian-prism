@@ -157,6 +157,7 @@ export async function getGoMemLimitStatus({
   homeDir = os.homedir(),
   linuxEnvFile = null,
   macPlistPath = null,
+  verifyClear = false,
 } = {}) {
   const processEnvValue = typeof env?.GOMEMLIMIT === 'string' ? env.GOMEMLIMIT.trim() : '';
   let currentValue = '';
@@ -181,7 +182,9 @@ export async function getGoMemLimitStatus({
         const out = await execAsync('/bin/launchctl', ['getenv', 'GOMEMLIMIT'], { encoding: 'utf8', timeout: 4000 });
         currentValue = String(out || '').trim();
         if (currentValue) source = 'macos-launchctl';
-      } catch {}
+      } catch (err) {
+        if (verifyClear && err.code !== 1) throw err;
+      }
       if (!currentValue) {
         const plistPath = macPlistPath || getMacLaunchAgentPlistPath(homeDir);
         if (fs.existsSync(plistPath)) {
@@ -210,7 +213,8 @@ export async function getGoMemLimitStatus({
         source = 'process-env';
       }
     }
-  } catch {
+  } catch (err) {
+    if (verifyClear) throw err;
     if (processEnvValue) {
       currentValue = processEnvValue;
       source = 'process-env';
@@ -301,9 +305,7 @@ export async function clearGoMemLimit(opts = {}) {
         if (!isWindowsRegNotFoundError(err)) throw err;
       }
     } else if (platform === 'darwin') {
-      try {
-        await execAsync('/bin/launchctl', ['unsetenv', 'GOMEMLIMIT'], { encoding: 'utf8', timeout: 5000 });
-      } catch {}
+      await execAsync('/bin/launchctl', ['unsetenv', 'GOMEMLIMIT'], { encoding: 'utf8', timeout: 5000 });
       const plistPath = opts.macPlistPath || getMacLaunchAgentPlistPath(homeDir);
       if (fs.existsSync(plistPath)) {
         assertNoSymlinkChain(plistPath, 'LaunchAgent plist');
@@ -325,7 +327,11 @@ export async function clearGoMemLimit(opts = {}) {
       homeDir,
       linuxEnvFile: opts.linuxEnvFile,
       macPlistPath: opts.macPlistPath,
+      verifyClear: platform === 'darwin',
     });
+    if (platform === 'darwin' && (!status.ok || status.currentValue)) {
+      return { ...status, ok: false, cleared: false, code: 'CLEAR_FAILED', error: 'GOMEMLIMIT still configured' };
+    }
     return { ...status, ok: true, cleared: true, restartRequired: Boolean(env?.GOMEMLIMIT) };
   } catch (err) {
     return { ok: false, code: 'CLEAR_FAILED', error: String(err?.message || err) };

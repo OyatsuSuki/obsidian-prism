@@ -50,7 +50,7 @@ export class ChannelOrchestrator {
     this.codeHash = '';
     this._channelStore = new Map();
     for (const spec of CHANNEL_STATIC_SPECS) {
-      this._channelStore.set(spec.id, { expr: '', hash: '', hashSrc: '' });
+      this._channelStore.set(spec.id, { expr: '', hash: '', hashSrc: '', configSig: '' });
     }
     this._cdpFileSig = readCdpTreeSig(this._rootDir);
     this._bundleCacheFlushTimer = null;
@@ -118,7 +118,7 @@ export class ChannelOrchestrator {
   _getSlot(id) {
     let slot = this._channelStore.get(id);
     if (!slot) {
-      slot = { expr: '', hash: '', hashSrc: '' };
+      slot = { expr: '', hash: '', hashSrc: '', configSig: '' };
       this._channelStore.set(id, slot);
     }
     return slot;
@@ -128,13 +128,14 @@ export class ChannelOrchestrator {
     return this._getSlot(id).expr;
   }
 
-  setChannelExpr(id, expr) {
+  setChannelExpr(id, expr, details = null) {
     const next = typeof expr === 'string' ? expr : expr === null || expr === undefined ? '' : expr;
     const spec = this.getRegisteredChannel(id);
     const slot = this._getSlot(id);
     slot.expr = next;
     slot.hashSrc = '';
-    slot.hash = typeof next === 'string' && next ? computeChannelHash(spec, next) : '';
+    slot.hash = computeChannelHash(spec, details || next);
+    slot.configSig = details?.configSig || '';
     return next;
   }
 
@@ -357,16 +358,22 @@ export class ChannelOrchestrator {
       const { initialWallpaperConfig: _stripped, ...rest } = opts;
       opts = Object.keys(rest).length > 0 ? rest : undefined;
     }
-    const expr = opts ? cdpBuildFn(cfg, opts) : cdpBuildFn(cfg);
+    const details = reg?.build === cdpBuildFn ? reg.buildDetailed?.(cfg, opts) : null;
+    const expr = details?.expr ?? (opts ? cdpBuildFn(cfg, opts) : cdpBuildFn(cfg));
     if (cacheOpts === undefined && opts && this.isRunning()) this.scheduleBundleCacheFlush();
-    return this.setChannelExpr(id, expr);
+    return this.setChannelExpr(id, expr, details);
+  }
+
+  channelConfigChanged(spec, cfg) {
+    const { configSig, hash } = this._getSlot(spec.id);
+    return Boolean(configSig && cfg && configSig !== computeSpecCfgSig(spec, cfg, hash));
   }
 
   ensureChannelExpr(specOrId, cfgOverride = null, cacheOpts = undefined) {
     const spec = typeof specOrId === 'string' ? this.getRegisteredChannel(specOrId) : specOrId;
     if (!spec) return '';
     const existing = this.getChannelExpr(spec.id);
-    if (existing) return existing;
+    if (existing && !this.channelConfigChanged(spec, cfgOverride)) return existing;
     return this.buildChannelExpr(spec, cfgOverride, cacheOpts);
   }
 
@@ -508,11 +515,11 @@ export class ChannelOrchestrator {
     }
     if (count === 0) return false;
     const cfgPath = path.join(this._rootDir, 'config.json');
-    const current = cdp.readConfig();
+    const current = cdp.readConfig({ strict: true });
     const expandedPatch = typeof cdp.reconcileConfigAliases === 'function' ? cdp.reconcileConfigAliases(validPatch) : validPatch;
     const next = { ...current, ...expandedPatch };
-    this._configFingerprintTracker.recordSelfWrite(next);
     writeFileAtomicSync(cfgPath, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+    this._configFingerprintTracker.recordSelfWrite(next);
     cdp?.invalidateConfigCache?.();
     if (
       Object.prototype.hasOwnProperty.call(expandedPatch, 'autoArchiveOnExit') ||

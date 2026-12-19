@@ -1030,6 +1030,7 @@ export class AddonRegistry {
     // 第二阶段：校验目标目录链无符号链接，经隐藏临时 staging 目录写入后原子 rename 落盘
     let stagingDir = null;
     let backupDir = null;
+    let published = false;
     let targetDir = null;
     try {
       const { realAddonsDir, stopRoot } = this._assertAddonsDirChainSafe({ createIfMissing: true });
@@ -1136,18 +1137,9 @@ export class AddonRegistry {
         if (!tStatBeforeSwap || tStatBeforeSwap.isSymbolicLink() || !tStatBeforeSwap.isDirectory()) {
           throw new Error('refused_symlink_target');
         }
-        backupDir = path.join(this.addonsDir, `.backup-${manifest.id}-${process.pid}-${nonce}`);
-        fs.renameSync(targetDir, backupDir);
-        try {
-          fs.renameSync(stagingDir, targetDir);
-          stagingDir = null;
-        } catch (swapErr) {
-          try { fs.renameSync(backupDir, targetDir); } catch {}
-          backupDir = null;
-          throw swapErr;
-        }
-        try { fs.rmSync(backupDir, { recursive: true, force: true }); } catch {}
-        backupDir = null;
+        const backup = path.join(this.addonsDir, `.backup-${manifest.id}-${process.pid}-${nonce}`);
+        fs.renameSync(targetDir, backup);
+        backupDir = backup;
       } else {
         // 确保并发下 targetDir 没在此时被替换成 symlink
         try {
@@ -1158,16 +1150,20 @@ export class AddonRegistry {
         } catch (err) {
           if (!err || err.code !== 'ENOENT') throw err;
         }
-        fs.renameSync(stagingDir, targetDir);
-        stagingDir = null;
       }
-
+      fs.renameSync(stagingDir, targetDir);
+      published = true;
       const finalRealTarget = this.realpathSyncFn(targetDir);
       if (!isWithinDir(finalRealTarget, realAddonsDir, false)) {
         throw new Error('refused_symlink_target');
       }
 
+      stagingDir = null;
+      if (backupDir) {
+        try { fs.rmSync(backupDir, { recursive: true, force: true }); backupDir = null; } catch {}
+      }
       return {
+        ...(backupDir ? { backupDir } : {}),
         ok: true,
         id: manifest.id,
         version: manifest.version,
@@ -1177,13 +1173,17 @@ export class AddonRegistry {
         installDir: targetDir,
       };
     } catch (err) {
-      return { ok: false, error: String(err?.message || 'addon_install_failed') };
+      const failure = { ok: false, error: String(err?.message || 'addon_install_failed') };
+      try {
+        if (published) fs.renameSync(targetDir, stagingDir);
+        if (backupDir) fs.renameSync(backupDir, targetDir);
+      } catch (rollback) {
+        return { ...failure, backupDir, rollbackError: rollback.message };
+      }
+      return failure;
     } finally {
       if (stagingDir) {
         try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
-      }
-      if (backupDir) {
-        try { fs.rmSync(backupDir, { recursive: true, force: true }); } catch {}
       }
     }
   }
