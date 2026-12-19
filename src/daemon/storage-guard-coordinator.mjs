@@ -591,7 +591,7 @@ export async function handleUninstallAction(upd, rawInput = {}) {
       ...process.env,
       AG_PRISM_UNINSTALL_TARGET: upd.rootDir,
       AG_PRISM_PURGE_DATA: purgeData ? '1' : '0',
-      ...(scriptPath ? { AG_PRISM_UNINSTALL_SCRIPT: scriptPath } : {}),
+      AG_PRISM_UNINSTALL_SCRIPT: scriptPath || '',
       ...(cdpPort ? { AG_PRISM_CDP_PORT: String(cdpPort) } : {}),
     };
   }

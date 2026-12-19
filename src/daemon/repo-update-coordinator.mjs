@@ -6,6 +6,7 @@ import { RELEASES_PAGE_URL } from '../../sidecars/daemon/update-service.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { copyUpdatedRuntimeFromRepo } from '../platform/repo-sync.cjs';
 import { PKG_VERSION } from './constants.mjs';
+import { deploymentStatus, applyWindows, markDeployment } from './repo-deployment.mjs';
 import { execGit, sanitizeGitRemoteUrl } from './fs-atomic.mjs';
 import {
   REPO_UPDATE_STATES,
@@ -155,6 +156,7 @@ export async function inspectGitRepoState(upd, { fetchRemote = false } = {}) {
     isGitRepo: true,
     repoDir,
     repoPath: safeRepoName,
+    pendingDeployment: deploymentStatus(upd, repoDir, commit).pending,
     branch,
     remoteBranch,
     commit,
@@ -188,26 +190,30 @@ function getChannelIdsSig(cdpMod) {
     .join(',');
 }
 
-export async function executeGitPullHotReload(upd, gitState, actionName = 'pull') {
+export async function executeGitPullHotReload(upd, gitState, actionName = 'pull', git = execGit) {
   const { repoDir, repoPath, branch, remoteBranch, commit: prevCommit, dirty, remoteName, remoteUrl, netGitCfg } = gitState;
   const cdp = upd.getCdp();
   transitionRepoUpdateFsm(upd, REPO_UPDATE_STATES.PULLING, `git-${actionName}`);
   try {
-    const prevFullSha = await execGit(['rev-parse', 'HEAD'], repoDir, 5000).catch(() => '');
+    const before = await git(['rev-parse', 'HEAD'], repoDir, 5000);
+    const state = deploymentStatus(upd, repoDir, before);
+    const prevFullSha = state.deployed || before;
+    if (!state.deployed) markDeployment(upd, repoDir, before, false);
     const pullBranch = remoteBranch && remoteBranch !== 'HEAD' ? remoteBranch : branch;
     const pullArgs =
       pullBranch && pullBranch !== 'HEAD'
         ? ['pull', '--ff-only', '--no-recurse-submodules', remoteName, pullBranch]
         : ['pull', '--ff-only', '--no-recurse-submodules'];
-    const pullOut = await execGit(pullArgs, repoDir, 15000, netGitCfg);
-    const nextCommit = await execGit(['rev-parse', '--short', 'HEAD'], repoDir, 5000).catch(() => prevCommit);
-    const nextFullSha = await execGit(['rev-parse', 'HEAD'], repoDir, 5000).catch(() => prevFullSha);
-    const updated = Boolean(nextCommit && nextCommit !== prevCommit);
+    const pullOut = await git(pullArgs, repoDir, 15000, netGitCfg);
+    const nextCommit = await git(['rev-parse', '--short', 'HEAD'], repoDir, 5000).catch(() => prevCommit);
+    const nextFullSha = await git(['rev-parse', 'HEAD'], repoDir, 5000);
+    const updated = state.pending || nextFullSha !== prevFullSha;
+    if (updated) markDeployment(upd, repoDir, prevFullSha, true);
 
     let changedFiles = [];
     if (prevFullSha && nextFullSha && prevFullSha !== nextFullSha) {
       try {
-        const diffOut = await execGit(['diff', '--name-only', `${prevFullSha}..${nextFullSha}`], repoDir, 5000);
+        const diffOut = await git(['diff', '--name-only', `${prevFullSha}..${nextFullSha}`], repoDir, 5000);
         changedFiles = diffOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       } catch {}
     }
@@ -215,15 +221,15 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
     const prevChannelSig = getChannelIdsSig(cdp);
     const needsHardReload = changedFiles.some((f) => isCoreDaemonReloadPath(f));
 
-    let hotReloaded = false;
     if (updated) {
-      copyUpdatedRuntimeFromRepo(repoDir, upd.rootDir, cdp.SYNC_ROOT_FILES, {
+      const copied = copyUpdatedRuntimeFromRepo(repoDir, upd.rootDir, cdp.SYNC_ROOT_FILES, {
         syncSubdirs: cdp.SYNC_SUBDIRS,
       });
+      if (!copied && path.resolve(repoDir) !== path.resolve(upd.rootDir)) throw new Error('No runtime files deployed');
     }
     upd._suppressAutoDriftRestart = true;
     try {
-      upd.invokeRebuildBundle({ forceReloadCdp: updated });
+      await upd.invokeRebuildBundle({ forceReloadCdp: updated });
     } finally {
       upd._suppressAutoDriftRestart = false;
     }
@@ -235,11 +241,8 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
     const shouldRestartDaemon = Boolean(
       updated && (needsHardReload || versionChanged || channelsChanged || changedFiles.length === 0)
     );
-    const activeItems = [...upd.getSessions().values()].filter((item) => item && !item.session.closed);
-    if (activeItems.length > 0) {
-      await Promise.allSettled(activeItems.map((item) => upd.invokeApplyToEntry(item)));
-      hotReloaded = true;
-    }
+    const hotReloaded = await applyWindows(upd);
+    if (updated) markDeployment(upd, repoDir, nextFullSha, false);
 
     let daemonRestartScheduled = false;
     if (shouldRestartDaemon && typeof upd.scheduleDaemonRestart === 'function') {
@@ -308,7 +311,7 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
       remoteUrl,
       hasRemote: true,
       noRemote: false,
-      updated: false,
+      updated: false, hotReloaded: false, hasUpdate: true, hasUpdates: true,
       version: cdp?.PLUGIN_VERSION || PKG_VERSION,
       error: safeErr,
       message: safeErr,
@@ -373,7 +376,7 @@ export function buildCombinedUpdateStatus(
     (rel.channel === 'beta' || rel.channel === 'stable' ? rel.channel : updateChannel);
   const isGitRemote = Boolean(gitState?.hasRemote);
   const isPrerelease = isGitRemote ? false : Boolean(rel.isPrerelease);
-  const gitHasUpdate = Boolean(isGitRemote && gitState.behind > 0);
+  const gitHasUpdate = Boolean(isGitRemote && (gitState.behind > 0 || gitState.pendingDeployment));
   const relHasUpdate = Boolean(rel.hasUpdate);
   const hasUpdate = gitHasUpdate || relHasUpdate;
   const mode = isGitRemote ? 'git' : rel.mode || (process.platform === 'win32' || process.platform === 'linux' ? 'installer' : 'manual');
@@ -454,7 +457,7 @@ export async function runUpdateCheck(upd, { force = false, manual = false, allow
       }
       const outcomeState = classifyUpdateOutcome({
         gitState,
-        hasUpdate: Boolean((gitState?.hasRemote && gitState.behind > 0) || relState?.hasUpdate),
+        hasUpdate: Boolean((gitState?.hasRemote && (gitState.behind > 0 || gitState.pendingDeployment)) || relState?.hasUpdate),
         lastError: relState?.lastError || relState?.error || null,
       });
       if (ensureRepoUpdateFsm(upd).checkGen === runGen) {
@@ -473,12 +476,12 @@ export async function runUpdateCheck(upd, { force = false, manual = false, allow
       }
 
       if (channelStillCurrent && allowAutoApply && getAutoUpdateSetting(upd) === 'on' && combined.hasUpdate) {
-        if (gitState.hasRemote && gitState.behind > 0) {
+        if (gitState.hasRemote && (gitState.behind > 0 || gitState.pendingDeployment)) {
           const pullRes = await executeGitPullHotReload(upd, gitState, 'apply-update');
           upd._lastUpdateState = {
             ...combined,
-            hasUpdate: false,
-            behind: 0,
+            hasUpdate: !pullRes.ok,
+            behind: pullRes.ok ? 0 : combined.behind,
             commit: pullRes.commit || combined.commit,
             lastAutoApply: pullRes,
           };
@@ -780,11 +783,11 @@ export async function executeRepoAction(upd, rawInput = {}, secondArg = undefine
       noRemote: false,
       ahead: gitState.ahead,
       behind: gitState.behind,
-      hasUpdates: gitState.behind > 0,
-      upToDate: gitState.behind === 0,
+      hasUpdates: (gitState.behind > 0 || gitState.pendingDeployment),
+      upToDate: !gitState.pendingDeployment && gitState.behind === 0,
       updated: false,
       version: cdp?.PLUGIN_VERSION || PKG_VERSION,
-      message: gitState.behind > 0 ? `${gitState.behind} commit(s) available from ${gitState.remoteName}` : 'Already up to date',
+      message: gitState.pendingDeployment ? 'Runtime deployment pending' : gitState.behind > 0 ? `${gitState.behind} commit(s) available from ${gitState.remoteName}` : 'Already up to date',
     };
   }
   return executeGitPullHotReload(upd, gitState, 'pull');

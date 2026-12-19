@@ -859,7 +859,7 @@ test('installer.exe full install, Sidecar deployment, CDP injection, patch-batch
     assert.deepEqual(installResult.injectedPages, ['Antigravity']);
     assert.deepEqual(JSON.parse(fs.readFileSync(sandboxHostCfgPath, 'utf8')).plugins['obsidian-prism'], { enabled: true });
 
-    for (const rel of ['obsidian-prism-watcher.exe', 'obsidian-prism-installer.exe', 'manifest.json', 'host-workbench-enhancer.js', '.watch.pid', 'runtime-channels/telemetry.js', 'runtime-channels/effortSlider.js', 'runtime-channels/workbenchEnhancer.js']) {
+    for (const rel of ['obsidian-prism-watcher.exe', 'obsidian-prism-installer.exe', 'manifest.json', 'style.css', '.watch.pid', 'runtime-channels/telemetry.js', 'runtime-channels/effortSlider.js', 'runtime-channels/workbenchEnhancer.js']) {
       assert.ok(fs.existsSync(path.join(installDir, ...rel.split('/'))), `Missing ${rel}`);
     }
     for (const rel of ['plugin.json', 'sidecars/daemon/sidecar.json', 'sidecars/daemon/main.mjs', 'vendor/thought-translator/translator-service.mjs', 'vendor/pulse-dashboard/sidecars/panel/store.mjs', 'config.json']) {
@@ -912,7 +912,8 @@ test('installer.exe full install, Sidecar deployment, CDP injection, patch-batch
     assert.equal(uninstallResult.ok, true);
     assert.equal(uninstallResult.selfDeleteScheduled, true);
     assert.equal(mockCdp.getLastRemovedExpr(), cdp.REMOVE_EXPRESSION);
-    assert.equal(fs.existsSync(nativePluginDir), false);
+    assert.ok(fs.existsSync(path.join(nativePluginDir, 'config.json')));
+    assert.equal(fs.existsSync(path.join(nativePluginDir, 'plugin.json')), false);
     assert.equal(fs.existsSync(sandboxCachePath), false);
     assert.equal(fs.existsSync(sandboxSecretPath), true);
     assert.equal(fs.existsSync(sandboxUsageCachePath), true);
@@ -2188,7 +2189,7 @@ test('Cross-platform sync parity: PURGE_DATA_FILES, DEFAULT_OBSOLETE_PATHS, tool
     fs.writeFileSync(path.join(fakePlugin, 'wallpapers', 'bg.png'), 'WP', 'utf8');
 
     let sawStaging = false;
-    assert.throws(() => copyUpdatedRuntimeFromRepo(fakeRepo, fakePlugin, cdp.SYNC_ROOT_FILES, {
+    assert.throws(() => copyUpdatedRuntimeFromRepo(fakeRepo, fakePlugin, ['src/frontend/style.css', 'tools/install-plugin.cjs'], {
       _testHooks: {
         afterStage({ stagingDir }) { sawStaging = fs.existsSync(stagingDir); },
         beforeCommitFile(r) { if (r === 'tools/install-plugin.cjs') { const e = new Error('EIO'); e.code = 'EIO'; throw e; } },
@@ -2197,7 +2198,7 @@ test('Cross-platform sync parity: PURGE_DATA_FILES, DEFAULT_OBSOLETE_PATHS, tool
     assert.equal(sawStaging, true);
     assert.equal(fs.readFileSync(path.join(fakePlugin, 'src', 'frontend', 'style.css'), 'utf8'), '/* v1 */\n');
 
-    copyUpdatedRuntimeFromRepo(fakeRepo, fakePlugin, cdp.SYNC_ROOT_FILES);
+    copyUpdatedRuntimeFromRepo(fakeRepo, fakePlugin, ['src/frontend/style.css', 'tools/install-plugin.cjs']);
     assert.equal(fs.readFileSync(path.join(fakePlugin, 'src', 'frontend', 'style.css'), 'utf8'), '/* v2 */\n');
     assert.equal(fs.readFileSync(path.join(fakePlugin, 'tools', 'install-plugin.cjs'), 'utf8'), '// v2 tool\n');
     assert.equal(fs.existsSync(path.join(fakePlugin, 'tools', 'unmanaged.cjs')), false);
@@ -2316,4 +2317,66 @@ test('Windows PE metadata + SignPath two-step build (--watcher-only -> --prebuil
     try { const p = path.join(installDir, '.watch.pid'); if (fs.existsSync(p)) process.kill(parseInt(fs.readFileSync(p, 'utf8'), 10)); } catch {}
     try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 }); } catch {}
   }
+});
+
+test('native manifests verify every watcher and plugin byte after separate obsolete cleanup', t => {
+  const tmp = mkTmp('prism-native-roots-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const pluginEntries = collectNativePluginEntries(path.join(ROOT_DIR, 'config.example.json'));
+  const installEntries = [
+    { name: 'style.css', data: Buffer.from(cdp.readCss()) },
+    { name: 'manifest.json', data: Buffer.from(JSON.stringify({ parts: cdp.RUNTIME_PARTS })) },
+    { name: 'config.json', data: fs.readFileSync(path.join(ROOT_DIR, 'config.example.json')) },
+    { name: 'config.example.json', data: fs.readFileSync(path.join(ROOT_DIR, 'config.example.json')) },
+    ...cdp.RUNTIME_PARTS.map(name => ({
+      name, data: Buffer.from(cdp.prepareRuntimePart(name, fs.readFileSync(path.join(ROOT_DIR, name), 'utf8'))),
+    })),
+    ...collectOptionalOmniTopEntries(),
+  ];
+  assert.throws(() => createInstallManifestPayload({ installEntries, pluginEntries }), /one manifest/);
+  assert.throws(() => createInstallManifestPayload({
+    installEntries: [...installEntries, { name: 'style.css', data: 'wrong' }],
+  }), /Conflicting/);
+  for (const [scope, entries] of [['install', installEntries], ['plugin', pluginEntries]]) {
+    const targetDir = path.join(tmp, scope);
+    const { manifest } = createInstallManifestPayload({ [scope + 'Entries']: entries });
+    const stagedFiles = Object.fromEntries(entries.map(e => [e.name.replace(/^native-plugin\//, ''), e.data]));
+    assert.equal(manifest.files.length, Object.keys(stagedFiles).length);
+    assert.equal(manifest.obsoletePaths.includes('style.css'), scope === 'plugin');
+    if (scope === 'plugin') {
+      assert.ok(stagedFiles['tools/install-plugin.cjs']);
+      assert.ok(!stagedFiles['workbench/shared/sidebar-state-machine.mjs']);
+      assert.equal(manifest.obsoletePaths.filter(p =>
+        /^vendor\/(periodic-picker|project-partitions|sidebar-studio|pulse-dashboard\/(compat|sidecars\/panel))\//.test(p)).length, 29);
+    }
+    fs.mkdirSync(targetDir);
+    fs.writeFileSync(path.join(targetDir, 'style.css'), 'obsolete');
+    applyManifestAtomicUpgrade({ targetDir, manifest, scope, stagedFiles, allowSeedProtected: true });
+    assert.equal(fs.existsSync(path.join(targetDir, 'style.css')), scope === 'install');
+    for (const f of manifest.files) {
+      assert.equal(f.scope, scope);
+      assert.equal(computeFileSha256(path.join(targetDir, f.path)), f.sha256, f.path);
+    }
+  }
+});
+
+test('remove continues after a window failure and closes each connected session', async t => {
+  const dir = mkTmp('prism-remove-windows-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const closed = [], applied = [];
+  await assert.rejects(removeMod.main([], {
+    watchPidFile: path.join(dir, 'watch'), daemonPidFile: path.join(dir, 'daemon'),
+    readPort: () => 9222,
+    listPages: async () => ['one', 'two'].map(webSocketDebuggerUrl => ({ webSocketDebuggerUrl })),
+    CdpSession: { connect: async url => ({
+      async evaluate() {
+        applied.push(url);
+        if (url === 'one') throw new Error('first failed');
+        return { removed: 1 };
+      },
+      close() { closed.push(url); },
+    }) },
+  }), AggregateError);
+  assert.deepEqual(applied, ['one', 'two']);
+  assert.deepEqual(closed, applied);
 });

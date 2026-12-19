@@ -628,8 +628,6 @@ namespace AgyClaudeStyle.Installer
         private static void BackupUserConfigBeforeUninstall(string installDir, string pluginDir)
         {
             string hostCfgDir = CdpHelper.ResolveHostGeminiConfigDir(pluginDir);
-            if (string.IsNullOrEmpty(hostCfgDir) || IsReparsePoint(hostCfgDir)) return;
-
             string installCfg = !string.IsNullOrEmpty(installDir) ? Path.Combine(installDir, "config.json") : null;
             string pluginCfg = !string.IsNullOrEmpty(pluginDir) ? Path.Combine(pluginDir, "config.json") : null;
             string chosen = null;
@@ -647,20 +645,15 @@ namespace AgyClaudeStyle.Installer
             {
                 chosen = installCfg;
             }
-            if (string.IsNullOrEmpty(chosen)) return;
-
-            try
+            if (string.IsNullOrEmpty(chosen))
             {
-                Directory.CreateDirectory(hostCfgDir);
-                if (IsReparsePoint(hostCfgDir)) return;
-                string backupPath = Path.Combine(hostCfgDir, "obsidian-prism-config.backup.json");
-                if (IsReparsePoint(backupPath)) return;
-                string tmpPath = backupPath + ".tmp." + Process.GetCurrentProcess().Id;
-                File.Copy(chosen, tmpPath, true);
-                if (File.Exists(backupPath)) File.Delete(backupPath);
-                File.Move(tmpPath, backupPath);
+                if (File.Exists(installCfg) || File.Exists(pluginCfg)) throw new IOException("Cannot back up invalid config");
+                return;
             }
-            catch { }
+            if (string.IsNullOrEmpty(hostCfgDir) || IsReparsePoint(hostCfgDir))
+                throw new IOException("Cannot resolve safe config backup directory");
+            Directory.CreateDirectory(hostCfgDir);
+            SyncConfig(chosen, Path.Combine(hostCfgDir, "obsidian-prism-config.backup.json"));
         }
 
         private static bool RestoreUserConfigBackupIfNeeded(string installDir, string pluginDir)
@@ -676,16 +669,8 @@ namespace AgyClaudeStyle.Installer
             if (string.IsNullOrEmpty(hostCfgDir) || IsReparsePoint(hostCfgDir)) return false;
             string backupPath = Path.Combine(hostCfgDir, "obsidian-prism-config.backup.json");
             if (!IsValidConfigJsonFile(backupPath) || string.IsNullOrEmpty(installCfg)) return false;
-            try
-            {
-                if (IsReparsePoint(installCfg)) return false;
-                File.Copy(backupPath, installCfg, false);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
+            SyncConfig(backupPath, installCfg);
+            return true;
         }
 
         private static void SafeDeleteFileNoReparsePoint(string filePath)
@@ -1737,36 +1722,43 @@ namespace AgyClaudeStyle.Installer
             if (lastErr != null) throw lastErr;
         }
 
+        private static bool SameConfig(string src, string dst)
+        {
+            return System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(src), File.ReadAllBytes(dst));
+        }
+
+        private static void SyncConfig(string src, string dst)
+        {
+            if (IsReparsePoint(src) || IsReparsePoint(dst) || !IsValidConfigJsonFile(src))
+                throw new IOException("Invalid configuration file: " + src);
+            if (File.Exists(dst))
+            {
+                if (SameConfig(src, dst)) return;
+                string backup = dst + "." + Guid.NewGuid().ToString("N") + ".bak";
+                File.Copy(dst, backup);
+                if (!SameConfig(dst, backup)) throw new IOException("Config backup verification failed");
+            }
+            CopyFileWithRetry(src, dst, true);
+            if (!SameConfig(src, dst)) throw new IOException("Config verification failed");
+        }
+
         private static void TryCleanupLegacySiblingPluginDir(string pluginDir, Action<string> log)
         {
             if (string.IsNullOrEmpty(pluginDir)) return;
-            try
-            {
-                string normPlugin = NormalizeDirPath(pluginDir);
-                string parent = Path.GetDirectoryName(normPlugin);
-                if (string.IsNullOrEmpty(parent)) return;
-                string legacyDir = Path.Combine(parent, "antigravity-prism");
-                if (string.Equals(NormalizeDirPath(legacyDir), normPlugin, StringComparison.OrdinalIgnoreCase)) return;
-                if (!Directory.Exists(legacyDir) || IsDangerousRootPath(legacyDir) || IsReparsePoint(legacyDir)) return;
-
-                StopNativeDaemonInDir(legacyDir, log);
-                string legacyCfg = Path.Combine(legacyDir, "config.json");
-                string targetCfg = Path.Combine(normPlugin, "config.json");
-                if (IsValidConfigJsonFile(legacyCfg) && !File.Exists(targetCfg) && !IsReparsePoint(targetCfg))
-                {
-                    try { CopyFileWithRetry(legacyCfg, targetCfg, false); } catch { }
-                }
-                SafeDeleteDirectory(legacyDir);
-                if (log != null)
-                {
-                    log(InstallerI18n.TrFormat(
-                        "已清理旧临时插件目录: {0}",
-                        "Cleaned up legacy plugin directory: {0}",
-                        legacyDir
-                    ));
-                }
-            }
-            catch { }
+            string normPlugin = NormalizeDirPath(pluginDir);
+            string parent = Path.GetDirectoryName(normPlugin);
+            if (string.IsNullOrEmpty(parent)) return;
+            string legacyDir = Path.Combine(parent, "antigravity-prism");
+            if (string.Equals(NormalizeDirPath(legacyDir), normPlugin, StringComparison.OrdinalIgnoreCase)) return;
+            if (!Directory.Exists(legacyDir) || IsDangerousRootPath(legacyDir) || IsReparsePoint(legacyDir)) return;
+            StopNativeDaemonInDir(legacyDir, log);
+            string legacyCfg = Path.Combine(legacyDir, "config.json");
+            string targetCfg = Path.Combine(normPlugin, "config.json");
+            if (!IsValidConfigJsonFile(legacyCfg) || IsReparsePoint(targetCfg)) return;
+            if (!File.Exists(targetCfg)) CopyFileWithRetry(legacyCfg, targetCfg, false);
+            if (!SameConfig(legacyCfg, targetCfg) || Directory.GetFileSystemEntries(legacyDir).Length != 1) return;
+            File.Delete(legacyCfg);
+            Directory.Delete(legacyDir, false);
         }
 
         public static string BuildHelpText()
@@ -1974,21 +1966,9 @@ namespace AgyClaudeStyle.Installer
                 string pluginCfgPath = !string.IsNullOrEmpty(pluginDir) ? Path.Combine(pluginDir, "config.json") : null;
                 bool hadInstallCfg = File.Exists(installCfgPath);
                 bool hadPluginCfg = !string.IsNullOrEmpty(pluginCfgPath) && File.Exists(pluginCfgPath);
-                if (!hadInstallCfg && hadPluginCfg)
-                {
-                    try { CopyFileWithRetry(pluginCfgPath, installCfgPath, false); hadInstallCfg = File.Exists(installCfgPath); } catch { }
-                }
-                else if (hadInstallCfg && hadPluginCfg)
-                {
-                    try
-                    {
-                        if (File.GetLastWriteTimeUtc(pluginCfgPath) > File.GetLastWriteTimeUtc(installCfgPath))
-                        {
-                            CopyFileWithRetry(pluginCfgPath, installCfgPath, true);
-                        }
-                    }
-                    catch { }
-                }
+                bool pluginWins = hadPluginCfg && (!hadInstallCfg ||
+                    File.GetLastWriteTimeUtc(pluginCfgPath) > File.GetLastWriteTimeUtc(installCfgPath));
+                if (pluginWins) SyncConfig(pluginCfgPath, installCfgPath);
 
                 currentStep = "extract-payload";
                 currentStepLabel = InstallerI18n.Tr("解压部署插件与守护文件", "Extract plugin & watcher files");
@@ -2027,9 +2007,9 @@ namespace AgyClaudeStyle.Installer
                 CleanupStaleOldFiles(pluginDir);
                 CleanupStaleRemovedSelfTempFiles();
 
-                if (hadInstallCfg && !string.IsNullOrEmpty(pluginCfgPath) && File.Exists(installCfgPath))
+                if (!pluginWins && hadInstallCfg && !string.IsNullOrEmpty(pluginCfgPath) && File.Exists(installCfgPath))
                 {
-                    try { CopyFileWithRetry(installCfgPath, pluginCfgPath, true); } catch { }
+                    SyncConfig(installCfgPath, pluginCfgPath);
                 }
                 result.PreservedExistingConfig = preservedConfig;
                 result.NativePluginDeployed = !string.IsNullOrEmpty(pluginDir) && File.Exists(Path.Combine(pluginDir, "plugin.json"));
@@ -2578,7 +2558,7 @@ namespace AgyClaudeStyle.Installer
             if (!string.IsNullOrEmpty(pluginDir) && Directory.Exists(pluginDir))
             {
                 report(80, InstallerI18n.TrFormat("正在清理本地插件目录: {0}", "Removing local plugin directory: {0}", pluginDir));
-                try { InstallManifestHelper.UninstallDirPreservingUserAssets(pluginDir, opts.PurgeData, IsReparsePoint, SafeDeleteDirectory); } catch { }
+                InstallManifestHelper.UninstallDirPreservingUserAssets(pluginDir, opts.PurgeData, IsReparsePoint, SafeDeleteDirectory);
             }
 
             report(85, InstallerI18n.TrFormat("正在清理安装目录: {0}", "Removing install directory: {0}", installDir));

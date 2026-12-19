@@ -2,13 +2,14 @@ import Foundation
 
 struct InstallManifestInfo {
     var protectedUserPaths: [String]
+    var activePaths = Set<String>()
     var obsoletePaths: [String]
     var purgeDataFiles: [String]
 }
 
 enum InstallManifestHelper {
     static let defaultProtectedUserPaths: [String] = [
-        "config.json",
+        "config.json", "project-partitions.json",
         "custom.css",
         ".bundle-cache.json",
         ".daemon.pid",
@@ -21,7 +22,7 @@ enum InstallManifestHelper {
     ]
 
     static let userOwnedAssetPaths: [String] = [
-        "custom.css",
+        "config.json", "repo-meta.json", "project-partitions.json", "custom.css",
         "wallpapers/",
         "backups/",
     ]
@@ -33,6 +34,8 @@ enum InstallManifestHelper {
     ]
 
     static func shouldSkipNativeAsset(_ name: String, relPath: String) -> Bool {
+        if relPath == "tools" || relPath == "tools/install-plugin.cjs" { return false }
+        if relPath.hasPrefix("tools/") { return true }
         if skippedNativeNames.contains(name) || name.hasSuffix(".log") || name.hasSuffix(".tmp") {
             return true
         }
@@ -122,6 +125,11 @@ enum InstallManifestHelper {
                 }
             }
         }
+        for file in obj["files"]?.arrayValue ?? [] {
+            if let name = file.objectValue?["path"]?.stringValue {
+                info.activePaths.insert(name.replacingOccurrences(of: "\\", with: "/"))
+            }
+        }
         if let arr = obj["obsoletePaths"]?.arrayValue {
             for val in arr {
                 if let s = val.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -157,6 +165,7 @@ enum InstallManifestHelper {
         var removed = 0
 
         for rel in manifest.obsoletePaths {
+            if manifest.activePaths.contains(where: { $0.caseInsensitiveCompare(rel.replacingOccurrences(of: "\\", with: "/")) == .orderedSame }) { continue }
             guard isSafeManagedRelPath(rel, allowTrailingSlash: false) else { continue }
             guard !isProtectedUserPath(rel, manifestProtectedPaths: manifest.protectedUserPaths) else { continue }
             let candidate = URL(fileURLWithPath: (normRoot as NSString).appendingPathComponent(rel)).standardizedFileURL.path
@@ -205,11 +214,11 @@ enum InstallManifestHelper {
         return true
     }
 
-    static func uninstallDirPreservingUserAssets(_ dir: String, purgeData: Bool, isSymbolicLink: (String) -> Bool) {
-        if !purgeData && hasUserOwnedAssets(in: dir, isSymbolicLink: isSymbolicLink) {
-            removeManagedFilesKeepingUserAssets(in: dir, isSymbolicLink: isSymbolicLink)
+    static func uninstallDirPreservingUserAssets(_ dir: String, purgeData: Bool, isSymbolicLink: (String) -> Bool) throws {
+        if !purgeData {
+            try removeManagedFilesKeepingUserAssets(in: dir, isSymbolicLink: isSymbolicLink)
         } else {
-            try? FileManager.default.removeItem(atPath: dir)
+            try FileManager.default.removeItem(atPath: dir)
         }
     }
 
@@ -230,30 +239,25 @@ enum InstallManifestHelper {
         return false
     }
 
-    static func removeManagedFilesKeepingUserAssets(in targetRoot: String, isSymbolicLink: (String) -> Bool) {
-        guard !targetRoot.isEmpty else { return }
-        walkRemoveKeepingAssets(curDir: targetRoot, relPrefix: "", isSymbolicLink: isSymbolicLink)
-    }
-
-    private static func walkRemoveKeepingAssets(curDir: String, relPrefix: String, isSymbolicLink: (String) -> Bool) {
-        if isSymbolicLink(curDir) { return }
+    static func removeManagedFilesKeepingUserAssets(in targetRoot: String, isSymbolicLink: (String) -> Bool) throws {
         let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: curDir) else { return }
-        for name in names {
-            let rel = relPrefix.isEmpty ? name : "\(relPrefix)/\(name)"
-            if matchesAnyRule(rel.lowercased(), rules: userOwnedAssetPaths) { continue }
-            let full = (curDir as NSString).appendingPathComponent(name)
-            if isSymbolicLink(full) { continue }
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: full, isDirectory: &isDir) else { continue }
-            if isDir.boolValue {
-                walkRemoveKeepingAssets(curDir: full, relPrefix: rel, isSymbolicLink: isSymbolicLink)
-                if let left = try? fm.contentsOfDirectory(atPath: full), left.isEmpty {
-                    try? fm.removeItem(atPath: full)
-                }
-            } else {
-                try? fm.removeItem(atPath: full)
+        let file = (targetRoot as NSString).appendingPathComponent("install-manifest.json")
+        guard !isSymbolicLink(targetRoot), !isSymbolicLink(file) else { throw CocoaError(.fileWriteNoPermission) }
+        if !fm.fileExists(atPath: file) && !fm.fileExists(atPath: (targetRoot as NSString).appendingPathComponent("plugin.json")) { return }
+        let manifest = loadFromDir(targetRoot)
+        guard !manifest.activePaths.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        for rel in manifest.activePaths {
+            guard isSafeManagedRelPath(rel), !isProtectedUserPath(rel, manifestProtectedPaths: manifest.protectedUserPaths) else { continue }
+            var dest = targetRoot
+            for segment in rel.split(separator: "/") {
+                dest = (dest as NSString).appendingPathComponent(String(segment))
+                if isSymbolicLink(dest) { throw CocoaError(.fileWriteNoPermission) }
             }
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: dest, isDirectory: &isDir), !isDir.boolValue else { continue }
+            try fm.removeItem(atPath: dest)
+            pruneEmptyParents(of: dest, stopRoot: targetRoot, isSymbolicLink: isSymbolicLink)
         }
+        try fm.removeItem(atPath: file)
     }
 }

@@ -1385,3 +1385,45 @@ test('Upstream #354 (ff35f59c): stageAndSpawnLinuxUpgrade forwards --target when
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('unchanged Git HEAD retries incomplete file deployment and rejected windows across restarts', async t => {
+  const { executeGitPullHotReload } = await import('../src/daemon/repo-update-coordinator.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-retry-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repoDir = path.join(tmp, 'source'), rootDir = path.join(tmp, 'plugin');
+  fs.mkdirSync(repoDir);
+  fs.mkdirSync(rootDir);
+  fs.writeFileSync(path.join(rootDir, 'cdp.js'), 'previous');
+  fs.writeFileSync(path.join(rootDir, 'retired.js'), 'old');
+  fs.mkdirSync(path.join(repoDir, 'src', 'platform'), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, 'src', 'platform', 'install-manifest.cjs'),
+    "exports.DEFAULT_OBSOLETE_PATHS=['retired.js']");
+  fs.writeFileSync(path.join(repoDir, 'cdp.js'), "exports.SYNC_ROOT_FILES=['cdp.js','payload.js']");
+  let head = 'a'.repeat(40);
+  const git = async args => {
+    if (args[0] === 'pull') { head = 'b'.repeat(40); return 'ok'; }
+    if (args[0] === 'diff') return 'payload.js';
+    assert.equal(args[0], 'rev-parse');
+    return args.includes('--short') ? head.slice(0, 7) : head;
+  };
+  const attempt = fail => executeGitPullHotReload({
+    rootDir, getCdp: () => ({}), log() {}, invokeRebuildBundle() {},
+    getSessions: () => [{ session: {} }, { session: {}, second: true }],
+    invokeApplyToEntry: async e => { if (fail && e.second) throw new Error('window closed'); },
+  }, { repoDir, commit: head.slice(0, 7) }, 'pull', git);
+  const missing = await attempt(false);
+  assert.match(missing.error, /payload.js/);
+  assert.ok(fs.existsSync(path.join(rootDir, 'retired.js')));
+  assert.equal(fs.readFileSync(path.join(rootDir, 'cdp.js'), 'utf8'), 'previous');
+  fs.writeFileSync(path.join(repoDir, 'payload.js'), 'ready');
+  const rejected = await attempt(true);
+  assert.equal(rejected.hotReloaded, false);
+  assert.equal(rejected.hasUpdate, true);
+  assert.match(rejected.error, /window closed/);
+  const recovered = await attempt(false);
+  assert.equal(recovered.updated, true);
+  assert.equal(recovered.hotReloaded, true);
+  assert.ok(!fs.existsSync(path.join(rootDir, 'retired.js')));
+  assert.equal(fs.readFileSync(path.join(rootDir, 'payload.js'), 'utf8'), 'ready');
+  assert.equal((await attempt(false)).updated, false);
+});

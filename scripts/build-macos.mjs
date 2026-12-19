@@ -249,13 +249,16 @@ function buildMacosApp({
     const installManifestPayload = createInstallManifestPayload({
       version,
       installEntries: topEntries,
+    });
+    const pluginManifestPayload = createInstallManifestPayload({
+      version,
       pluginEntries: nativeEntries,
     });
     const payloadEntries = [
       ...topEntries,
       { name: INSTALL_MANIFEST_FILENAME, data: installManifestPayload.buffer },
       ...nativeEntries,
-      { name: `native-plugin/${INSTALL_MANIFEST_FILENAME}`, data: installManifestPayload.buffer },
+      { name: `native-plugin/${INSTALL_MANIFEST_FILENAME}`, data: pluginManifestPayload.buffer },
     ];
 
     for (const entry of payloadEntries) {

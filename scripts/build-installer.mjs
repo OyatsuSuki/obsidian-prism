@@ -220,6 +220,9 @@ function buildInstaller({
     const installManifestPayload = createInstallManifestPayload({
       version: verInfo.version,
       installEntries: topEntries,
+    });
+    const pluginManifestPayload = createInstallManifestPayload({
+      version: verInfo.version,
       pluginEntries: nativeEntries,
     });
 
@@ -227,7 +230,7 @@ function buildInstaller({
       ...topEntries,
       { name: INSTALL_MANIFEST_FILENAME, data: installManifestPayload.buffer },
       ...nativeEntries,
-      { name: `native-plugin/${INSTALL_MANIFEST_FILENAME}`, data: installManifestPayload.buffer },
+      { name: `native-plugin/${INSTALL_MANIFEST_FILENAME}`, data: pluginManifestPayload.buffer },
     ];
 
     const payloadZip = path.join(stageDir, 'payload.zip');

@@ -11,6 +11,7 @@ const {
   USER_OWNED_ASSET_PATHS,
   applyManifestAtomicUpgrade,
   buildInstallManifest,
+  computeBufferSha256,
   isProtectedUserPath,
   isSafeManagedRelPath,
   mergeProtectedUserPaths,
@@ -289,6 +290,31 @@ function collectSafeSubDirIntoStage({
   }
 }
 
+// Keep the deployed inventory in the same rollback boundary as its files.
+// The on-disk inventory describes payload bytes and omits its own digest.
+function stagePluginInventory(entries, manifest) {
+  if (!entries.some(e => e.path === 'plugin.json')) return;
+  const data = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+  const entry = { path: INSTALL_MANIFEST_FILENAME, scope: 'plugin', data };
+  entries.push(entry);
+  manifest.files.push({ path: entry.path, scope: entry.scope, required: true,
+    sha256: computeBufferSha256(data), size: data.length });
+}
+
+function validatePayload(staged, roots, manifest, protectedPaths) {
+  const required = new Set(roots);
+  for (const file of manifest?.files || []) {
+    if (file.scope === 'install') continue;
+    if (file.required === false) required.delete(file.path);
+    else required.add(file.path);
+  }
+  for (const rel of required) {
+    if (!isProtectedUserPath(rel, protectedPaths) && !staged.has(rel)) {
+      throw new Error('Missing required runtime file: ' + rel);
+    }
+  }
+}
+
 function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = null) {
   if (!repoDir || !pluginDir) return 0;
   const repoRoot = path.resolve(repoDir);
@@ -324,6 +350,7 @@ function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = nu
   const repoManifest = readInstallManifestFromDir(repoRoot);
   const protectedPaths = mergeProtectedUserPaths(repoManifest?.protectedUserPaths);
 
+  let incomingObsolete = [];
   let resolvedFiles = null;
   let resolvedSubdirs = null;
   const repoCdpPath = path.join(repoRoot, 'cdp.js');
@@ -334,15 +361,24 @@ function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = nu
       if (isPathWithinRoot(realRepoRoot, realCdp)) {
         clearCdpRequireCache(repoRoot);
         const freshRepoCdp = require(repoCdpPath);
+        const policy = path.join(repoRoot, 'src', 'platform', 'install-manifest.cjs');
+        if (fs.existsSync(policy) && !hasSymlinkSegment(repoRoot, policy)) {
+          incomingObsolete = require(policy).DEFAULT_OBSOLETE_PATHS || [];
+        }
         if (Array.isArray(freshRepoCdp?.SYNC_ROOT_FILES) && freshRepoCdp.SYNC_ROOT_FILES.length > 0) {
-          resolvedFiles = freshRepoCdp.SYNC_ROOT_FILES;
+          resolvedFiles = [...freshRepoCdp.SYNC_ROOT_FILES, ...(freshRepoCdp.RUNTIME_PARTS || [])];
+          if (resolvedFiles.includes('plugin.json') && freshRepoCdp.PLUGIN_VERSION) {
+            resolvedFiles.push('sidecars/daemon/main.mjs', 'sidecars/daemon/sidecar.json');
+          }
         }
         if (Array.isArray(freshRepoCdp?.SYNC_SUBDIRS) && freshRepoCdp.SYNC_SUBDIRS.length > 0) {
           resolvedSubdirs = freshRepoCdp.SYNC_SUBDIRS;
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    if (fs.existsSync(repoCdpPath)) throw err;
+  }
 
   const stagedMap = new Map();
   const files =
@@ -390,12 +426,18 @@ function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = nu
     });
   }
 
+  // Older callers may list paths explicitly excluded by the safe staging walk.
+  const requiredFiles = resolvedFiles || files.filter(rel =>
+    !hasSymlinkSegment(repoRoot, path.join(repoRoot, rel)) && !shouldExcludeSyncRelPath(rel));
+  validatePayload(stagedMap, requiredFiles, repoManifest, protectedPaths);
   const obsoleteList = [
+    ...incomingObsolete,
     ...DEFAULT_OBSOLETE_PATHS,
     ...(Array.isArray(repoManifest?.obsoletePaths) ? repoManifest.obsoletePaths : []),
   ];
   if (stagedMap.size === 0 && obsoleteList.length === 0) return 0;
 
+  stagedMap.delete(INSTALL_MANIFEST_FILENAME);
   const stagedEntries = [...stagedMap.entries()].map(([p, data]) => ({ path: p, scope: 'plugin', data }));
   const txManifest = buildInstallManifest({
     version: repoManifest?.version || '0.0.0',
@@ -403,6 +445,7 @@ function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = nu
     obsoletePaths: obsoleteList,
     extraProtectedPaths: repoManifest?.protectedUserPaths || [],
   });
+  stagePluginInventory(stagedEntries, txManifest);
   const txRes = applyManifestAtomicUpgrade({
     targetDir: pluginRoot,
     stagedFiles: stagedEntries,
@@ -438,25 +481,52 @@ function hasUserOwnedAssetsInDir(targetDir, userAssetPaths = USER_OWNED_ASSET_PA
   return false;
 }
 
-function removeManagedFilesKeepingUserAssets(targetDir, userAssetPaths = USER_OWNED_ASSET_PATHS) {
-  const walk = (curDir, prefix) => {
-    let entries = [];
-    try { entries = fs.readdirSync(curDir, { withFileTypes: true }); } catch { return; }
-    for (const ent of entries) {
-      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
-      if (isProtectedUserPath(rel, userAssetPaths)) continue;
-      const full = path.join(curDir, ent.name);
-      try {
-        const st = fs.lstatSync(full);
-        if (st.isSymbolicLink() || st.isFile()) { clearReadOnlyRegularFile(full); fs.unlinkSync(full); }
-        else if (st.isDirectory()) {
-          walk(full, rel);
-          if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
-        }
-      } catch {}
+function removeManagedFilesKeepingUserAssets(targetDir, hostConfigDir) {
+  const { assertPathChainNoSymlinks, ensureSafeDir, writeFileAtomicSync } = require('../utils/fs-atomic.cjs');
+  const root = path.resolve(targetDir);
+  if (!assertPathChainNoSymlinks(root)) return null;
+  const cfg = path.join(root, 'config.json');
+  let backup = null;
+  if (assertPathChainNoSymlinks(cfg)) {
+    const data = fs.readFileSync(cfg);
+    require('../config/store.cjs').parseConfigJson(data);
+    const backupDir = ensureSafeDir(hostConfigDir || path.join(root, 'backups'));
+    backup = path.join(backupDir, 'obsidian-prism-config.backup.json');
+    assertPathChainNoSymlinks(backup);
+    writeFileAtomicSync(backup, data);
+    if (!fs.readFileSync(backup).equals(data)) throw new Error('Config backup verification failed');
+  }
+  const manifest = readInstallManifestFromDir(root);
+  const protectedPaths = mergeProtectedUserPaths(manifest?.protectedUserPaths);
+  if (!Array.isArray(manifest?.files) && fs.existsSync(path.join(root, INSTALL_MANIFEST_FILENAME))) {
+    throw new Error('Cannot read plugin inventory');
+  }
+  const managed = new Set(DEFAULT_OBSOLETE_PATHS);
+  if (Array.isArray(manifest?.files)) {
+    for (const entry of manifest.files) if (entry?.scope !== 'install') managed.add(entry?.path);
+  } else {
+    const { SYNC_ROOT_FILES } = require('../compiler/part-preprocess.cjs');
+    const { collectManagedSubdirFiles } = require('../utils/sync-manifest.cjs');
+    for (const rel of SYNC_ROOT_FILES) managed.add(rel);
+    for (const dir of DEFAULT_SYNC_SUBDIRS) {
+      for (const rel of collectManagedSubdirFiles(path.resolve(__dirname, '../..'), dir)) managed.add(rel);
     }
-  };
-  walk(path.resolve(targetDir), '');
+  }
+  managed.add(INSTALL_MANIFEST_FILENAME);
+  const parents = new Set();
+  for (const rel of managed) {
+    if (!isSafeManagedRelPath(rel) || isProtectedUserPath(rel, protectedPaths)) continue;
+    const dest = path.join(root, ...rel.split('/'));
+    const st = assertPathChainNoSymlinks(dest);
+    if (!st?.isFile()) continue;
+    clearReadOnlyRegularFile(dest);
+    fs.unlinkSync(dest);
+    for (let dir = path.dirname(dest); dir !== root; dir = path.dirname(dir)) parents.add(dir);
+  }
+  for (const dir of [...parents].sort((a, b) => b.length - a.length)) {
+    if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
+  }
+  return backup;
 }
 
 function syncPluginDirWithManifest({
@@ -514,6 +584,7 @@ function syncPluginDirWithManifest({
     });
   }
 
+  validatePayload(stagedMap, rootFiles, srcManifest, protectedPaths);
   const srcManifestFile = path.join(sourceRoot, INSTALL_MANIFEST_FILENAME);
   if (fs.existsSync(srcManifestFile)) {
     collectSafeFileIntoStage({
@@ -537,6 +608,7 @@ function syncPluginDirWithManifest({
     return { copiedFiles: 0, missingOptional, atomicResult: null };
   }
 
+  stagedMap.delete(INSTALL_MANIFEST_FILENAME);
   const stagedEntries = [...stagedMap.entries()].map(([p, data]) => ({ path: p, scope: 'plugin', data }));
   const txManifest = buildInstallManifest({
     version: srcManifest?.version || '0.0.0',
@@ -544,6 +616,7 @@ function syncPluginDirWithManifest({
     obsoletePaths: obsoleteList,
     extraProtectedPaths: srcManifest?.protectedUserPaths || [],
   });
+  stagePluginInventory(stagedEntries, txManifest);
   const atomicResult = applyManifestAtomicUpgrade({
     targetDir: targetRoot,
     stagedFiles: stagedEntries,

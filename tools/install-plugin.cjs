@@ -12,6 +12,7 @@
  */
 
 const crypto = require("node:crypto");
+const { parseConfigJson } = require("../src/config/store.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -23,7 +24,6 @@ const {
   PLUGIN_VERSION,
   SYNC_ROOT_FILES,
   SYNC_SUBDIRS,
-  readPidFromLockFile,
   isExpectedDaemonProcess,
   ensureAntigravityShortcutsCdpFlag,
   restoreAntigravityShortcutsCdpFlag,
@@ -181,10 +181,8 @@ function resolveAddonsDir(hostConfigDir, explicitAddonsDir = null) {
 
 function isValidConfigJsonContent(raw) {
   try {
-    const clean = String(raw || "").replace(/^\uFEFF/, "").trim();
-    if (!clean) return false;
-    const parsed = JSON.parse(clean);
-    return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+    parseConfigJson(raw);
+    return true;
   } catch {
     return false;
   }
@@ -1407,29 +1405,12 @@ async function terminatePidAndWait(pid, opts = {}) {
 async function stopExistingDaemonInDir(targetDir, opts = {}) {
   if (!targetDir || !fs.existsSync(targetDir)) return null;
   const pidFile = path.join(targetDir, ".daemon.pid");
-  if (!fs.existsSync(pidFile)) return null;
-  let killedPid = null;
-  const aliveFn = typeof opts.isPidAlive === "function" ? opts.isPidAlive : isPidAlive;
-  const checkExpected =
-    typeof opts.isExpectedDaemonProcess === "function"
-      ? opts.isExpectedDaemonProcess
-      : (p) => isExpectedDaemonProcess(p, pidFile);
-  try {
-    const pid = readPidFromLockFile(pidFile);
-    if (pid && aliveFn(pid) && checkExpected(pid)) {
-      try {
-        const res = await terminatePidAndWait(pid, opts);
-        if (res.signaled) {
-          killedPid = pid;
-        }
-      } catch {}
-    }
-  } catch {}
-  try {
-    clearReadOnlyIfRegularFile(pidFile, ".daemon.pid");
-    fs.unlinkSync(pidFile);
-  } catch {}
-  return killedPid;
+  const { stopPidOwner } = require("../src/utils/pid-file.cjs");
+  return stopPidOwner(pidFile, {
+    alive: opts.isPidAlive || isPidAlive,
+    expected: opts.isExpectedDaemonProcess || (pid => isExpectedDaemonProcess(pid, pidFile)),
+    terminate: pid => terminatePidAndWait(pid, opts),
+  });
 }
 
 function sleep(ms) {
@@ -1495,23 +1476,22 @@ async function installPlugin(opts = {}) {
   let cleanedLegacyPluginDir = false;
   const legacyDir = opts.cleanLegacySibling !== false ? getLegacyTempPluginDir(targetDir) : null;
   if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
-    try {
-      const legacyStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
-      if (legacyStat && legacyStat.isDirectory()) {
-        await stopExistingDaemonInDir(legacyDir, opts.daemonStopOpts);
-        const legacyCfg = path.join(legacyDir, "config.json");
-        const newCfg = path.join(targetDir, "config.json");
-        const legacyCfgStat = assertNotSymbolicLink(legacyCfg, "legacy config.json");
-        if (legacyCfgStat && legacyCfgStat.isFile() && !fs.existsSync(newCfg)) {
-          try {
-            const legacyContent = fs.readFileSync(legacyCfg, "utf8");
-            atomicWriteFileSync(newCfg, legacyContent, { encoding: "utf8", mode: 0o600 });
-          } catch {}
-        }
-        fs.rmSync(legacyDir, { recursive: true, force: true });
-        cleanedLegacyPluginDir = !fs.existsSync(legacyDir);
+    const legacyStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
+    if (legacyStat?.isDirectory()) {
+      await stopExistingDaemonInDir(legacyDir, opts.daemonStopOpts);
+      const legacyCfg = path.join(legacyDir, "config.json");
+      const newCfg = path.join(targetDir, "config.json");
+      if (assertNotSymbolicLink(legacyCfg, "legacy config.json")?.isFile()) {
+        const data = fs.readFileSync(legacyCfg);
+        if (!assertNotSymbolicLink(newCfg, "config.json")) fs.copyFileSync(legacyCfg, newCfg, fs.constants.COPYFILE_EXCL);
+        // Leave divergent settings and any additional user data in the original directory.
+        if (fs.readFileSync(newCfg).equals(data) && fs.readdirSync(legacyDir).length === 1) fs.unlinkSync(legacyCfg);
       }
-    } catch {}
+      if (!fs.readdirSync(legacyDir).length) {
+        fs.rmdirSync(legacyDir);
+        cleanedLegacyPluginDir = true;
+      }
+    }
   }
 
   const stoppedOldPid = await stopExistingDaemonInDir(targetDir, opts.daemonStopOpts);
@@ -1547,14 +1527,12 @@ async function installPlugin(opts = {}) {
     const backupCfgPath = hostConfigDir ? path.join(hostConfigDir, "obsidian-prism-config.backup.json") : null;
     const backupStat = backupCfgPath ? assertNotSymbolicLink(backupCfgPath, "backup config.json") : null;
     if (backupStat && backupStat.isFile()) {
-      try {
-        const backupRaw = fs.readFileSync(backupCfgPath, "utf8");
-        if (isValidConfigJsonContent(backupRaw)) {
-          atomicWriteFileSync(targetCfg, backupRaw, { encoding: "utf8", mode: 0o600 });
-          preservedConfig = true;
-          restoredFromBackup = true;
-        }
-      } catch {}
+      const backupRaw = fs.readFileSync(backupCfgPath, "utf8");
+      if (isValidConfigJsonContent(backupRaw)) {
+        atomicWriteFileSync(targetCfg, backupRaw, { encoding: "utf8", mode: 0o600 });
+        preservedConfig = true;
+        restoredFromBackup = true;
+      }
     }
     if (!fs.existsSync(targetCfg)) {
       const srcLocalCfg = path.join(sourceDir, "config.json");
@@ -1580,7 +1558,7 @@ async function installPlugin(opts = {}) {
   if (!opts.targetDir && fs.existsSync(targetCfg)) {
     try {
       assertNotSymbolicLink(targetCfg, "target config.json");
-      const parsedCfg = JSON.parse(fs.readFileSync(targetCfg, "utf8"));
+      const parsedCfg = parseConfigJson(fs.readFileSync(targetCfg, "utf8"));
       if (parsedCfg && typeof parsedCfg === "object" && parsedCfg.thoughtTranslate === undefined) {
         const prismThoughtCfg = path.join(os.homedir(), ".gemini", "config", "obsidian-prism-thought.json");
         if (fs.existsSync(prismThoughtCfg)) {
@@ -1909,34 +1887,15 @@ async function uninstallPlugin(opts = {}) {
   }
 
   const hostConfigDir = resolveHostGeminiConfigDir(opts.targetDir ? targetDir : null, opts.hostConfigDir || null);
-  let backedUpConfig = null;
-  if (!purgeData && hostConfigDir) {
-    const targetCfg = path.join(targetDir, "config.json");
-    try {
-      const cfgStat = assertNotSymbolicLink(targetCfg, "config.json");
-      if (cfgStat && cfgStat.isFile()) {
-        const rawCfg = fs.readFileSync(targetCfg, "utf8");
-        if (isValidConfigJsonContent(rawCfg)) {
-          const backupCfgPath = path.join(hostConfigDir, "obsidian-prism-config.backup.json");
-          atomicWriteFileSync(backupCfgPath, rawCfg, { encoding: "utf8", mode: 0o600 });
-          backedUpConfig = backupCfgPath;
-        }
-      }
-    } catch {}
-  }
-
+  const backedUpConfig = purgeData ? null : repoSync.removeManagedFilesKeepingUserAssets(targetDir, hostConfigDir);
   syncHostPluginRegistry(hostConfigDir, false);
-
-  if (fs.existsSync(targetDir) && assertNotSymbolicLink(targetDir, "target directory")) {
-    if (!purgeData && repoSync.hasUserOwnedAssetsInDir(targetDir)) repoSync.removeManagedFilesKeepingUserAssets(targetDir);
-    else fs.rmSync(targetDir, { recursive: true, force: true });
+  if (purgeData && assertNotSymbolicLink(targetDir, "target directory")) {
+    fs.rmSync(targetDir, { recursive: true, force: true });
   }
   let cleanedLegacyPluginDir = false;
-  if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
-    try {
-      const legStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
-      if (legStat && legStat.isDirectory()) { fs.rmSync(legacyDir, { recursive: true, force: true }); cleanedLegacyPluginDir = !fs.existsSync(legacyDir); }
-    } catch {}
+  if (purgeData && legacyDir && !isProtectedUserDataPath(legacyDir) && assertNotSymbolicLink(legacyDir, "legacy plugin directory")?.isDirectory()) {
+    fs.rmSync(legacyDir, { recursive: true, force: true });
+    cleanedLegacyPluginDir = true;
   }
   const purgedPaths = [];
   if (purgeData) {

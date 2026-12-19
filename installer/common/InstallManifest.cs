@@ -12,6 +12,7 @@ namespace AgyClaudeStyle.Installer
         public int SchemaVersion = 2;
         public int LayoutVersion = 2;
         public List<string> ProtectedUserPaths = new List<string>();
+        public HashSet<string> ActivePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public List<string> ObsoletePaths = new List<string>();
         public List<string> PurgeDataFiles = new List<string>();
     }
@@ -20,7 +21,7 @@ namespace AgyClaudeStyle.Installer
     {
         public static readonly string[] DefaultProtectedUserPaths = new string[]
         {
-            "config.json",
+            "config.json", "project-partitions.json",
             "custom.css",
             ".bundle-cache.json",
             ".daemon.pid",
@@ -34,7 +35,7 @@ namespace AgyClaudeStyle.Installer
 
         public static readonly string[] UserOwnedAssetPaths = new string[]
         {
-            "custom.css",
+            "config.json", "repo-meta.json", "project-partitions.json", "custom.css",
             "wallpapers/",
             "backups/",
         };
@@ -139,6 +140,17 @@ namespace AgyClaudeStyle.Installer
                 Dictionary<string, object> obj = MiniJson.ParseObject(clean);
                 if (obj == null) return info;
                 AppendStringList(obj, "protectedUserPaths", info.ProtectedUserPaths, true);
+                object files;
+                if (obj.TryGetValue("files", out files) && files is List<object>)
+                {
+                    foreach (object row in (List<object>)files)
+                    {
+                        Dictionary<string, object> file = row as Dictionary<string, object>;
+                        object name;
+                        if (file != null && file.TryGetValue("path", out name) && name is string)
+                            info.ActivePaths.Add(((string)name).Replace('\\', '/'));
+                    }
+                }
                 AppendStringList(obj, "obsoletePaths", info.ObsoletePaths, false);
                 AppendStringList(obj, "purgeDataFiles", info.PurgeDataFiles, false);
             }
@@ -204,6 +216,7 @@ namespace AgyClaudeStyle.Installer
             for (int i = 0; i < manifest.ObsoletePaths.Count; i++)
             {
                 string rel = manifest.ObsoletePaths[i];
+                if (manifest.ActivePaths.Contains(rel.Replace('\\', '/'))) continue;
                 if (!IsSafeManagedRelPath(rel, false)) continue;
                 if (IsProtectedUserPath(rel, manifest.ProtectedUserPaths)) continue;
 
@@ -321,7 +334,7 @@ namespace AgyClaudeStyle.Installer
             Func<string, bool> isReparsePoint,
             Action<string> safeDeleteDir)
         {
-            if (!purgeData && HasUserOwnedAssets(dir, isReparsePoint))
+            if (!purgeData)
             {
                 RemoveManagedFilesKeepingUserAssets(dir, isReparsePoint);
             }
@@ -355,47 +368,26 @@ namespace AgyClaudeStyle.Installer
         public static void RemoveManagedFilesKeepingUserAssets(string targetRoot, Func<string, bool> isReparsePoint)
         {
             if (string.IsNullOrEmpty(targetRoot) || !Directory.Exists(targetRoot)) return;
-            WalkRemoveKeepingAssets(targetRoot, "", isReparsePoint);
-        }
-
-        private static void WalkRemoveKeepingAssets(string curDir, string relPrefix, Func<string, bool> isReparsePoint)
-        {
-            if (isReparsePoint != null && isReparsePoint(curDir)) return;
-            try
+            string file = Path.Combine(targetRoot, "install-manifest.json");
+            if (isReparsePoint(targetRoot) || isReparsePoint(file)) throw new IOException("Unsafe plugin path");
+            if (!File.Exists(file) && !File.Exists(Path.Combine(targetRoot, "plugin.json"))) return;
+            InstallManifestInfo manifest = ParseJson(File.ReadAllText(file, Encoding.UTF8));
+            if (manifest.ActivePaths.Count == 0) throw new IOException("Missing managed plugin inventory");
+            foreach (string rel in manifest.ActivePaths)
             {
-                string[] files = Directory.GetFiles(curDir);
-                for (int i = 0; i < files.Length; i++)
+                if (!IsSafeManagedRelPath(rel, false) || IsProtectedUserPath(rel, manifest.ProtectedUserPaths)) continue;
+                string dest = targetRoot;
+                foreach (string segment in rel.Split('/'))
                 {
-                    string name = Path.GetFileName(files[i]);
-                    string rel = string.IsNullOrEmpty(relPrefix) ? name : relPrefix + "/" + name;
-                    if (MatchesAnyRule(rel.ToLowerInvariant(), UserOwnedAssetPaths)) continue;
-                    if (isReparsePoint != null && isReparsePoint(files[i])) continue;
-                    try
-                    {
-                        CdpHelper.ClearReadOnlyAndHiddenAttributes(files[i]);
-                        File.Delete(files[i]);
-                    }
-                    catch { }
+                    dest = Path.Combine(dest, segment);
+                    if (isReparsePoint(dest)) throw new IOException("Unsafe plugin path: " + dest);
                 }
-                string[] dirs = Directory.GetDirectories(curDir);
-                for (int i = 0; i < dirs.Length; i++)
-                {
-                    string name = Path.GetFileName(dirs[i]);
-                    string rel = string.IsNullOrEmpty(relPrefix) ? name : relPrefix + "/" + name;
-                    if (MatchesAnyRule(rel.ToLowerInvariant(), UserOwnedAssetPaths)) continue;
-                    if (isReparsePoint != null && isReparsePoint(dirs[i])) continue;
-                    WalkRemoveKeepingAssets(dirs[i], rel, isReparsePoint);
-                    try
-                    {
-                        if (Directory.GetFileSystemEntries(dirs[i]).Length == 0)
-                        {
-                            Directory.Delete(dirs[i], false);
-                        }
-                    }
-                    catch { }
-                }
+                if (!File.Exists(dest)) continue;
+                CdpHelper.ClearReadOnlyAndHiddenAttributes(dest);
+                if (!DeleteFileWithRetry(dest)) throw new IOException("Cannot remove " + dest);
+                TryPruneEmptyParentDirs(dest, targetRoot, isReparsePoint);
             }
-            catch { }
+            File.Delete(file);
         }
     }
 }

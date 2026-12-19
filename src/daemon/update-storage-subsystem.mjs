@@ -1,3 +1,4 @@
+import { clearBrainScanCache } from '../../sidecars/daemon/brain-archive.mjs';
 // Obsidian Prism 更新与存储守卫子系统（UpdateStorageSubsystem：封装更新检查、Git 热更、存储体检弹窗、退出归档、GoMemLimit、Addons 与卸载，无原型 Mixin）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -257,6 +258,7 @@ export class UpdateStorageSubsystem {
   }
 
   invalidateStorageHealthCache() {
+    clearBrainScanCache();
     this._storageHealthCache = null;
     this._storageHealthAt = 0;
   }
@@ -465,7 +467,6 @@ export class UpdateStorageSubsystem {
       this._restartTimer = null;
       Promise.resolve()
         .then(() => stopFn())
-        .catch(() => {})
         .then(() => {
           let exitCode = 0;
           try {
@@ -484,6 +485,9 @@ export class UpdateStorageSubsystem {
             this.log(`[!] Failed to spawn replacement daemon process: ${err?.message || err}`);
           }
           exitFn(exitCode);
+        }).catch(err => {
+          this._restartScheduled = false;
+          this.log('[!] Daemon handoff aborted: ' + err.message);
         });
     }, waitMs);
     this._restartTimer = timer;
@@ -597,6 +601,7 @@ export class UpdateStorageSubsystem {
   }
 
   startTimers() {
+    if (!this.isRunning() || this._updateIntervalTimer || this._storageGuardIntervalTimer) return;
     if (this._enableAutoUpdateTimer) {
       this._updateInitialTimer = setTimeout(() => {
         this._updateInitialTimer = null;

@@ -1205,7 +1205,8 @@ test('tools/install-plugin.cjs default uninstall backs up & restores config.json
     const un1 = await installTool.uninstallPlugin({ targetDir, hostConfigDir, telemetryDir, noCdp: true, syncShortcuts: false, purgeData: false });
     assert.equal(un1.ok, true);
     assert.equal(un1.purgeData, false);
-    assert.equal(fs.existsSync(targetDir), false);
+    assert.equal(fs.existsSync(cfgPath), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'plugin.json')), false);
     const backupPath = path.join(hostConfigDir, 'obsidian-prism-config.backup.json');
     assert.equal(fs.existsSync(backupPath), true);
     assert.equal(JSON.parse(fs.readFileSync(backupPath, 'utf8')).palette, 'warm');
@@ -1213,6 +1214,7 @@ test('tools/install-plugin.cjs default uninstall backs up & restores config.json
       assert.equal(fs.existsSync(keep), true);
     }
 
+    fs.unlinkSync(cfgPath); // Exercise explicit backup recovery after the user removes the preserved copy.
     const installRes2 = await installTool.installPlugin({ sourceDir: ROOT, targetDir, hostConfigDir, startDaemon: false, syncShortcuts: false });
     assert.equal(installRes2.restoredFromBackup, true);
     assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).palette, 'warm');
@@ -1389,16 +1391,23 @@ test('PrismDaemon executeRepoAction uninstall enforces confirm:true, symlink che
     const redlineDir = path.join(fakeHome, 'conversations_archive');
     fs.mkdirSync(fakePlugin, { recursive: true });
     fs.mkdirSync(redlineDir, { recursive: true });
-    fs.writeFileSync(path.join(fakePlugin, 'dummy.txt'), 'bye', 'utf8');
+    const keep = ['config.json', 'dummy.txt', 'custom.css', 'wallpapers/bg', 'backups/data', 'repo-meta.json', 'project-partitions.json'];
+    for (const rel of keep) {
+      fs.mkdirSync(path.dirname(path.join(fakePlugin, rel)), { recursive: true });
+      fs.writeFileSync(path.join(fakePlugin, rel), '{}');
+    }
+    fs.writeFileSync(path.join(fakePlugin, 'plugin.json'), '{}');
     fs.writeFileSync(path.join(redlineDir, 'keep.txt'), 'safe', 'utf8');
     const fakeCfg = path.join(fakeCfgDir, 'config.json');
     fs.writeFileSync(fakeCfg, JSON.stringify({ plugins: { 'obsidian-prism': true, other: true }, sidecars: { 'obsidian-prism/daemon': true } }), 'utf8');
 
     const runRes = await runUninstallFromEnv({ AG_PRISM_UNINSTALL_TARGET: fakePlugin, AG_PRISM_PURGE_DATA: '0' }, { homeDir: fakeHome, configDir: fakeCfgDir });
     assert.equal(runRes.ok, true);
-    assert.equal(runRes.removedTarget, true);
+    assert.equal(runRes.removedTarget, false);
+    assert.equal(fs.readFileSync(runRes.backedUpConfig, 'utf8'), '{}');
     assert.equal(runRes.updatedConfig, true);
-    assert.equal(fs.existsSync(fakePlugin), false);
+    assert.equal(fs.existsSync(path.join(fakePlugin, 'plugin.json')), false);
+    for (const rel of keep) assert.equal(fs.readFileSync(path.join(fakePlugin, rel), 'utf8'), '{}');
     const updatedCfg = JSON.parse(fs.readFileSync(fakeCfg, 'utf8'));
     assert.equal(updatedCfg.plugins['obsidian-prism'], undefined);
     assert.equal(updatedCfg.plugins.other, true);
@@ -1779,4 +1788,88 @@ test('Upstream #417: buildStorageScanReport spares subagents of running, exclude
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('restore preflights the entire SQLite and brain group and can retry without SHM', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'restore-group-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const archiveDir = path.join(dir, 'archives'), convDir = path.join(dir, 'conversations');
+  const batch = path.join(archiveDir, 'batch-20260402');
+  fs.mkdirSync(batch, { recursive: true });
+  const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', db = id + '.db', wal = db + '-wal';
+  const manifest = path.join(batch, 'manifest.json');
+  const declare = (files, brainArchived = false) => fs.writeFileSync(manifest,
+    JSON.stringify({ schema: 1, status: 'completed', items: [{ id, files, brainArchived }] }));
+  const restore = () => arch.restoreArchiveBatch({ archiveDir, convDir, checkRunning: () => false });
+  fs.writeFileSync(path.join(batch, wal), 'pending');
+  assert.equal(restore().ok, false);
+  declare([db, wal]);
+  assert.equal(restore().ok, false);
+  fs.unlinkSync(path.join(batch, wal));
+  fs.writeFileSync(path.join(batch, db), 'database');
+  assert.equal(restore().ok, false);
+  for (const files of [[db, db], [db, 'b' + wal.slice(1)], [wal]]) {
+    declare(files);
+    assert.equal(restore().ok, false);
+  }
+  fs.writeFileSync(path.join(batch, wal), 'pending');
+  declare([db, wal, db + '-shm'], true);
+  assert.equal(restore().ok, false);
+  assert.deepEqual(fs.readdirSync(convDir), []);
+  fs.mkdirSync(path.join(batch, 'brain', id), { recursive: true });
+  const orig = fs.renameSync, unlink = fs.unlinkSync;
+  try {
+    fs.renameSync = (a, b) => {
+      if (a === path.join(batch, wal)) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+      orig(a, b);
+    };
+    fs.unlinkSync = p => {
+      if (p === path.join(batch, wal)) throw new Error('busy');
+      unlink(p);
+    };
+    assert.equal(restore().ok, false);
+    assert.deepEqual(fs.readdirSync(convDir), []);
+  } finally { fs.renameSync = orig; fs.unlinkSync = unlink; }
+  assert.equal(restore().restoredBrainCount, 1);
+  assert.equal(fs.readFileSync(path.join(convDir, wal), 'utf8'), 'pending');
+  assert.equal(restore().skipped[0].reason, 'already-restored');
+});
+
+test('brain EXDEV verification uses injected filesystem at full depth and noCache bypasses missing directories', async t => {
+  const { safeMoveBrainDirSync, scanBrainStorageAsync } = await import('../sidecars/daemon/brain-archive.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-move-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const src = path.join(dir, 'src'), dst = path.join(dir, 'dst');
+  assert.notEqual(await scanBrainStorageAsync(src, { noCache: true }), await scanBrainStorageAsync(src));
+  const leaf = '1/2/3/4/5/6/7';
+  fs.mkdirSync(path.join(src, leaf), { recursive: true });
+  fs.writeFileSync(path.join(src, leaf, 'note'), 'deep');
+  let copies = 0;
+  const fsImpl = { ...fs, renameSync(a, b) {
+    if (a === src && b === dst) throw Object.assign(new Error(), { code: 'EXDEV' });
+    fs.renameSync(a, b);
+  }, copyFileSync(...args) { copies++; fs.copyFileSync(...args); } };
+  safeMoveBrainDirSync(src, dst, { fsImpl });
+  assert.equal(copies, 1);
+  assert.equal(fs.readFileSync(path.join(dst, leaf, 'note'), 'utf8'), 'deep');
+});
+
+test('keep-data fallback aborts before deleting managed files when the config backup fails', async t => {
+  const { runUninstallFromEnv } = await import('../src/daemon/uninstall-runner.mjs');
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-uninstall-'));
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const configDir = path.join(homeDir, '.gemini', 'config');
+  const target = path.join(configDir, 'plugins', 'obsidian-prism');
+  fs.mkdirSync(target, { recursive: true });
+  const backup = path.join(configDir, 'obsidian-prism-config.backup.json');
+  fs.mkdirSync(backup);
+  for (const name of ['config.json', 'plugin.json', 'personal.md']) fs.writeFileSync(path.join(target, name), '{}');
+  const run = () => runUninstallFromEnv({ AG_PRISM_UNINSTALL_TARGET: target, AG_PRISM_PURGE_DATA: '0' }, { homeDir });
+  await assert.rejects(run());
+  assert.ok(fs.existsSync(path.join(target, 'plugin.json')));
+  fs.rmdirSync(backup);
+  await run();
+  assert.ok(!fs.existsSync(path.join(target, 'plugin.json')));
+  assert.equal(fs.readFileSync(backup, 'utf8'), '{}');
+  assert.equal(fs.readFileSync(path.join(target, 'personal.md'), 'utf8'), '{}');
 });

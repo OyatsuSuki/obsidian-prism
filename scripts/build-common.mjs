@@ -216,38 +216,30 @@ function collectOptionalOmniTopEntries() {
 
 function collectNativePluginEntries(activeConfigFile) {
   const entries = [];
-  const seen = new Set();
+  const seen = new Map();
   const pushEntry = (zipRel, fileBuf) => {
     const normalized = zipRel.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (seen.has(normalized)) return;
-    seen.add(normalized);
+    const previous = seen.get(normalized);
+    if (previous) {
+      if (!previous.equals(fileBuf)) throw new Error('Conflicting native payload: ' + normalized);
+      return;
+    }
+    seen.set(normalized, fileBuf);
     entries.push({ name: normalized, data: fileBuf });
   };
 
   for (const rel of cdp.SYNC_ROOT_FILES || []) {
     const abs = path.join(ROOT_DIR, ...String(rel).split('/'));
-    try {
-      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-        pushEntry(`native-plugin/${rel}`, fs.readFileSync(abs));
-      }
-    } catch {}
+    if (!fs.lstatSync(abs).isFile()) throw new Error('Invalid runtime file: ' + rel);
+    pushEntry(`native-plugin/${rel}`, fs.readFileSync(abs));
   }
 
-  if (activeConfigFile && fs.existsSync(activeConfigFile)) {
-    try {
-      pushEntry('native-plugin/config.json', fs.readFileSync(activeConfigFile));
-    } catch {}
-  }
+  if (activeConfigFile) pushEntry('native-plugin/config.json', fs.readFileSync(activeConfigFile));
 
   const walkSubDir = (subRel) => {
     const absDir = path.join(ROOT_DIR, subRel);
     if (!fs.existsSync(absDir)) return;
-    let dirents = [];
-    try {
-      dirents = fs.readdirSync(absDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const dirents = fs.readdirSync(absDir, { withFileTypes: true });
     for (const dirent of dirents) {
       const name = dirent.name;
       const nextRel = `${subRel}/${name}`;
@@ -258,19 +250,15 @@ function collectNativePluginEntries(activeConfigFile) {
       if (dirent.isDirectory()) {
         walkSubDir(nextRel);
       } else if (dirent.isFile()) {
-        try {
-          pushEntry(`native-plugin/${nextRel}`, fs.readFileSync(nextAbs));
-        } catch {}
+        pushEntry(`native-plugin/${nextRel}`, fs.readFileSync(nextAbs));
       }
     }
   };
 
-  walkSubDir('assets');
-  walkSubDir('src');
-  walkSubDir('vendor');
+  // The native daemon is mandatory, even for older sync lists.
   walkSubDir('sidecars');
-  for (const sub of Array.isArray(cdp.SYNC_SUBDIRS) ? cdp.SYNC_SUBDIRS : []) {
-    walkSubDir(sub);
+  for (const sub of cdp.SYNC_SUBDIRS) {
+    if (sub !== 'sidecars') walkSubDir(sub);
   }
   return entries;
 }
@@ -282,6 +270,7 @@ function createInstallManifestPayload({
   obsoletePaths = [],
   extraProtectedPaths = [],
 } = {}) {
+  if (installEntries.length && pluginEntries.length) throw new Error('Build one manifest per destination root');
   const manifestEntries = [];
   for (const item of installEntries) {
     if (!item || !item.name) continue;
@@ -299,6 +288,7 @@ function createInstallManifestPayload({
   const manifest = buildInstallManifest({
     version,
     entries: manifestEntries,
+    rootScope: installEntries.length ? 'install' : 'plugin',
     obsoletePaths,
     extraProtectedPaths,
   });

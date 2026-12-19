@@ -4,13 +4,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {
-  PID_FILE,
   REMOVE_EXPRESSION,
   redactSensitiveUrl,
   readPort,
   listPages,
   CdpSession,
-  readPidFromLockFile,
   isExpectedDaemonProcess,
 } = require('./cdp');
 
@@ -310,36 +308,18 @@ async function terminatePidAndWait(pid, opts = {}) {
 }
 
 async function stopPidFile(filePath, label, opts = {}) {
-  let stoppedPid = null;
-  try {
-    if (!fs.existsSync(filePath)) return null;
-    const pid = readPidFromLockFile(filePath);
-    const checkExpected =
-      typeof opts.isExpectedDaemonProcess === 'function'
-        ? opts.isExpectedDaemonProcess
-        : (p) => isExpectedDaemonProcess(p, filePath);
-    if (pid && checkExpected(pid)) {
-      try {
-        const res = await terminatePidAndWait(pid, opts);
-        if (res.signaled) {
-          stoppedPid = pid;
-          console.log(`[✓] 已停止${label} (PID ${pid})`);
-        } else {
-          console.log(`[i] ${label}未在运行`);
-        }
-      } catch {
-        console.log(`[i] ${label}未在运行`);
-      }
-    }
-    try {
-      fs.unlinkSync(filePath);
-    } catch {}
-  } catch {}
-  return stoppedPid;
+  const { stopPidOwner } = require('./src/utils/pid-file.cjs');
+  const stopped = await stopPidOwner(filePath, {
+    alive: opts.isPidAlive || isPidAlive,
+    expected: opts.isExpectedDaemonProcess || (pid => isExpectedDaemonProcess(pid, filePath)),
+    terminate: pid => terminatePidAndWait(pid, opts),
+  });
+  if (stopped) console.log(`[✓] 已停止${label} (PID ${stopped})`);
+  return stopped;
 }
 
 async function stopWatcher(opts = {}) {
-  const watchPidFile = opts.watchPidFile || PID_FILE;
+  const watchPidFile = opts.watchPidFile || path.join(__dirname, '.inject.pid');
   const daemonPidFile = opts.daemonPidFile || path.join(__dirname, '.daemon.pid');
   const stoppedWatchPid = await stopPidFile(watchPidFile, '守护进程', opts);
   const stoppedDaemonPid = await stopPidFile(daemonPidFile, 'Sidecar 守护进程', opts);
@@ -349,25 +329,29 @@ async function stopWatcher(opts = {}) {
 async function main(argv = process.argv.slice(2), opts = {}) {
   const cli = parseCliArgs(argv);
   await stopWatcher(opts);
-  const port = opts.noCdp ? null : readPort();
+  const failures = [];
+  const port = opts.noCdp ? null : (opts.readPort || readPort)();
   if (!port) {
     console.log('[i] Antigravity 未运行，无需清理窗口');
   } else {
     let pages = null;
     try {
-      pages = await listPages(port);
+      pages = await (opts.listPages || listPages)(port);
     } catch {
       console.log(`[i] 端口 ${port} 无响应，无需清理窗口`);
     }
     if (Array.isArray(pages)) {
       for (const page of pages) {
-        const session = await CdpSession.connect(page.webSocketDebuggerUrl);
+        let session;
         try {
+          session = await (opts.CdpSession || CdpSession).connect(page.webSocketDebuggerUrl);
           const res = await session.evaluate(REMOVE_EXPRESSION);
           const safeTitle = redactSensitiveUrl(page.title || page.url || '');
           console.log(`[✓] 已恢复原生界面: ${safeTitle} (清理节点 ${res?.removed ?? 0})`);
+        } catch (error) {
+          failures.push(error);
         } finally {
-          session.close();
+          try { session?.close(); } catch (error) { failures.push(error); }
         }
       }
     }
@@ -377,6 +361,7 @@ async function main(argv = process.argv.slice(2), opts = {}) {
     const purged = purgeUserPluginData(opts);
     console.log(`[✓] 已彻底清理用户插件配置与缓存 (${purged.length} 项)`);
   }
+  if (failures.length) throw new AggregateError(failures, failures.length + ' window cleanup(s) failed');
 }
 
 if (require.main === module) {

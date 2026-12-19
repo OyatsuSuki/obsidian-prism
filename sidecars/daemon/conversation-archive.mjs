@@ -77,7 +77,6 @@ import {
   scanBrainStorageAsync,
   archiveBrainForItems,
   restoreBrainForItem,
-  hasBrainRestoreConflictSync,
 } from './brain-archive.mjs';
 export {
   ARCHIVE_LOCK_TTL_MS,
@@ -212,7 +211,16 @@ function safeMoveFileSync(src, dst, { trustedParentDirs = false } = {}) {
           throw new Error(`Cross-device copy verification failed for ${path.basename(src)}`);
         }
         fs.renameSync(tmp, dst);
-        fs.unlinkSync(src);
+        try {
+          fs.unlinkSync(src);
+        } catch (unlinkError) {
+          // Source is still authoritative. Undo publication, or report both paths.
+          try { fs.unlinkSync(dst); }
+          catch (cleanupError) {
+            unlinkError.publishedCopy = { file: path.basename(dst), stuckAt: dst, expectedAt: src, error: cleanupError.message };
+          }
+          throw unlinkError;
+        }
       } catch (copyErr) {
         try { fs.unlinkSync(tmp); } catch {}
         throw copyErr;
@@ -836,8 +844,9 @@ function rollbackMovedFilesSync({
   partialSplits,
   itemId,
   originalError,
+  publishedCopy,
 }) {
-  const rollbackErrors = [];
+  const rollbackErrors = publishedCopy ? [publishedCopy] : [];
   for (const fileName of [...fileNames].reverse()) {
     const stuckAt = path.join(fromDir, fileName);
     const expectedAt = path.join(toDir, fileName);
@@ -1011,6 +1020,10 @@ export function archiveConversations({
         continue;
       }
       if (liveFiles.length === 0) continue;
+      if (liveFiles[0].name !== item.id + '.db') {
+        failedItems.push({ id: item.id, error: 'Missing primary database' });
+        continue;
+      }
 
       const movedFiles = [];
       let itemFailed = null;
@@ -1029,6 +1042,7 @@ export function archiveConversations({
             partialSplits,
             itemId: item.id,
             originalError: itemFailed,
+            publishedCopy: err.publishedCopy,
           });
           break;
         }
@@ -1195,6 +1209,41 @@ export async function listArchiveBatchesAsync(archiveDir = getDefaultArchiveDir(
   return batches;
 }
 
+function preflightRestore(item, batchDir, convDir, brainDir) {
+  const { id, files } = item;
+  if (typeof id !== 'string' || !GUID_RE.test(id) || !Array.isArray(files)) throw new Error('Invalid archive item');
+  const names = new Map();
+  for (const name of files) {
+    const match = typeof name === 'string' && DB_FILE_RE.exec(name);
+    const suffix = (match?.[2] || 'db').toLowerCase();
+    if (!match || match[1] !== id || names.has(suffix)) throw new Error('Invalid SQLite file group');
+    names.set(suffix, name);
+  }
+  if (!names.has('db')) throw new Error('Missing primary database');
+  const sources = [], destinations = [];
+  const required = [];
+  for (const suffix of ['db', 'wal', 'shm']) {
+    const name = names.get(suffix) || id + '.db-' + suffix;
+    // SQLite can regenerate SHM from the database and WAL.
+    if (names.has(suffix) && suffix !== 'shm') required.push(name);
+    for (const [dir, found] of [[batchDir, sources], [convDir, destinations]]) {
+      const st = statCheckedFileSync(path.join(dir, name), 'SQLite file', true);
+      if (st && !st.isFile()) throw new Error('Invalid SQLite file');
+      if (st) found.push(name);
+    }
+  }
+  const src = brainDir && assertPathChainNoSymlinks(path.join(batchDir, 'brain', id.toLowerCase()), 'archived brain');
+  const dst = brainDir && assertPathChainNoSymlinks(path.join(brainDir, id.toLowerCase()), 'restored brain');
+  if ((src && !src.isDirectory()) || (dst && !dst.isDirectory())) throw new Error('Invalid brain directory');
+  const needsBrain = brainDir && item.brainArchived;
+  if (!sources.length && !src && required.every(name => destinations.includes(name)) && (!needsBrain || dst)) {
+    return { skip: 'already-restored' };
+  }
+  if (required.some(name => !sources.includes(name)) || (needsBrain && !src)) throw new Error('Incomplete archive');
+  if (destinations.length || (src && dst)) return { skip: 'destination-exists' };
+  return { sources, restoreBrain: Boolean(src) };
+}
+
 export function restoreArchiveBatch({
   convDir = getDefaultConversationsDir(),
   archiveDir = getDefaultArchiveDir(),
@@ -1269,66 +1318,33 @@ export function restoreArchiveBatch({
         failed.push({ id: item.id, error: 'LANGUAGE_SERVER_STARTED_MID_RESTORE' });
         break;
       }
-      const files = (Array.isArray(item.files) ? item.files : []).filter((fn) => typeof fn === 'string' && DB_FILE_RE.test(fn));
-      if (files.length === 0) continue;
-      const dbConflict = files.some((fn) => fs.existsSync(path.join(safeConvDir, fn)));
-      const brainConflict =
-        includeBrain !== false &&
-        hasBrainRestoreConflictSync({ id: item.id, batchDir: chosen.batchDir, brainDir: resolvedBrainDir });
-      if (dbConflict || brainConflict) {
-        skipped.push({ id: item.id, reason: 'destination-exists', conflict: true });
-        continue;
-      }
       const doneFiles = [];
-      let errMsg = null;
-      const onRolledBack = typeof onFileRestored === 'function' ? (bfn) => onFileRestored(bfn, 'remove') : null;
-      for (const fn of files) {
-        const src = path.join(chosen.batchDir, fn);
-        const dst = path.join(safeConvDir, fn);
-        if (!fs.existsSync(src)) continue;
-        try {
-          safeMoveFileSync(src, dst, { trustedParentDirs: true });
+      try {
+        const plan = preflightRestore(item, chosen.batchDir, safeConvDir, includeBrain !== false && resolvedBrainDir);
+        if (plan.skip) {
+          skipped.push({ id: item.id, reason: plan.skip });
+          continue;
+        }
+        for (const fn of plan.sources) {
+          safeMoveFileSync(path.join(chosen.batchDir, fn), path.join(safeConvDir, fn), { trustedParentDirs: true });
           doneFiles.push(fn);
-          if (typeof onFileRestored === 'function') {
-            try { onFileRestored(fn, 'add'); } catch {}
-          }
-        } catch (err) {
-          errMsg = err?.message || String(err);
-          rollbackMovedFilesSync({
-            fromDir: safeConvDir,
-            toDir: chosen.batchDir,
-            fileNames: doneFiles,
-            onRolledBack,
-            partialSplits,
-            itemId: item.id,
-            originalError: errMsg,
-          });
-          break;
+          try { onFileRestored?.(fn, 'add'); } catch {}
         }
-      }
-      let brainMoved = null;
-      if (!errMsg && doneFiles.length > 0 && includeBrain !== false) {
-        try {
-          const bRes = restoreBrainForItem({ id: item.id, batchDir: chosen.batchDir, brainDir: resolvedBrainDir });
-          if (bRes?.moved) {
-            brainMoved = bRes;
-            restoredBrainCount += 1;
-          }
-        } catch (bErr) {
-          errMsg = bErr?.message || String(bErr);
-          rollbackMovedFilesSync({
-            fromDir: safeConvDir,
-            toDir: chosen.batchDir,
-            fileNames: doneFiles,
-            onRolledBack,
-            partialSplits,
-            itemId: item.id,
-            originalError: errMsg,
-          });
+        if (plan.restoreBrain) {
+          const result = restoreBrainForItem({ id: item.id, batchDir: chosen.batchDir, brainDir: resolvedBrainDir });
+          if (!result.moved) throw new Error('Brain restoration failed');
+          restoredBrainCount++;
         }
+        restored.push(item.id);
+      } catch (err) {
+        const error = err?.message || String(err);
+        rollbackMovedFilesSync({
+          fromDir: safeConvDir, toDir: chosen.batchDir, fileNames: doneFiles,
+          onRolledBack: fn => onFileRestored?.(fn, 'remove'), partialSplits,
+          itemId: item?.id, originalError: error, publishedCopy: err.publishedCopy,
+        });
+        failed.push({ id: item?.id, error });
       }
-      if (errMsg) failed.push({ id: item.id, error: errMsg });
-      else if (doneFiles.length > 0 || brainMoved) restored.push(item.id);
     }
 
     return {
@@ -1337,6 +1353,7 @@ export function restoreArchiveBatch({
       restoredCount: restored.length,
       restoredBrainCount,
       skippedCount: skipped.length,
+      skipped,
       failed,
       partialSplits,
     };

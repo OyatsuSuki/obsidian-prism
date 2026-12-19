@@ -725,7 +725,21 @@ enum InstallerCore {
         }
     }
 
-    private static func cleanupLegacySiblingPluginDir(_ pluginDir: String, log: ((String) -> Void)?) {
+    private static func syncConfig(_ src: String, _ dst: String) throws {
+        let fm = FileManager.default
+        guard isValidConfigJsonFile(src), !isSymbolicLink(dst) else { throw CocoaError(.fileReadCorruptFile) }
+        let data = try Data(contentsOf: URL(fileURLWithPath: src))
+        if fm.fileExists(atPath: dst) {
+            if fm.contentsEqual(atPath: src, andPath: dst) { return }
+            let backup = dst + "." + UUID().uuidString + ".bak"
+            try fm.copyItem(atPath: dst, toPath: backup)
+            guard fm.contentsEqual(atPath: dst, andPath: backup) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        try data.write(to: URL(fileURLWithPath: dst), options: .atomic)
+        guard fm.contentsEqual(atPath: src, andPath: dst) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    private static func cleanupLegacySiblingPluginDir(_ pluginDir: String, log: ((String) -> Void)?) throws {
         guard !pluginDir.isEmpty else { return }
         let fm = FileManager.default
         let normPlugin = URL(fileURLWithPath: pluginDir).standardizedFileURL.path
@@ -741,16 +755,12 @@ enum InstallerCore {
         stopNativeDaemonInDir(legacyDir, log: log)
         let legacyCfg = (legacyDir as NSString).appendingPathComponent("config.json")
         let targetCfg = (normPlugin as NSString).appendingPathComponent("config.json")
-        if isValidConfigJsonFile(legacyCfg) && !fm.fileExists(atPath: targetCfg) && !isSymbolicLink(targetCfg) {
-            try? fm.copyItem(atPath: legacyCfg, toPath: targetCfg)
-        }
-        clearReadOnlyPermissionsNoSymlink(legacyDir)
-        if (try? fm.removeItem(atPath: legacyDir)) != nil {
-            log?(InstallerI18n.tr(
-                "已清理旧临时插件目录: \(legacyDir)",
-                "Cleaned up legacy temporary plugin directory: \(legacyDir)"
-            ))
-        }
+        guard isValidConfigJsonFile(legacyCfg), !isSymbolicLink(targetCfg) else { return }
+        if !fm.fileExists(atPath: targetCfg) { try fm.copyItem(atPath: legacyCfg, toPath: targetCfg) }
+        guard fm.contentsEqual(atPath: legacyCfg, andPath: targetCfg),
+              try fm.contentsOfDirectory(atPath: legacyDir).count == 1 else { return }
+        try fm.removeItem(atPath: legacyCfg)
+        if legacyDir.withCString({ rmdir($0) }) != 0 { throw CocoaError(.fileWriteUnknown) }
     }
 
     // MARK: - Lossless macOS Wrapper Launcher (~/Applications/Antigravity Prism.app)
@@ -1394,7 +1404,7 @@ enum InstallerCore {
                     ))
                 }
                 try fm.createDirectory(atPath: pluginDir, withIntermediateDirectories: true, attributes: nil)
-                cleanupLegacySiblingPluginDir(pluginDir) { msg in report(46, msg) }
+                try cleanupLegacySiblingPluginDir(pluginDir) { msg in report(46, msg) }
             }
 
             guard let payloadDir = resolvePayloadDir() else {
@@ -1412,20 +1422,18 @@ enum InstallerCore {
 
             let installCfgPath = (installDir as NSString).appendingPathComponent("config.json")
             let pluginCfgPath = !pluginDir.isEmpty ? (pluginDir as NSString).appendingPathComponent("config.json") : ""
-            _ = restoreUserConfigBackupIfNeeded(installDir: installDir, pluginDir: pluginDir)
-            var hadInstallCfg = fm.fileExists(atPath: installCfgPath)
+            _ = try restoreUserConfigBackupIfNeeded(installDir: installDir, pluginDir: pluginDir)
+            let hadInstallCfg = fm.fileExists(atPath: installCfgPath)
             let hadPluginCfg = !pluginCfgPath.isEmpty && fm.fileExists(atPath: pluginCfgPath)
-            if !hadInstallCfg && hadPluginCfg {
-                try? copyItemSafelyWithRetry(from: pluginCfgPath, to: installCfgPath)
-                hadInstallCfg = fm.fileExists(atPath: installCfgPath)
-            } else if hadInstallCfg && hadPluginCfg,
-                      let pAttrs = try? fm.attributesOfItem(atPath: pluginCfgPath),
-                      let iAttrs = try? fm.attributesOfItem(atPath: installCfgPath),
-                      let pMtime = pAttrs[.modificationDate] as? Date,
-                      let iMtime = iAttrs[.modificationDate] as? Date,
-                      pMtime.timeIntervalSince(iMtime) > 0.25 {
-                try? copyItemSafelyWithRetry(from: pluginCfgPath, to: installCfgPath)
+            var pluginWins = hadPluginCfg && !hadInstallCfg
+            if hadInstallCfg && hadPluginCfg {
+                guard let pTime = try fm.attributesOfItem(atPath: pluginCfgPath)[.modificationDate] as? Date,
+                      let iTime = try fm.attributesOfItem(atPath: installCfgPath)[.modificationDate] as? Date else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                pluginWins = pTime > iTime
             }
+            if pluginWins { try syncConfig(pluginCfgPath, installCfgPath) }
 
             currentStep = "extract-payload"
             var preservedConfig = false
@@ -1448,8 +1456,8 @@ enum InstallerCore {
                 let pluginM = InstallManifestHelper.loadFromDir(nativeSrc)
                 try copyNativePluginAssets(from: nativeSrc, to: pluginDir, preserveConfig: true, protectedPaths: pluginM.protectedUserPaths)
                 InstallManifestHelper.cleanupObsoletePaths(in: pluginDir, manifest: pluginM, isSymbolicLink: isSymbolicLink, hasSymbolicLinkInChain: hasSymbolicLinkInChain)
-                if fm.fileExists(atPath: installCfgPath) && !pluginCfgPath.isEmpty && (hadInstallCfg || !fm.fileExists(atPath: pluginCfgPath)) {
-                    try? copyItemSafelyWithRetry(from: installCfgPath, to: pluginCfgPath)
+                if !pluginWins && !pluginCfgPath.isEmpty && (hadInstallCfg || !fm.fileExists(atPath: pluginCfgPath)) {
+                    try syncConfig(installCfgPath, pluginCfgPath)
                 }
             }
             result.nativePluginDeployed = !pluginDir.isEmpty && fm.fileExists(atPath: (pluginDir as NSString).appendingPathComponent("plugin.json"))
@@ -1957,11 +1965,7 @@ enum InstallerCore {
         return true
     }
 
-    private static func backupUserConfigBeforeUninstall(installDir: String, pluginDir: String) {
-        guard let hostCfgDir = CdpHelper.resolveHostGeminiConfigDir(pluginDir: pluginDir),
-              !hostCfgDir.isEmpty, !isSymbolicLink(hostCfgDir) else {
-            return
-        }
+    private static func backupUserConfigBeforeUninstall(installDir: String, pluginDir: String) throws {
         let fm = FileManager.default
         let installCfg = (installDir as NSString).appendingPathComponent("config.json")
         let pluginCfg = !pluginDir.isEmpty ? (pluginDir as NSString).appendingPathComponent("config.json") : ""
@@ -1977,22 +1981,18 @@ enum InstallerCore {
         } else if installValid {
             chosen = installCfg
         }
-        guard let srcPath = chosen else { return }
-        do {
-            try fm.createDirectory(atPath: hostCfgDir, withIntermediateDirectories: true, attributes: nil)
-            guard !isSymbolicLink(hostCfgDir) else { return }
-            let backupPath = (hostCfgDir as NSString).appendingPathComponent("obsidian-prism-config.backup.json")
-            guard !isSymbolicLink(backupPath) else { return }
-            let tmpPath = backupPath + ".tmp.\(getpid())"
-            if fm.fileExists(atPath: tmpPath) { try? fm.removeItem(atPath: tmpPath) }
-            try fm.copyItem(atPath: srcPath, toPath: tmpPath)
-            if fm.fileExists(atPath: backupPath) { try? fm.removeItem(atPath: backupPath) }
-            try fm.moveItem(atPath: tmpPath, toPath: backupPath)
-        } catch {}
+        guard let srcPath = chosen else {
+            if fm.fileExists(atPath: pluginCfg) || fm.fileExists(atPath: installCfg) { throw CocoaError(.fileReadCorruptFile) }
+            return
+        }
+        guard let hostCfgDir = CdpHelper.resolveHostGeminiConfigDir(pluginDir: pluginDir),
+              !hostCfgDir.isEmpty, !isSymbolicLink(hostCfgDir) else { throw CocoaError(.fileWriteNoPermission) }
+        try fm.createDirectory(atPath: hostCfgDir, withIntermediateDirectories: true, attributes: nil)
+        try syncConfig(srcPath, (hostCfgDir as NSString).appendingPathComponent("obsidian-prism-config.backup.json"))
     }
 
     @discardableResult
-    private static func restoreUserConfigBackupIfNeeded(installDir: String, pluginDir: String) -> Bool {
+    private static func restoreUserConfigBackupIfNeeded(installDir: String, pluginDir: String) throws -> Bool {
         let fm = FileManager.default
         let installCfg = (installDir as NSString).appendingPathComponent("config.json")
         let pluginCfg = !pluginDir.isEmpty ? (pluginDir as NSString).appendingPathComponent("config.json") : ""
@@ -2005,12 +2005,8 @@ enum InstallerCore {
         }
         let backupPath = (hostCfgDir as NSString).appendingPathComponent("obsidian-prism-config.backup.json")
         guard isValidConfigJsonFile(backupPath), !isSymbolicLink(installCfg) else { return false }
-        do {
-            try fm.copyItem(atPath: backupPath, toPath: installCfg)
-            return true
-        } catch {
-            return false
-        }
+        try syncConfig(backupPath, installCfg)
+        return true
     }
 
     private static func purgeUserPluginData(pluginDir: String) {
@@ -2200,7 +2196,8 @@ enum InstallerCore {
         }
 
         if !opts.purgeData {
-            backupUserConfigBeforeUninstall(installDir: installDir, pluginDir: pluginDir)
+            do { try backupUserConfigBeforeUninstall(installDir: installDir, pluginDir: pluginDir) }
+            catch { result.ok = false; result.detail = error.localizedDescription; return result }
         }
 
         if !pluginDir.isEmpty {
@@ -2208,7 +2205,8 @@ enum InstallerCore {
         }
         if !pluginDir.isEmpty && FileManager.default.fileExists(atPath: pluginDir) && !isSymbolicLink(pluginDir) {
             report(78, InstallerI18n.tr("正在清理本地插件目录: \(pluginDir)", "Removing local plugin directory: \(pluginDir)"))
-            InstallManifestHelper.uninstallDirPreservingUserAssets(pluginDir, purgeData: opts.purgeData, isSymbolicLink: isSymbolicLink)
+            do { try InstallManifestHelper.uninstallDirPreservingUserAssets(pluginDir, purgeData: opts.purgeData, isSymbolicLink: isSymbolicLink) }
+            catch { result.ok = false; result.detail = error.localizedDescription; return result }
         }
 
         if shouldManageHostLauncher(opts: opts, installDir: installDir) {

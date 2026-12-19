@@ -20,7 +20,7 @@ const INSTALL_MANIFEST_LAYOUT_VERSION = 2;
 const VALID_SCOPES = Object.freeze(['install', 'plugin', 'both']);
 
 const PROTECTED_USER_PATHS = Object.freeze([
-  'config.json', 'project-partitions.json', 'custom.css', '.bundle-cache.json', '.bundle-cache/', '.daemon.pid', '.watch.pid',
+  'config.json', '.repo-deployment.json', 'project-partitions.json', 'custom.css', '.bundle-cache.json', '.bundle-cache/', '.daemon.pid', '.inject.pid', '.watch.pid',
   '.relaunch-prompt-state.json', '.pending-restore-run-in-bg.json', 'repo-meta.json',
   'wallpapers/', 'backups/',
 ]);
@@ -90,6 +90,35 @@ const DEFAULT_OBSOLETE_PATHS = Object.freeze([
   'vendor/host-i18n/swarm-tr.json',
   'vendor/host-i18n/tr.json',
   'vendor/omni-viewer/workbench-i18n-tr.mjs',
+  'vendor/periodic-picker/audio-fx.js',
+  'vendor/periodic-picker/bento-ui.js',
+  'vendor/periodic-picker/host-bridge.js',
+  'vendor/periodic-picker/keyboard-3d-gl.js',
+  'vendor/periodic-picker/model-catalog.js',
+  'vendor/periodic-picker/oled-cyber-screen.js',
+  'vendor/periodic-picker/orch-live-badge.js',
+  'vendor/periodic-picker/pbr-grain-assets.js',
+  'vendor/periodic-picker/periodic-2d-picker.js',
+  'vendor/periodic-picker/periodic-2d-style.js',
+  'vendor/periodic-picker/periodic-2d-sync.js',
+  'vendor/periodic-picker/periodic-2d-view.js',
+  'vendor/periodic-picker/periodic-i18n-9loc.js',
+  'vendor/periodic-picker/periodic-picker-stub.js',
+  'vendor/periodic-picker/periodic-picker.js',
+  'vendor/project-partitions/partitions-client.js',
+  'vendor/project-partitions/partitions-host.js',
+  'vendor/project-partitions/partitions-ui.js',
+  'vendor/sidebar-studio/greetings-tr.mjs',
+  'vendor/sidebar-studio/live-host-adapter.mjs',
+  'vendor/sidebar-studio/sidebar-client.js',
+  'vendor/sidebar-studio/sidebar-i18n.json',
+  'vendor/sidebar-studio/sidebar-service.mjs',
+  'vendor/sidebar-studio/state-machine.mjs',
+  'vendor/pulse-dashboard/compat/inline-widget.cjs',
+  'vendor/pulse-dashboard/compat/runtime-ui.mjs',
+  'vendor/pulse-dashboard/compat/usage-ui.cjs',
+  'vendor/pulse-dashboard/sidecars/panel/format.mjs',
+  'vendor/pulse-dashboard/sidecars/panel/sdk.mjs',
 ]);
 const ATOMIC_UPGRADE_RETRY_BACKOFFS_MS = Object.freeze([100, 250, 500]);
 
@@ -147,6 +176,7 @@ function classifyObsoleteCandidate(relPath, protectedPaths = PROTECTED_USER_PATH
 function buildInstallManifest({
   version = '0.0.0',
   entries = [],
+  rootScope = null,
   obsoletePaths = [],
   extraProtectedPaths = [],
 } = {}) {
@@ -167,23 +197,26 @@ function buildInstallManifest({
     if (!/^[0-9a-f]{64}$/.test(sha256) || size < 0) {
       throw new Error(`Manifest entry "${rawPath}" requires valid data or sha256/size`);
     }
-    const prev = fileMap.get(rawPath);
-    fileMap.set(rawPath, {
-      path: rawPath,
-      scope: prev ? (prev.scope === scope ? scope : 'both') : scope,
-      sha256,
-      size,
-      required: item.required !== false && (prev ? prev.required !== false : true),
+    const key = rawPath.toLowerCase();
+    const prev = fileMap.get(key);
+    if (prev && (prev.path !== rawPath || prev.sha256 !== sha256 || prev.size !== size || prev.required !== (item.required !== false))) {
+      throw new Error(`Conflicting manifest entries for ${rawPath}`);
+    }
+    fileMap.set(key, {
+      path: rawPath, scope: prev && prev.scope !== scope ? 'both' : scope,
+      sha256, size, required: item.required !== false,
     });
   }
 
   const safeObsolete = [];
   const seenObs = new Set();
-  for (const obs of [...DEFAULT_OBSOLETE_PATHS, ...(Array.isArray(obsoletePaths) ? obsoletePaths : [])]) {
+  const watcher = rootScope === 'install' || (!rootScope && fileMap.size && [...fileMap.values()].every(f => f.scope === 'install'));
+  const defaults = watcher ? [] : DEFAULT_OBSOLETE_PATHS;
+  for (const obs of [...defaults, ...(Array.isArray(obsoletePaths) ? obsoletePaths : [])]) {
     const check = classifyObsoleteCandidate(obs, protectedUserPaths);
     if (!check.allowed) continue;
     const key = check.normalizedPath.toLowerCase();
-    if (!seenObs.has(key)) { seenObs.add(key); safeObsolete.push(check.normalizedPath); }
+    if (!fileMap.has(key) && !seenObs.has(key)) { seenObs.add(key); safeObsolete.push(check.normalizedPath); }
   }
 
   return {
@@ -278,9 +311,13 @@ function normalizeStagedFilesInput(stagedFiles) {
     }
     throw new Error(`Unsupported staged entry for "${rel}"`);
   };
-  if (stagedFiles instanceof Map) for (const [k, v] of stagedFiles.entries()) add(k, v);
-  else if (Array.isArray(stagedFiles)) for (const item of stagedFiles) if (item && typeof item === 'object') add(item.path ?? item.name, item);
-  else if (stagedFiles && typeof stagedFiles === 'object') for (const [k, v] of Object.entries(stagedFiles)) add(k, v);
+  if (stagedFiles instanceof Map) {
+    for (const [k, v] of stagedFiles) add(k, v);
+  } else if (Array.isArray(stagedFiles)) {
+    for (const item of stagedFiles) if (item && typeof item === 'object') add(item.path ?? item.name, item);
+  } else if (stagedFiles && typeof stagedFiles === 'object') {
+    for (const [k, v] of Object.entries(stagedFiles)) add(k, v);
+  }
   return map;
 }
 
@@ -377,12 +414,14 @@ function applyManifestAtomicUpgrade({
     }
   }
 
+  const active = new Set(manifest.files.filter(f => f && (!scope || !f.scope || f.scope === scope || f.scope === 'both'))
+    .map(f => String(f.path).replace(/\\/g, '/').toLowerCase()));
   const obsoletePlan = [];
   const rejectedObsolete = [];
   for (const rawObs of Array.isArray(manifest.obsoletePaths) ? manifest.obsoletePaths : []) {
     const cls = classifyObsoleteCandidate(rawObs, protectedPaths);
     if (!cls.allowed) { rejectedObsolete.push({ path: String(rawObs ?? ''), reason: cls.reason }); continue; }
-    if (!plannedSet.has(cls.normalizedPath)) {
+    if (!active.has(cls.normalizedPath.toLowerCase())) {
       obsoletePlan.push({ relPath: cls.normalizedPath, absPath: resolveUnderRootStrict(absTarget, cls.normalizedPath) });
     }
   }
@@ -484,7 +523,7 @@ function applyManifestAtomicUpgrade({
         fs.mkdirSync(path.dirname(obs.backupAbs), { recursive: true });
         fs.copyFileSync(obs.absPath, obs.backupAbs);
       } catch (e) {
-        if (!e || e.code !== 'ENOENT') rejectedObsolete.push({ path: obs.relPath, reason: 'symlink' });
+        if (!e || e.code !== 'ENOENT') rejectedObsolete.push({ path: obs.relPath, reason: e?.code || (/symbolic link/.test(e?.message) ? 'symlink' : e?.message || 'backup_failed') });
         obs.skip = true;
       }
     }

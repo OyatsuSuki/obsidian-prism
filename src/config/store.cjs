@@ -6,27 +6,30 @@ const path = require('path');
 const { isSymlinkPathSync, writeFileAtomicNoSymlinkSync } = require('../utils/fs-safe.cjs');
 const { DEFAULT_CONFIG, reconcileConfigAliases } = require('./schema.cjs');
 
+function parseConfigJson(raw) {
+  const obj = JSON.parse(String(raw).replace(/^\uFEFF/, ''));
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('Expected a config object');
+  return obj;
+}
+
 function createConfigStore({ rootDir = path.resolve(__dirname, '..', '..'), configFile = null } = {}) {
   const CONFIG_FILE = configFile ? path.resolve(configFile) : path.join(rootDir, 'config.json');
   const CONFIG_PATH = CONFIG_FILE;
   let _configCache = { sig: '', value: null };
 
   function invalidateConfigCache() {
-    _configCache = { sig: '', value: null };
+    _configCache.sig = '';
   }
 
-  function readConfig() {
+  function readConfig({ strict = false } = {}) {
     try {
-      const st = fs.statSync(CONFIG_FILE);
-      if (!st.isFile()) {
-        _configCache = { sig: '', value: null };
-        return { ...DEFAULT_CONFIG };
-      }
+      const st = fs.lstatSync(CONFIG_FILE);
+      if (!st.isFile()) throw new Error('Expected regular config file');
       const sig = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
-      if (_configCache.value && _configCache.sig === sig) {
+      if (!strict && _configCache.value && _configCache.sig === sig) {
         return { ..._configCache.value };
       }
-      const diskRaw = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+      const diskRaw = parseConfigJson(fs.readFileSync(CONFIG_FILE, 'utf8'));
       const reconciledDisk = reconcileConfigAliases(diskRaw);
       if (
         diskRaw &&
@@ -41,9 +44,11 @@ function createConfigStore({ rootDir = path.resolve(__dirname, '..', '..'), conf
       const merged = reconcileConfigAliases({ ...DEFAULT_CONFIG, ...reconciledDisk });
       _configCache = { sig, value: merged };
       return { ...merged };
-    } catch {
-      _configCache = { sig: '', value: null };
-      return { ...DEFAULT_CONFIG };
+    } catch (err) {
+      invalidateConfigCache();
+      if (err.code === 'ENOENT') _configCache.value = null;
+      else if (strict) throw err;
+      return { ...(_configCache.value || DEFAULT_CONFIG) };
     }
   }
 
@@ -57,6 +62,7 @@ function createConfigStore({ rootDir = path.resolve(__dirname, '..', '..'), conf
     if (isSymlinkPathSync(dir) || isSymlinkPathSync(resolved)) {
       throw new Error(`Refusing symbolic link config path: ${resolved}`);
     }
+    readConfig({ strict: true });
     const content = JSON.stringify(normalized, null, 2) + '\n';
     writeFileAtomicNoSymlinkSync(resolved, content, {
       mkdir: true,
@@ -65,7 +71,7 @@ function createConfigStore({ rootDir = path.resolve(__dirname, '..', '..'), conf
       checkExistingRegular: false,
     });
     // 写盘成功后立即失效缓存，防止同一毫秒写入后读到陈旧值
-    invalidateConfigCache();
+    _configCache = { sig: '', value: normalized };
     return { ...normalized };
   }
 
@@ -79,5 +85,5 @@ function createConfigStore({ rootDir = path.resolve(__dirname, '..', '..'), conf
 }
 
 module.exports = {
-  createConfigStore,
+  createConfigStore, parseConfigJson,
 };

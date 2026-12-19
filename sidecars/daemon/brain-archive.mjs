@@ -26,15 +26,16 @@ export function getDefaultBrainDir({ homeDir = os.homedir(), convDir = '', brain
   return path.join(homeDir || os.homedir(), '.gemini', 'antigravity', 'brain');
 }
 
-function measureDirTreeStatsSync(dirPath, maxDepth = 5) {
+function measureDirTreeStatsSync(dirPath, maxDepth = 5, fsImpl = fs) {
   let bytes = 0;
   let files = 0;
   const walk = (cur, depth) => {
     if (depth > maxDepth) return;
     let ents;
     try {
-      ents = fs.readdirSync(cur, { withFileTypes: true });
-    } catch {
+      ents = fsImpl.readdirSync(cur, { withFileTypes: true });
+    } catch (err) {
+      if (maxDepth === Infinity) throw err;
       return;
     }
     for (const ent of ents) {
@@ -42,9 +43,10 @@ function measureDirTreeStatsSync(dirPath, maxDepth = 5) {
       const full = path.join(cur, ent.name);
       let st;
       try {
-        st = fs.lstatSync(full);
+        st = fsImpl.lstatSync(full);
         if (st.isSymbolicLink()) continue;
-      } catch {
+      } catch (err) {
+        if (maxDepth === Infinity) throw err;
         continue;
       }
       if (st.isFile()) {
@@ -104,8 +106,10 @@ export function scanBrainStorageSync(brainDir) {
 
 const BRAIN_SCAN_CACHE_TTL_MS = 120_000;
 const _brainScanCache = new Map();
+let scanEpoch = 0;
 
 export function clearBrainScanCache() {
+  scanEpoch++;
   _brainScanCache.clear();
 }
 
@@ -153,6 +157,10 @@ async function measureDirTreeStatsAsync(dirPath, { maxDepth = 5, deadline = Infi
 export async function scanBrainStorageAsync(brainDir, { concurrency = 8, budgetMs = 1500, force = false, noCache = false } = {}) {
   const safeBrainDir = path.resolve(brainDir || getDefaultBrainDir());
   const now = Date.now();
+  const epoch = scanEpoch;
+  for (const [key, cached] of _brainScanCache) {
+    if (now - cached.at >= BRAIN_SCAN_CACHE_TTL_MS) _brainScanCache.delete(key);
+  }
   if (!force && !noCache) {
     const cached = _brainScanCache.get(safeBrainDir);
     if (cached && now - cached.at < BRAIN_SCAN_CACHE_TTL_MS) {
@@ -167,7 +175,7 @@ export async function scanBrainStorageAsync(brainDir, { concurrency = 8, budgetM
   }
   if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
     const empty = { brainDir: safeBrainDir, brainCount: 0, brainBytes: 0, brainMb: 0, dirsById: new Map(), partial: false };
-    _brainScanCache.set(safeBrainDir, { at: Date.now(), data: empty });
+    if (!noCache && epoch === scanEpoch) _brainScanCache.set(safeBrainDir, { at: Date.now(), data: empty });
     return empty;
   }
   let entries = [];
@@ -212,7 +220,7 @@ export async function scanBrainStorageAsync(brainDir, { concurrency = 8, budgetM
     dirsById,
     partial: state.partial,
   };
-  if (!noCache) _brainScanCache.set(safeBrainDir, { at: Date.now(), data: result });
+  if (!noCache && epoch === scanEpoch) _brainScanCache.set(safeBrainDir, { at: Date.now(), data: result });
   return result;
 }
 
@@ -238,32 +246,32 @@ export function assertChainNoSymlinkSync(targetPath, label = 'path', { fsImpl = 
   }
 }
 
-function copyTreeVerifiedSync(srcDir, dstDir) {
+function copyTreeVerifiedSync(srcDir, dstDir, fsImpl) {
   const copied = [];
   let totalBytes = 0;
   let sourceFiles = 0;
   const walkCopy = (sDir, dDir) => {
-    fs.mkdirSync(dDir, { recursive: true, mode: 0o700 });
-    const ents = fs.readdirSync(sDir, { withFileTypes: true });
+    fsImpl.mkdirSync(dDir, { recursive: true, mode: 0o700 });
+    const ents = fsImpl.readdirSync(sDir, { withFileTypes: true });
     for (const ent of ents) {
       if (ent.isSymbolicLink()) throw new Error(`Refusing symlink inside brain directory: ${path.join(sDir, ent.name)}`);
       const sPath = path.join(sDir, ent.name);
       const dPath = path.join(dDir, ent.name);
-      const st = fs.lstatSync(sPath);
+      const st = fsImpl.lstatSync(sPath);
       if (st.isSymbolicLink()) throw new Error(`Refusing symlink inside brain directory: ${sPath}`);
       if (st.isDirectory()) {
         walkCopy(sPath, dPath);
       } else if (st.isFile()) {
         sourceFiles += 1;
-        fs.copyFileSync(sPath, dPath, fs.constants.COPYFILE_EXCL);
-        const dstStat = fs.lstatSync(dPath);
+        fsImpl.copyFileSync(sPath, dPath, fs.constants.COPYFILE_EXCL);
+        const dstStat = fsImpl.lstatSync(dPath);
         if (!dstStat.isFile() || dstStat.size !== st.size) throw new Error(`Copy verification size mismatch: ${dPath}`);
         totalBytes += st.size;
         copied.push({ sPath, dPath, size: st.size });
-      }
+      } else throw new Error(`Unsupported brain entry: ${sPath}`);
     }
   };
-  walkCopy(srcDir, dstDir);
+  walkCopy(srcDir, dstDir, fsImpl);
   if (copied.length !== sourceFiles) throw new Error('Copy verification file count mismatch');
   return { copied, count: copied.length, totalBytes };
 }
@@ -279,6 +287,7 @@ export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = p
   fsImpl.mkdirSync(path.dirname(safeDst), { recursive: true, mode: 0o700 });
   try {
     fsImpl.renameSync(safeSrc, safeDst);
+    clearBrainScanCache();
     return { method: 'rename' };
   } catch (err) {
     if (err?.code !== 'EXDEV') throw err;
@@ -288,8 +297,8 @@ export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = p
   const removingSrc = path.join(path.dirname(safeSrc), `.${path.basename(safeSrc)}.removing-${tag}`);
   let movedSrcOut = false;
   try {
-    const srcTotals = measureDirTreeStatsSync(safeSrc);
-    const verified = copyTreeVerifiedSync(safeSrc, tmpDst);
+    const srcTotals = measureDirTreeStatsSync(safeSrc, Infinity, fsImpl);
+    const verified = copyTreeVerifiedSync(safeSrc, tmpDst, fsImpl);
     if (verified.count !== srcTotals.files || verified.totalBytes !== srcTotals.bytes) {
       throw new Error('EXDEV copy verification mismatch against source tree');
     }
@@ -297,6 +306,7 @@ export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = p
     movedSrcOut = true;
     fsImpl.renameSync(tmpDst, safeDst);
     try { fsImpl.rmSync(removingSrc, { recursive: true, force: true }); } catch {}
+    clearBrainScanCache();
     return { method: 'copy-verify-delete' };
   } catch (copyErr) {
     if (movedSrcOut && fsImpl.existsSync(removingSrc) && !fsImpl.existsSync(safeSrc)) {
@@ -355,7 +365,7 @@ export function archiveBrainForItems({
       continue;
     }
     if (srcStat.isSymbolicLink() || !srcStat.isDirectory()) continue;
-    const stats = measureDirTreeStatsSync(src);
+    const stats = measureDirTreeStatsSync(src, 5, fsImpl);
     const dst = path.join(batchBrainDir, id);
     try {
       moveDirFn(src, dst, { fsImpl });

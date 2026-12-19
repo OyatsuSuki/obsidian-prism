@@ -1,4 +1,5 @@
 // Obsidian Prism 脱离式插件卸载执行器（独立模块，替代内联 node -e 脚本，满足零杀软红线）
+import { removeManagedFilesKeepingUserAssets } from '../platform/repo-sync.cjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -71,41 +72,46 @@ export async function runUninstallFromEnv(env = process.env, opts = {}) {
   const cdpPortNum = Number(env.AG_PRISM_CDP_PORT);
   const cdpPort = Number.isInteger(cdpPortNum) && cdpPortNum > 0 ? cdpPortNum : undefined;
 
-  if (scriptPath) {
+  const cfgDir = opts.configDir ? path.resolve(opts.configDir) : path.join(homeDir, '.gemini', 'config');
+  if (scriptPath && fs.existsSync(scriptPath)) {
     const st = fs.lstatSync(scriptPath);
     if (!st.isSymbolicLink() && st.isFile()) {
       const req = createRequire(import.meta.url);
       const mod = req(scriptPath);
       if (mod && typeof mod.uninstallPlugin === 'function') {
-        await mod.uninstallPlugin({
+        const result = await mod.uninstallPlugin({
           targetDir: targetDir || undefined,
           purgeData,
           cdpPort,
         });
+        if (result?.ok === false) throw new Error(result.error || 'Plugin removal failed');
         return { ok: true, mode: 'script' };
       }
     }
   }
 
   let removedTarget = false;
+  let backedUpConfig = null;
   if (targetDir) {
     const resolvedTarget = path.resolve(targetDir);
     if (!isProtectedTargetPath(resolvedTarget, homeDir) && fs.existsSync(resolvedTarget)) {
       const targetStat = fs.lstatSync(resolvedTarget);
-      if (!targetStat.isSymbolicLink()) {
+      if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) throw new Error('Unsafe uninstall target');
+      if (purgeData) {
         fs.rmSync(resolvedTarget, { recursive: true, force: true });
         removedTarget = true;
+      } else {
+        backedUpConfig = removeManagedFilesKeepingUserAssets(resolvedTarget, cfgDir);
       }
     }
   }
 
   let updatedConfig = false;
-  const cfgDir = opts.configDir ? path.resolve(opts.configDir) : path.join(homeDir, '.gemini', 'config');
   const cfgPath = path.join(cfgDir, 'config.json');
   if (fs.existsSync(cfgPath)) {
     const cfgStat = fs.lstatSync(cfgPath);
     if (!cfgStat.isSymbolicLink() && cfgStat.isFile()) {
-      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, ''));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         if (parsed.plugins && typeof parsed.plugins === 'object') {
           delete parsed.plugins['obsidian-prism'];
@@ -119,7 +125,7 @@ export async function runUninstallFromEnv(env = process.env, opts = {}) {
     }
   }
 
-  return { ok: true, mode: 'fallback', removedTarget, updatedConfig };
+  return { ok: true, mode: 'fallback', backedUpConfig, removedTarget, updatedConfig };
 }
 
 function isDirectCliEntry() {
@@ -141,7 +147,9 @@ if (isDirectCliEntry()) {
   setTimeout(async () => {
     try {
       await runUninstallFromEnv(process.env);
-    } catch {}
-    process.exit(0);
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
   }, delayMs);
 }
