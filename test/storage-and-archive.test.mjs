@@ -1935,11 +1935,100 @@ test('brain EXDEV quarantines before copying and retains late writes, changed by
       if (kind === 'corrupt') fs.writeFileSync(b, 'dcba');
       if (kind === 'failed') throw new Error('disk full');
     } };
-    assert.throws(() => safeMoveBrainDirSync(src, dst, { fsImpl }), /brain quarantine/);
+    const retained = kind === 'published' || kind === 'recreated';
+    assert.throws(() => safeMoveBrainDirSync(src, dst, { fsImpl }), retained ? /brain quarantine/ : /verification mismatch|disk full/);
     assert.equal(fs.existsSync(dst), kind === 'published');
-    assert.equal(fs.readFileSync(path.join(quarantine, 'note'), 'utf8'), kind === 'changed' ? 'dcba' : 'abcd');
+    assert.equal(fs.existsSync(quarantine), retained);
+    assert.equal(fs.readFileSync(path.join(retained ? quarantine : src, 'note'), 'utf8'), kind === 'changed' ? 'dcba' : 'abcd');
     if (kind === 'added' || kind === 'recreated') {
-      assert.equal(fs.readFileSync(path.join(kind === 'added' ? quarantine : src, 'late'), 'utf8'), 'new');
+      assert.equal(fs.readFileSync(path.join(src, 'late'), 'utf8'), 'new');
     }
+  }
+});
+
+test('brain EXDEV retains an open descriptor write after the final digest without writer exclusion', async t => {
+  const { safeMoveBrainDirSync } = await import('../sidecars/daemon/brain-archive.mjs');
+  const root = makeTempDir('brain-descriptor-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const mode of ['unlocked', 'excluded', 'changed']) {
+    const src = path.join(root, `src-${mode}`), dst = path.join(root, `dst-${mode}`);
+    fs.mkdirSync(src);
+    fs.writeFileSync(path.join(src, 'a'), 'old');
+    fs.writeFileSync(path.join(src, 'b'), 'b');
+    const fd = fs.openSync(path.join(src, 'a'), 'r+');
+    let wrote = false;
+    const fsImpl = { ...fs, readdirSync: dir => fs.readdirSync(dir).sort(), renameSync(a, b) {
+      if (a === src && b === dst) throw Object.assign(new Error(), { code: 'EXDEV' });
+      fs.renameSync(a, b);
+    }, openSync(file, flags) {
+      if (mode !== 'excluded' && fs.existsSync(dst) && file.includes('.quarantine-') && path.basename(file) === 'b') {
+        fs.writeSync(fd, 'NEW', 0);
+        if (mode === 'changed') fs.futimesSync(fd, 1, 1);
+        wrote = true;
+      }
+      return fs.openSync(file, flags);
+    } };
+    const move = () => safeMoveBrainDirSync(src, dst, { fsImpl, writerExcluded: mode !== 'unlocked' });
+    let result;
+    try {
+      if (mode === 'changed') {
+        assert.throws(move, err => {
+          assert.match(err.message, /source changed/);
+          assert.equal(fs.readFileSync(path.join(err.brainRecovery.quarantine, 'a'), 'utf8'), 'NEW');
+          return true;
+        });
+        continue;
+      }
+      result = move();
+    } finally { fs.closeSync(fd); }
+    assert.equal(fs.readFileSync(path.join(dst, 'a'), 'utf8'), 'old');
+    assert.equal(fs.existsSync(src), false);
+    if (mode === 'excluded') {
+      assert.equal(result.method, 'copy-verify-delete');
+      assert.ok(!fs.readdirSync(root).some(f => f.startsWith('.src-excluded.quarantine-')));
+    } else {
+      assert.ok(wrote);
+      assert.equal(result.quarantineRetained, true);
+      assert.equal(fs.readFileSync(path.join(result.quarantine, 'a'), 'utf8'), 'NEW');
+    }
+  }
+});
+
+test('archive ENOSPC reattaches the live brain or records a quarantine that blocks restoration', t => {
+  const root = makeTempDir('brain-reattach-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const id = '11111111-2222-4333-8444-555555555555';
+  const rename = fs.renameSync, copy = fs.copyFileSync;
+  for (const blocked of [false, true]) {
+    const dir = path.join(root, String(blocked));
+    const convDir = path.join(dir, 'conversations'), archiveDir = path.join(dir, 'archive'), brainDir = path.join(dir, 'brain');
+    const src = path.join(brainDir, id), note = path.join(src, 'note');
+    const opts = { convDir, archiveDir, brainDir, checkRunning: () => false };
+    const old = Date.now() - 5 * 3600000;
+    writeSizedFile(path.join(convDir, `${id}.db`), 1024, old);
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(note, 'live');
+    t.mock.method(fs, 'renameSync', (a, b) => {
+      if (a === src && path.basename(b) === id) throw Object.assign(new Error(), { code: 'EXDEV' });
+      if (blocked && b === src) throw new Error('reattach failed');
+      rename(a, b);
+    });
+    t.mock.method(fs, 'copyFileSync', (a, ...args) => {
+      if (a.includes('.quarantine-')) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      copy(a, ...args);
+    });
+    const out = arch.archiveConversations({ ...opts, subagentMaxAgeHours: 1, summaries: {
+      [id]: { lastModifiedTime: new Date(old).toISOString(), trajectoryMetadata: { parentConversationId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' } },
+    } });
+    t.mock.restoreAll();
+    assert.equal(out.ok, false);
+    assert.match(out.failedItems[0].error, /disk full/);
+    const item = JSON.parse(fs.readFileSync(path.join(out.batchDir, 'manifest.json'))).items[0];
+    if (!blocked) assert.equal(fs.readFileSync(note, 'utf8'), 'live');
+    else assert.equal(fs.readFileSync(path.join(item.brainRecovery.quarantine, 'note'), 'utf8'), 'live');
+    const result = arch.restoreArchiveBatch(opts);
+    assert.equal(result.ok, !blocked);
+    if (blocked) assert.match(result.error, /quarantine/);
+    else assert.equal(fs.readFileSync(note, 'utf8'), 'live');
   }
 });

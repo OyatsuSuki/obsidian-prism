@@ -184,11 +184,7 @@ export class MetricsStore {
     });
   }
 
-  setCdpPort(port) {
-    if (this.client && typeof this.client.setCdpPort === 'function') {
-      this.client.setCdpPort(port);
-    }
-  }
+  setCdpPort(port) { this.client?.setCdpPort?.(port); }
 
   storageScope(identity = this.identity) { return identity || LOCAL_SCOPE; }
   quota = null;
@@ -206,7 +202,7 @@ export class MetricsStore {
   quotaPrimaryRetryAfter = 0;
   quotaPrimaryLastError = null;
   quotaPending = null;
-  awaitingFreshQuota = false;
+  quotaBarrier = 0;
   identity = null;
   serverPid = null;
   summaries = [];
@@ -358,10 +354,12 @@ export class MetricsStore {
         const failed = response?.quotaReadFailed === true || response?.readFailed === true;
         degraded = failed || response?.refreshCapable === false;
         reason = failed ? 'quota_read_failed' : degraded ? 'quota_cached' : null;
-        const at = response?.sourceUpdatedAt ?? (source === 'redux-cache' ? null : response?.fetchedAt ?? Date.now());
+        const stamp = source === 'redux-cache' || response.fetchedAt === undefined ? response.sourceUpdatedAt : response.fetchedAt;
+        const at = stamp === undefined && source !== 'redux-cache' ? Date.now() : stamp;
         fetchedAt = quotaDate(at)?.getTime() ?? 0;
         // Redux can retain the previous account's buckets across failed reads and retries.
-        if (!failed || !this.awaitingFreshQuota) primaryQuota = quotaMetrics(response);
+        const fresh = source !== 'redux-cache' || (response.fulfilled === true && fetchedAt > this.quotaBarrier);
+        if (!this.quotaBarrier || (!failed && fresh)) primaryQuota = quotaMetrics(response);
       } catch (err) {
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
         quotaErr = err;
@@ -402,7 +400,7 @@ export class MetricsStore {
         this.quotaStaleReason = 'empty_quota_groups';
         return;
       }
-      this.awaitingFreshQuota = false;
+      this.quotaBarrier = 0;
       this.quotaSource = source;
       this.quotaDegraded = degraded;
       this.quotaDegradedCount = 0;
@@ -430,7 +428,7 @@ export class MetricsStore {
 
   clearScopeState(pending = null) {
     this.epoch++;
-    this.awaitingFreshQuota ||= this.identity !== null || this.quota !== null;
+    if (this.identity || this.quota) this.quotaBarrier = Date.now();
     this.identity = null;
     this.quotaPending = pending;
     this.transcripts?.reset();
@@ -711,6 +709,12 @@ export class MetricsStore {
     let connection = 'live', error = null, speed = null, sessionError = null, collection = null;
     try {
       if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
+      const changed = conversationId && conversationId !== this.lastConversationId;
+      if (conversationId) this.lastConversationId = conversationId;
+      if ((changed || (!includeQuota && (freshContext || force))) && (this.identity || this.quota?.length || this.quotaPending)) {
+        this.client.clearAccount?.();
+        this.resetScope();
+      }
       const server = await this.client.discover();
       if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
       const scope = this.quotaScopeKey || server.scopeKey || this.client.server?.scopeKey || 'local';
@@ -762,7 +766,7 @@ export class MetricsStore {
     if (this.quotaDegraded && connection === 'live') {
       connection = 'degraded';
     }
-    const stale = Boolean(this.quotaDegraded || connection !== 'live');
+    const stale = Boolean(this.quotaDegraded || connection !== 'live' || (this.quota && !this.quotaAt));
     return {
       connection,
       error,

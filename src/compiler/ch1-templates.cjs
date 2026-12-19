@@ -473,7 +473,7 @@ function createCh1Templates({
         const y = r();
         return z[1].length < 5 ? (y == 'loading' ? 'defer' : x) : (/\\bantigravity\\b/i.test(t) || y != 'complete' ? k : x);
       }) || 'ok';
-      let t = 'ok', n = 0;
+      let t = 'ok', n = 0, err;
       const e = (a, b, c) => D.addEventListener(a, b, c), d = 'DOMContentLoaded', o = { once: !0 };
       const u = () => {
         const a = D.documentElement;
@@ -507,7 +507,7 @@ function createCh1Templates({
           a.hasAttribute('data-ag-prism') || a.setAttribute('data-ag-prism', V);
           c?.thoughtTranslate && c.thoughtTranslate != 'off' ? a.setAttribute('data-ag-prism-thought-view', c.thoughtView == 'bilingual' ? 'bilingual' : 'immersive') : a.removeAttribute('data-ag-prism-thought-view');
         } catch (x) {
-          t = 'error: ' + (x?.message || String(x));
+          t = 'error'; err = x?.message || String(x);
           T(() => console.error('[obsidian-prism] init error:', x));
         }
       };
@@ -517,7 +517,7 @@ function createCh1Templates({
         const c = 'readystatechange', x = () => { if (D.documentElement) { D.removeEventListener(c, x); D.removeEventListener(d, x); u(); } };
         e(c, x); e(d, x);
       }
-      return { version: V, status: t, codeHash: A()?.codeHash || __AG_INJ_CODEHASH__ };
+      return { version: V, status: t, error: err, codeHash: A()?.codeHash || __AG_INJ_CODEHASH__ };
     })()`;
     _injectWrapperTemplate = minifySingleSource(rawTpl);
     return _injectWrapperTemplate;

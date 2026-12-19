@@ -314,6 +314,15 @@ function inventoryVersion(manifest, staged) {
 }
 
 function validatePayload(staged, roots, manifest, protectedPaths) {
+  // A legacy partial sync may contain loose scripts without deploying a plugin.
+  const descriptors = ['plugin.json', 'sidecars/daemon/sidecar.json'];
+  if (descriptors.some(rel => roots.includes(rel) || staged.has(rel))) {
+    // Directory enumeration and optional inventory entries cannot prove these exist.
+    for (const name of ['main.mjs', 'sidecar.json', 'sensitive-path-rules.json']) {
+      const rel = `sidecars/daemon/${name}`;
+      if (!staged.has(rel)) throw new Error(`Missing required runtime file: ${rel}`);
+    }
+  }
   const required = new Set(roots);
   for (const file of manifest?.files || []) {
     if (file.scope === 'install') continue;
@@ -379,9 +388,6 @@ function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = nu
         }
         if (Array.isArray(freshRepoCdp?.SYNC_ROOT_FILES) && freshRepoCdp.SYNC_ROOT_FILES.length > 0) {
           resolvedFiles = [...freshRepoCdp.SYNC_ROOT_FILES, ...(freshRepoCdp.RUNTIME_PARTS || [])];
-          if (resolvedFiles.includes('plugin.json') && freshRepoCdp.PLUGIN_VERSION) {
-            resolvedFiles.push('sidecars/daemon/main.mjs', 'sidecars/daemon/sidecar.json');
-          }
         }
         if (Array.isArray(freshRepoCdp?.SYNC_SUBDIRS) && freshRepoCdp.SYNC_SUBDIRS.length > 0) {
           resolvedSubdirs = freshRepoCdp.SYNC_SUBDIRS;

@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -2364,6 +2365,66 @@ test('omni-client: yields host-native http(s) <a href>, routes .ag-prism-thought
   client.destroy();
 });
 
+function baselineModule(rel) {
+  const filename = path.join(ROOT_DIR, rel);
+  const source = execFileSync('git', ['show', `5b4d1f10:${rel}`], {
+    cwd: ROOT_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const module = { exports: {} };
+  vm.runInNewContext(source, { require: createRequire(filename), module, setTimeout, clearTimeout, URL, URLSearchParams });
+  return module.exports;
+}
+
+test('Omni live baseline replies cannot complete new bridge or fallback requests after upgrade', async () => {
+  const cdp = require('../cdp.js');
+  const oldBuilders = baselineModule('src/channels/builders-core.cjs').createCoreChannelBuilders({
+    rootDir: ROOT_DIR, pluginVersion: 'old', readConfig: () => ({}),
+  });
+  const { window, document, rpcCalls } = createFakeDomEnvironment();
+  window.location.href = 'vscode-file://vscode-app/workbench.html';
+  const ctx = vm.createContext({ window, location: window.location, document, globalThis: window, setTimeout, clearTimeout });
+  vm.runInContext(oldBuilders.buildOmniClientExpression(null, ''), ctx);
+  const old = window.__agPrismOmniBridge.resolvePath('old');
+  vm.runInContext(cdp.REMOVE_EXPRESSION, ctx);
+  assert.equal((await old).disposed, true);
+  vm.runInContext(cdp.buildOmniClientExpression(null, ''), ctx);
+  const current = window.__agPrismOmniBridge.resolvePath('new');
+  window.__agPrismOmniResolve(1, '/old');
+  window.__agPrismOmniResolve(rpcCalls[1].id, '/new');
+  assert.equal(await current, '/new');
+  assert.equal(rpcCalls[0].id, 1);
+  assert.ok(rpcCalls[1].id > 100000);
+  window.__agPrismOmniSeq = 0x3fffffff;
+  const wrapped = window.__agPrismOmniBridge.resolvePath('wrap');
+  window.__agPrismOmniResolve(rpcCalls[2].id, '/wrap');
+  assert.equal(await wrapped, '/wrap');
+  assert.equal(rpcCalls[2].id, 1);
+  vm.runInContext(cdp.REMOVE_EXPRESSION, ctx);
+});
+
+test('Omni fallback upgrades the baseline client without opening a delayed old path', async () => {
+  const { window, document, rpcCalls } = createFakeDomEnvironment();
+  mountMockHostRoot(document, { withBrowserCtx: false });
+  const mount = mod => {
+    const client = mod.createOmniClient({ window, document });
+    client.sync({ omniModule: 'on' }, { baseUrl: 'http://127.0.0.1:43999', token: 'test' });
+    return client;
+  };
+  const old = mount(baselineModule('vendor/omni-viewer/omni-client.js'));
+  const pending = old.openFile('old.txt');
+  old.destroy();
+  const current = mount(omniMod);
+  try {
+    const fresh = current.openFile('new.txt');
+    assert.equal(rpcCalls[0].id, 1);
+    window.__agPrismOmniResolve(1, { ok: true, absPath: '/old.txt' });
+    window.__agPrismOmniResolve(rpcCalls[1].id, { ok: true, absPath: '/new.txt' });
+    await Promise.all([pending, fresh]);
+    assert.equal(new URL(current.getState().lastOpenedTab.url).searchParams.get('path'), '/new.txt');
+    assert.ok(rpcCalls[1].id > 100000);
+  } finally { current.destroy(); }
+});
+
 test('Omni fallback resumes the window sequence, skips zero on wrap and ignores pre-remount resolvePath replies', async () => {
   const { window, document, rpcCalls } = createFakeDomEnvironment();
   const host = mountMockHostRoot(document, { withBrowserCtx: false });
@@ -2421,6 +2482,27 @@ test('Omni DOM fallback targets the mounted conversation and returns home when o
     other.setAttribute('data-testid', 'conversation-view');
     other.setAttribute('data-cascade-id', host.cascadeId);
     document.body.appendChild(other);
+    view.focus();
+    const b = { kind: 'cascadeId', cascadeId: host.cascadeId };
+    view.hidden = true;
+    await open(b);
+    other.hidden = true;
+    await open({ kind: 'home' });
+    view.hidden = false;
+    other.hidden = false;
+    view.setAttribute('aria-hidden', 'true');
+    await open(b);
+    view.removeAttribute('aria-hidden');
+    window.getComputedStyle = el => el.style;
+    view.style.display = 'none';
+    await open(b);
+    view.style.display = '';
+    view.style.visibility = 'hidden';
+    await open(b);
+    view.style.visibility = '';
+    view._rect.width = 0;
+    await open(b);
+    view._rect.width = 520;
     other.focus();
     await open({ kind: 'cascadeId', cascadeId: host.cascadeId });
     other.remove();

@@ -892,6 +892,126 @@ test('MetricsStore includeQuota:false vs true, PR #217 TTL guard, freshContext c
 
 const quotaBucket = remainingFraction => ({ bucketId: 'gemini-5h', window: '5h', remainingFraction });
 
+function remoteRenderer(t, ls, provider) {
+  const root = { __reactFiber$1: { memoizedProps: { value: ls } } };
+  const anchor = { __reactFiber$1: { memoizedProps: provider } };
+  const ctx = vm.createContext({ document: { getElementById: () => root, querySelectorAll: () => [anchor] } });
+  const entry = { pageId: 'main', detectedScopeKey: 'ssh:home', sidebarDocument: 1, session: {
+    evaluate: expr => vm.runInContext(expr, ctx),
+  } };
+  const tel = new TelemetrySubsystem({ rootDir: ROOT });
+  t.after(() => tel.disposeAll());
+  return tel.ensureMetricsCollector(entry);
+}
+
+test('same-document account replacement drops the cached Redux provider on the fast dispatcher path', async t => {
+  let email = 'a@example.org';
+  const makeStore = summary => ({ getState: () => ({ trajectorySummaries: { summaries: { [CID_1]: { summary } } } }) });
+  const provider = { store: makeStore('private A') };
+  const collect = await remoteRenderer(t, {
+    getUserStatus: () => ({ userStatus: { email } }),
+    getCascadeTrajectory: () => makeTrajectory(CID_1),
+    retrieveUserQuotaSummary: () => ({ buckets: [quotaBucket(0.42)] }),
+  }, provider);
+  const a = await collect({});
+  assert.equal(a.conversations[0].title, 'private A');
+  email = 'b@example.org';
+  provider.store = makeStore('private B');
+  const b = await collect({ force: true, selectLatest: false });
+  assert.notEqual(b.quotaContext, a.quotaContext);
+  assert.deepEqual(b.conversations, []);
+  assert.equal((await collect({})).conversations[0].title, 'private B');
+});
+
+test('remote list and trajectory failures cannot fall through to another account on the same host', async t => {
+  let offline = true;
+  const entries = ['A', 'B'].map(account => ({
+    pageId: account, quotaAccountHash: account, detectedScopeKey: 'ssh:home', _usageScopeVerified: true,
+    session: { async evaluate(expr) {
+      if (account === 'B' && offline) return { ok: false, error: 'offline' };
+      return { ok: true, data: expr.includes('"method":"GetCascadeTrajectory"')
+        ? { unchanged: true, numTotalSteps: account === 'A' ? 1 : 2 }
+        : { trajectorySummaries: { [CID_1]: { summary: `private ${account}` } } } };
+    } },
+  }));
+  const tel = new TelemetrySubsystem({ rootDir: ROOT, getSessions: () => entries });
+  t.after(() => tel.disposeAll());
+  const entry = entries[1];
+  const list = () => tel.fetchUsageRollupBatch([], { entry, action: 'list-summaries' });
+  const client = tel.createScopedRendererClient(entry, 'ssh:home');
+  assert.deepEqual((await list()).summaries, []);
+  await assert.rejects(client.trajectory(CID_1), /offline/);
+  offline = false;
+  assert.equal((await client.call('GetAllCascadeTrajectories')).trajectorySummaries[CID_1].summary, 'private B');
+  assert.equal((await client.trajectory(CID_1)).numTotalSteps, 2);
+});
+
+test('Pulse drops warm quota on an opted-out switch and verifies the next hover', async t => {
+  let account = 'A', reads = 0;
+  const collect = await remoteRenderer(t, {
+    getUserStatus() { reads++; return { userStatus: { email: `${account}@example.org` } }; },
+    getCascadeTrajectory: ({ cascadeId }) => makeTrajectory(cascadeId, { usedTokens: account === 'A' ? 120000 : 90000 }),
+    retrieveUserQuotaSummary() { reads++; return { buckets: [quotaBucket(account === 'A' ? 0.23 : 0.95)] }; },
+  }, {});
+  const { doc } = createFusionDom();
+  const win = { location: { href: `/c/${CID_1}` }, __agPrismMetricsBridge: { getMetrics: collect } };
+  const ctl = telemetryBar.createTelemetryController({ win, doc });
+  t.after(() => ctl.destroy());
+  const a = await ctl.refresh({ conversationId: CID_1, includeQuota: true });
+  assert.equal(a.groups[0].windows['5h'].remaining, 0.23);
+  account = 'B';
+  win.location.href = `/c/${CID_2}`;
+  const switched = await ctl.refresh({ conversationId: CID_2, immediate: true, includeQuota: false });
+  assert.equal(reads, 2);
+  assert.equal(switched.speed.context.usedTokens, 90000);
+  assert.deepEqual(switched.groups, []);
+  assert.notEqual(switched.quotaContext, a.quotaContext);
+  const hover = await ctl.refresh({ conversationId: CID_2, includeQuota: true });
+  assert.equal(hover.groups[0].windows['5h'].remaining, 0.95);
+  assert.equal(reads, 4);
+});
+
+test('Redux pending and rejected retries cannot lift the account freshness barrier', async t => {
+  let email = 'a@example.org';
+  const query = { status: 'fulfilled', fulfilledTimeStamp: Date.now() - 5000, data: { buckets: [quotaBucket(0.23)] } };
+  const provider = { store: { getState: () => ({ modelQuotaApi: { queries: { all: query } } }) } };
+  const collect = await remoteRenderer(t, {
+    getUserStatus: () => ({ userStatus: { email, cascadeModelConfigData: {
+      clientModelConfigs: [{ label: 'Gemini', quotaInfo: { remainingFraction: 0.95 } }],
+    } } }),
+    getCascadeTrajectory() {},
+  }, provider);
+  const read = async () => (await collect({ quotaRefresh: true, selectLatest: false })).groups[0].windows['5h'].remaining;
+  assert.equal(await read(), 0.23);
+  email = 'b@example.org';
+  for (const status of ['rejected', 'pending', 'rejected', 'fulfilled']) {
+    query.status = status;
+    assert.equal(await read(), 0.95, status);
+  }
+  query.data.buckets = [quotaBucket(0.72)];
+  query.fulfilledTimeStamp = Date.now() + 1;
+  assert.equal(await read(), 0.72);
+});
+
+test('direct invalid quota timestamps remain unknown through renderer, guard and store', async t => {
+  let stamp;
+  const collect = await remoteRenderer(t, {
+    getUserStatus: () => ({ userStatus: { email: 'a@example.org' } }),
+    getCascadeTrajectory() {},
+    retrieveUserQuotaSummary: () => ({ buckets: [quotaBucket(0.25)], ...stamp }),
+  }, {});
+  const read = () => collect({ force: true, selectLatest: false });
+  for (stamp of [{ sourceUpdatedAt: Number.MAX_SAFE_INTEGER }, { sourceUpdatedAt: null }, { fetchedAt: null }]) {
+    const invalid = await read();
+    assert.equal(invalid.quotaUpdatedAt, null);
+    assert.equal(invalid.stale, true);
+  }
+  stamp = {};
+  const valid = await read();
+  assert.ok(Date.parse(valid.quotaUpdatedAt) > 0);
+  assert.equal(valid.stale, false);
+});
+
 test('A quota-only account switch invalidates remote summaries and trajectories and rejects retained failed quota', async t => {
   let email = 'a@example.test', failed = false, remaining = 0.23, summary;
   const client = {
@@ -902,9 +1022,12 @@ test('A quota-only account switch invalidates remote summaries and trajectories 
       if (method === 'GetUserStatus') return { userStatus: { email, cascadeModelConfigData: {
         clientModelConfigs: [{ label: 'Gemini', quotaInfo: { remainingFraction: 0.95, resetTime: Number.MAX_SAFE_INTEGER } }],
       } } };
-      if (method === 'GetAllCascadeTrajectories') return summary ||= { trajectorySummaries: { [CID_1]: { summary: email } } };
+      if (method === 'GetAllCascadeTrajectories') {
+        summary ||= { trajectorySummaries: { [CID_1]: { summary: email } } };
+        return summary;
+      }
       return normalizeRendererQuotaSummary({ buckets: [quotaBucket(remaining)], quotaSource: 'redux-cache',
-        refreshCapable: false, readFailed: failed, fulfilledTimeStamp: 1234 });
+        refreshCapable: false, readFailed: failed, fulfilled: !failed, fulfilledTimeStamp: Date.now() + 1 });
     },
     async trajectory(id) { return makeTrajectory(id, { usedTokens: email.startsWith('a') ? 120000 : 90000 }); },
   };

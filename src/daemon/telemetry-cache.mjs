@@ -201,6 +201,7 @@ export async function ensureMetricsCollector(tel, entry = null) {
       const storePromise = import('../../vendor/pulse-dashboard/sidecars/panel/store.mjs').then(({ MetricsStore }) => {
         if (!owns()) throw new Error('renderer_document_replaced');
         const client = tel.createScopedRendererClient(entry, scopeKey, { strictEntry: true, metricsStore: true });
+        client.clearAccount = () => { entry.quotaAccountHash = null; };
         slot.client = client;
         return new MetricsStore(client, {
           owns, quotaScopeKey: scopeKey === 'local' ? 'unverified' : scopeKey,

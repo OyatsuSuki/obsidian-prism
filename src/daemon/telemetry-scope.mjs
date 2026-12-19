@@ -253,9 +253,9 @@ export function rendererCacheOwner(tel, entry, reset = false) {
       if (map) for (const key of map.keys()) if (key.startsWith(previous.key)) map.delete(key);
     }
   }
-  tel._rendererGeneration = (tel._rendererGeneration || 0) + 1;
+  tel._rendererGeneration = (tel._rendererGeneration || Date.now()) + 1;
   const key = `${tel._rendererGeneration}:${identity}:`;
-  tel._rendererOwners.set(entry, { identity, key });
+  tel._rendererOwners.set(entry, { identity, key, generation: tel._rendererGeneration });
   return key;
 }
 
@@ -265,7 +265,7 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
   const routeOpts = {
     preferredEntry: entry,
     scopeKey: safeScope,
-    ...(extraOpts?.strictEntry ? { strictEntry: true } : {}),
+    strictEntry: isRemoteScope || extraOpts?.strictEntry === true,
   };
   const isSettledStatus = (st) =>
     st === 1 ||
@@ -436,6 +436,8 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   let emptyQuotaFallback = null;
   let failedAccountHash = null;
   for (const entry of candidates) {
+    if (originalEntry && entry !== originalEntry && (routeOpts.strictEntry ||
+        (expectedScopeKey !== 'local' && ['GetAllCascadeTrajectories', 'GetCascadeTrajectory'].includes(method)))) continue;
     const generation = entry.sidebarDocument;
     const scopeKey = resolveEntryScopeKey(entry);
     if (isQuotaRpc) {
@@ -485,7 +487,8 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       let flight = tel._rendererEvalInFlight.get(evalKey);
       if (!flight) {
         flight = { owner };
-        flight.promise = evalRendererRpcOnEntry(entry, method, effectiveBody, timeoutMs, { useSend: false }).finally(() => {
+        const params = { ...effectiveBody, providerGeneration: tel._rendererOwners.get(entry).generation };
+        flight.promise = evalRendererRpcOnEntry(entry, method, params, timeoutMs).finally(() => {
           if (tel._rendererEvalInFlight.get(evalKey) === flight) tel._rendererEvalInFlight.delete(evalKey);
         });
         tel._rendererEvalInFlight.set(evalKey, flight);

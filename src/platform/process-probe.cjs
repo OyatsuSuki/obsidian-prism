@@ -109,22 +109,30 @@ function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = {}) 
   const args = opts?.argv?.map(normalize) || (cmd.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(a => a.replace(/^['"]|['"]$/g, ''));
   let i = 1;
   while (args[i]?.startsWith('-')) {
-    if (/^(?:-e|-p|--eval|--print)(?:=|$)/.test(args[i])) return false;
-    if (['--import', '--require', '-r', '--loader'].includes(args[i])) i++;
-    i++;
+    const flag = args[i++];
+    if (flag === '--') break;
+    if (/^(?:-r|--(?:import|require|loader|experimental-loader|conditions|env-file))$/.test(flag)) {
+      if (!args[i] || args[i].startsWith('-')) return false;
+      i++;
+      continue;
+    }
+    // Unknown options may consume the next argument or select a non-script mode.
+    if (/^--(?:import|require|loader|experimental-loader|conditions|env-file)=.+$/.test(flag)) continue;
+    if (!/^--(?:no-warnings|trace-warnings|enable-source-maps|preserve-symlinks(?:-main)?)$/.test(flag)) return false;
   }
   const script = args[i];
-  if (!script) return false;
+  if (!script || script.startsWith('-')) return false;
   const cwd = normalize(opts?.cwd);
   const absolute = /^(?:\/|[a-z]:\/)/.test(script);
   const file = path.posix.normalize(absolute || !cwd ? script : cwd + '/' + script);
   const root = opts?.lockFile && path.posix.dirname(normalize(opts.lockFile));
-  if (root && opts.matchedLockPid) {
+  if (root) {
+    if (!(opts.matchedLockPid && (absolute || cwd))) return false;
     const rel = path.posix.relative(root, file);
     if (rel === 'sidecars/daemon/main.mjs' || rel === 'watch.js' || rel === 'inject.js') return true;
     if (rel === 'agy-dock-entry.mjs' && args.includes('--daemon')) return true;
     if (rel === 'main.mjs' && /\/(?:sidecars\/daemon|obsidian-prism)$/.test(root)) return true;
-    if (!startedAt) return false;
+    return false;
   }
   if (/(?:^|\/)(?:obsidian-prism|antigravity-prism|agy-claude-style)\/(?:sidecars\/daemon\/main\.mjs|watch\.js|inject\.js)$/.test(file)) return true;
   if (!opts?.matchedLockPid) return script === 'watch.js' && !root;
@@ -350,12 +358,12 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
         const raw = fs.readFileSync(filePath, 'utf8').trim();
         if (!raw) continue;
         if (/^\d+$/.test(raw) && parseInt(raw, 10) === pid) {
-          return { matchedPid: true, startedAt: 0 };
+          return { matchedPid: true, lockFile: filePath, startedAt: 0 };
         }
         if (raw.startsWith('{')) {
           const parsed = JSON.parse(raw);
           if (Number(parsed?.pid) === pid) {
-            return { matchedPid: true, startedAt: Number(parsed?.startedAt || 0) };
+            return { matchedPid: true, lockFile: filePath, startedAt: Number(parsed?.startedAt || 0) };
           }
         }
       } catch {}
@@ -384,7 +392,7 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
       matchedLockPid: Boolean(info.matchedLockPid ?? lockMeta.matchedPid),
       lockStartedAt: Number(info.lockStartedAt ?? lockMeta.startedAt ?? 0),
       processStartMs: Number(info.processStartMs ?? info.startTime ?? 0),
-      cwd: info.cwd, argv: info.argv, lockFile: customLock,
+      cwd: info.cwd, argv: info.argv, lockFile: customLock || lockMeta.lockFile,
     });
   }
 

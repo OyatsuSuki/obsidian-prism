@@ -253,8 +253,9 @@ function snapshotBrainTree(root, fsImpl) {
     const hash = crypto.createHash('sha256');
     const fd = fsImpl.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     try {
-      let count;
-      while ((count = fsImpl.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      for (;;) {
+        const count = fsImpl.readSync(fd, buffer, 0, buffer.length, null);
+        if (!count) break;
         hash.update(buffer.subarray(0, count));
       }
       return hash.digest('hex');
@@ -268,21 +269,37 @@ function snapshotBrainTree(root, fsImpl) {
       entries.set(rel, null);
       for (const name of fsImpl.readdirSync(file)) visit(path.join(rel, name));
     } else if (st.isFile()) {
-      entries.set(rel, digest(file));
+      entries.set(rel, { digest: digest(file), stat: st });
     } else throw new Error(`Unsupported brain entry: ${file}`);
   }
   visit('');
   return entries;
 }
 
+function deleteVerifiedSource(root, entries, fsImpl) {
+  for (const [rel, entry] of entries) {
+    if (!entry) continue;
+    const st = fsImpl.lstatSync(path.join(root, rel));
+    if (['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs'].some(key => st[key] !== entry.stat[key])) {
+      throw new Error(`EXDEV source changed: ${rel}`);
+    }
+  }
+  // Never recursively delete a newly created file, even after verification.
+  for (const [rel, entry] of [...entries].reverse()) {
+    const file = path.join(root, rel);
+    if (entry === null) fsImpl.rmdirSync(file);
+    else fsImpl.unlinkSync(file);
+  }
+}
+
 function verifyBrainTree(root, expected, fsImpl) {
   const current = snapshotBrainTree(root, fsImpl);
-  if (current.size !== expected.size || [...expected].some(([rel, hash]) => current.get(rel) !== hash)) {
+  if (current.size !== expected.size || [...expected].some(([rel, entry]) => !current.has(rel) || current.get(rel)?.digest !== entry?.digest)) {
     throw new Error(`EXDEV copy verification mismatch: ${root}`);
   }
 }
 
-export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = process.platform } = {}) {
+export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = process.platform, writerExcluded = false } = {}) {
   const safeSrc = path.resolve(srcDir);
   const safeDst = path.resolve(dstDir);
   assertChainNoSymlinkSync(safeSrc, 'brain source', { fsImpl, platform });
@@ -298,37 +315,62 @@ export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = p
   } catch (err) {
     if (err?.code !== 'EXDEV') throw err;
   }
+  return copyBrainAcrossDevices(safeSrc, safeDst, fsImpl, platform, writerExcluded);
+}
+
+function copyBrainAcrossDevices(safeSrc, safeDst, fsImpl, platform, writerExcluded) {
   const tag = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   const tmpDst = path.join(path.dirname(safeDst), `.${path.basename(safeDst)}.tmp-${tag}`);
   const quarantine = path.join(path.dirname(safeSrc), `.${path.basename(safeSrc)}.quarantine-${tag}`);
+  let published = false;
   fsImpl.renameSync(safeSrc, quarantine);
   try {
     const entries = snapshotBrainTree(quarantine, fsImpl);
-    for (const [rel, hash] of entries) {
+    for (const [rel, entry] of entries) {
       const dest = path.join(tmpDst, rel);
-      if (hash === null) fsImpl.mkdirSync(dest, { mode: 0o700 });
+      if (entry === null) fsImpl.mkdirSync(dest, { mode: 0o700 });
       else fsImpl.copyFileSync(path.join(quarantine, rel), dest, fs.constants.COPYFILE_EXCL);
     }
     verifyBrainTree(tmpDst, entries, fsImpl);
     verifyBrainTree(quarantine, entries, fsImpl);
     if (fsImpl.existsSync(safeSrc) || fsImpl.existsSync(safeDst)) throw new Error('Brain path recreated during copy');
     fsImpl.renameSync(tmpDst, safeDst);
+    published = true;
     verifyBrainTree(safeDst, entries, fsImpl);
     verifyBrainTree(quarantine, entries, fsImpl);
     if (fsImpl.existsSync(safeSrc)) throw new Error('Brain source recreated during publication');
-    // Never recursively delete a newly created file, even after verification.
-    for (const [rel, hash] of [...entries].reverse()) {
-      const file = path.join(quarantine, rel);
-      if (hash === null) fsImpl.rmdirSync(file);
-      else fsImpl.unlinkSync(file);
-    }
+    // An open descriptor survives rename and can write after the final hash.
+    if (writerExcluded !== true) return { method: 'copy-verify-retain', quarantineRetained: true, quarantine };
+    deleteVerifiedSource(quarantine, entries, fsImpl);
     return { method: 'copy-verify-delete' };
   } catch (err) {
     try { fsImpl.rmSync(tmpDst, { recursive: true, force: true }); } catch {}
-    throw new Error(`${err.message} (brain quarantine: ${quarantine})`, { cause: err });
+    throw recoverBrainSource(err, quarantine, safeSrc, published, fsImpl, platform);
   } finally {
     clearBrainScanCache();
   }
+}
+
+function recoverBrainSource(err, quarantine, src, published, fsImpl, platform) {
+  let reason = err.message;
+  if (!(published || fsImpl.existsSync(src))) {
+    try {
+      assertChainNoSymlinkSync(quarantine, 'brain quarantine', { fsImpl, platform });
+      assertChainNoSymlinkSync(src, 'brain source', { fsImpl, platform });
+      fsImpl.renameSync(quarantine, src);
+      return err;
+    } catch (failure) { reason = failure.message; }
+  }
+  const error = new Error(`${err.message} (brain quarantine: ${quarantine})`, { cause: err });
+  error.brainRecovery = { quarantine, published, reason };
+  return error;
+}
+
+// Required by the pre-upgrade conversation-archive module during publication and rollback.
+export function hasBrainRestoreConflictSync({ id, batchDir, brainDir, fsImpl = fs } = {}) {
+  const key = String(id || '').trim().toLowerCase();
+  return GUID_RE.test(key) && fsImpl.existsSync(path.resolve(batchDir, 'brain', key)) &&
+    fsImpl.existsSync(path.resolve(brainDir || getDefaultBrainDir(), key));
 }
 
 export function archiveBrainForItems({
@@ -373,14 +415,16 @@ export function archiveBrainForItems({
     const stats = measureDirTreeStatsSync(src, 5, fsImpl);
     const dst = path.join(batchBrainDir, id);
     try {
-      moveDirFn(src, dst, { fsImpl });
+      const result = moveDirFn(src, dst, { fsImpl });
+      if (result?.quarantineRetained) item.brainQuarantine = result.quarantine;
       item.brainArchived = true;
       item.brainBytes = stats.bytes;
       item.brainRelPath = `brain/${id}`;
       movedBrainCount += 1;
       movedBrainBytes += stats.bytes;
     } catch (err) {
-      failedBrain.push({ id, error: err?.message || String(err) });
+      if (err.brainRecovery) item.brainRecovery = err.brainRecovery;
+      failedBrain.push({ id, error: err?.message || String(err), brainRecovery: item.brainRecovery });
     }
   }
   return { movedBrainCount, movedBrainBytes, failedBrain };
@@ -402,8 +446,8 @@ export function restoreBrainForItem({
   if (fsImpl.existsSync(dst)) {
     return { moved: false, conflict: true, src, dst };
   }
-  moveDirFn(src, dst, { fsImpl });
-  return { moved: true, src, dst };
+  const result = moveDirFn(src, dst, { fsImpl });
+  return { moved: true, src, dst, ...result };
 }
 
 export function computeMemoryPressureReport({

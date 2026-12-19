@@ -17,28 +17,38 @@ function readPidRecord(file) {
     const record = JSON.parse(raw);
     const pid = typeof record === 'number' ? record : record?.pid;
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('Invalid PID');
-    return { pid, token: record?.token, raw };
+    return { pid, token: record?.token, startedAt: record?.startedAt, raw };
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
 }
 
-async function stopPidOwner(file, { alive, expected, terminate }) {
+function removeStoppedRecord(file, raw, requireStopped) {
+  const current = readPidRecord(file);
+  if (current?.raw === raw) fs.unlinkSync(file);
+  else if (current && requireStopped) throw new Error('PID owner changed during shutdown');
+}
+
+async function stopPidOwner(file, { alive, expected, terminate, requireStopped = false }) {
   if (!fs.existsSync(file)) return null;
   const release = lockPidFile(file);
   try {
     const owner = readPidRecord(file);
     if (!owner) return null;
     const { pid, raw } = owner;
+    const running = alive(pid);
+    if (running && (pid === process.pid || !expected(pid, owner))) {
+      if (requireStopped) throw new Error(`Cannot verify live PID owner ${pid} for ${file}`);
+      return null;
+    }
     let stopped = null;
-    if (alive(pid)) {
-      if (pid === process.pid || !expected(pid)) return null;
+    if (running) {
       const result = await terminate(pid);
       if (!result.exited || alive(pid)) throw new Error('Previous owner is still running');
       if (result.signaled) stopped = pid;
     }
-    if (readPidRecord(file)?.raw === raw) fs.unlinkSync(file);
+    removeStoppedRecord(file, raw, requireStopped);
     return stopped;
   } finally { release(); }
 }

@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import vm from 'node:vm';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 
@@ -1409,7 +1410,7 @@ test('unchanged Git HEAD retries incomplete file deployment and rejected windows
   const attempt = fail => executeGitPullHotReload({
     rootDir, getCdp: () => ({}), log() {}, invokeRebuildBundle() {},
     getSessions: () => [{ session: {} }, { session: {}, second: true }],
-    invokeApplyToEntry: async e => { if (fail && e.second) throw new Error('window closed'); },
+    invokeApplyToEntry: async e => { if (fail && e.second) throw new Error('window closed'); return { status: 'ok' }; },
   }, { repoDir, commit: head.slice(0, 7) }, 'pull', git);
   const missing = await attempt(false);
   assert.match(missing.error, /payload.js/);
@@ -1472,6 +1473,31 @@ test('a failed enabled channel keeps the Git deployment pending until the same H
   assert.equal(retried.hotReloaded, true, retried.error);
   assert.equal(deploymentStatus(upd, repoDir, head).pending, false);
   assert.equal(entry.fsmState, 'HEALTHY_BACKOFF');
+  const { createCh1Templates } = require('../src/compiler/ch1-templates.cjs');
+  const wrapper = createCh1Templates({ pluginVersion: 'test' }).getInjectWrapperTemplate();
+  const initFailure = vm.runInNewContext(wrapper, {
+    window: {}, document: { documentElement: {}, addEventListener() {} }, clearTimeout,
+    __AG_INJ_BOOTCFG__: {}, __AG_INJ_CODEHASH__: 'current', __AG_INJ_BUNDLE__() { throw new Error('Ch1 failed'); },
+  });
+  const evaluate = entry.session.evaluate;
+  for (const result of [initFailure, { status: 'error: Ch1 failed' }, { status: 'unexpected' }, { ok: true }]) {
+    entry.session.evaluate = async expr => expr === 'main' ? result : evaluate(expr);
+    const attempt = await apply();
+    assert.equal(attempt.hotReloaded, false);
+    assert.equal(attempt.pendingDeployment, true);
+    assert.match(attempt.error, result === initFailure ? /Ch1 failed/ : /Ch1/);
+    assert.equal(entry.fsmState, 'HEALING');
+  }
+  entry.session.evaluate = async () => ({ status: 'deferred' });
+  assert.equal((await apply()).hotReloaded, true);
+  assert.equal(entry.fsmState, 'AWAITING_DOM');
+  entry.session.send = async () => ({});
+  const deferred = await apply();
+  assert.equal(deferred.hotReloaded, false);
+  assert.equal(deferred.pendingDeployment, true);
+  assert.match(deferred.error, /Ch1: new document script registration failed/);
+  assert.equal(entry.fsmState, 'HEALING');
+  entry.session.evaluate = evaluate;
   // Even without a new commit, failed registration must remain retryable.
   entry.session.send = async () => ({});
   const unregistered = await apply();

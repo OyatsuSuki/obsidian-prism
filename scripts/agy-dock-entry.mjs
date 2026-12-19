@@ -310,23 +310,32 @@ function dockPidFiles() {
 async function stopDockOwner(cdp, state, maxWaitMs) {
   const { stopPidOwner, readPidRecord } = dockPidFiles();
   const verified = pid => cdp.isExpectedDaemonProcess(pid, DAEMON_PID_FILE);
+  const legacy = state?.managedBy === 'agy-dock' && state.token == null;
   await stopPidOwner(DAEMON_PID_FILE, {
     alive: isPidAlive,
-    // Windows tasklist does not provide argv. A matching managed owner may
-    // respond to the cooperative stop file, but must never be signalled blindly.
-    expected: pid => verified(pid) || (state?.managedBy === 'agy-dock' && state.pid === pid &&
-      !!state.token && state.token === readPidRecord(DAEMON_PID_FILE)?.token),
+    expected(pid, owner) {
+      if (!legacy && verified(pid)) return true;
+      if (state?.managedBy !== 'agy-dock' || state.pid !== pid || !owner.token) return false;
+      if (!legacy) return state.token === owner.token;
+      // Older Dock wrote its state immediately before claiming the token-bearing lock.
+      const claimed = owner.startedAt;
+      return Number.isFinite(claimed) && Math.abs(Date.parse(state.startedAt) - claimed) <= 120000;
+    },
     terminate: async pid => {
       const owner = readPidRecord(DAEMON_PID_FILE);
       if (owner?.pid !== pid) return { signaled: false, exited: false };
       const exited = await stopPidGracefully(owner, maxWaitMs, () =>
-        readPidRecord(DAEMON_PID_FILE)?.raw === owner.raw && verified(pid));
+        !legacy && readPidRecord(DAEMON_PID_FILE)?.raw === owner.raw && verified(pid));
       return { signaled: exited, exited };
     },
   });
   if (readPidRecord(DAEMON_PID_FILE)) throw new Error('Dock daemon owner changed or could not be verified');
   removeFileSafe(STOP_SIGNAL_FILE);
   removeFileSafe(STATE_FILE);
+}
+
+function replacementActive() {
+  return fs.existsSync(DAEMON_PID_FILE) || fs.existsSync(STATE_FILE);
 }
 
 async function cleanupPageDom(cdp, fallbackPort) {
@@ -351,7 +360,9 @@ async function cleanupPageDom(cdp, fallbackPort) {
       if (!page || !page.webSocketDebuggerUrl) continue;
       let session = null;
       try {
+        if (replacementActive()) return;
         session = await cdp.CdpSession.connect(page.webSocketDebuggerUrl, 2000);
+        if (replacementActive()) return;
         await session.evaluate(cdp.REMOVE_EXPRESSION);
       } catch {
       } finally {
@@ -370,7 +381,7 @@ export async function runStop(cdp) {
   const state = readJsonSafe(STATE_FILE);
   await stopDockOwner(cdp, state, 2500);
   await cleanupPageDom(cdp, state?.port || null);
-  if (dockPidFiles().readPidRecord(DAEMON_PID_FILE)) {
+  if (replacementActive()) {
     console.log('[obsidian-prism] replacement owner active');
     return;
   }

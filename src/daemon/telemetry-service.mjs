@@ -481,14 +481,14 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
     entry,
     items: Array.isArray(rawItems) ? rawItems : null,
   });
-  const routeState = { owner: tel, preferredEntry: entry, scopeKey };
+  const routeState = { owner: tel, preferredEntry: entry, scopeKey, strictEntry: Boolean(entry && scopeKey !== 'local') };
 
   return RPC_ROUTE_STORAGE.run(routeState, async () => {
     const hasEntrySession = Boolean(entry && entry.session && !entry.session.closed);
     const entryScopeVerified = Boolean(entry && entry._usageScopeVerified === true);
     let client =
-      hasEntrySession && (scopeKey !== 'local' || !entryScopeVerified)
-        ? createScopedRendererClient(tel, entry, scopeKey, { strictEntry: !entryScopeVerified })
+      routeState.strictEntry || (hasEntrySession && !entryScopeVerified)
+        ? createScopedRendererClient(tel, entry, scopeKey, { strictEntry: true })
         : await tel.ensureLsClient();
 
     const backendPack = await fetchBackendTrajectorySummaries(tel, client, usageCore, action === 'list-summaries', {

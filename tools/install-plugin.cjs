@@ -1407,6 +1407,7 @@ async function stopExistingDaemonInDir(targetDir, opts = {}) {
   const pidFile = path.join(targetDir, ".daemon.pid");
   const { stopPidOwner } = require("../src/utils/pid-file.cjs");
   return stopPidOwner(pidFile, {
+    requireStopped: opts.requireStopped,
     alive: opts.isPidAlive || isPidAlive,
     expected: opts.isExpectedDaemonProcess || (pid => isExpectedDaemonProcess(pid, pidFile)),
     terminate: pid => terminatePidAndWait(pid, opts),
@@ -1479,7 +1480,7 @@ async function installPlugin(opts = {}) {
   if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
     const legacyStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
     if (legacyStat?.isDirectory()) {
-      await stopExistingDaemonInDir(legacyDir, opts.daemonStopOpts);
+      await stopExistingDaemonInDir(legacyDir, { ...opts.daemonStopOpts, requireStopped: true });
       const legacyCfg = path.join(legacyDir, "config.json");
       const newCfg = path.join(targetDir, "config.json");
       if (assertNotSymbolicLink(legacyCfg, "legacy config.json")?.isFile()) {
@@ -1495,7 +1496,7 @@ async function installPlugin(opts = {}) {
     }
   }
 
-  const stoppedOldPid = await stopExistingDaemonInDir(targetDir, opts.daemonStopOpts);
+  const stoppedOldPid = await stopExistingDaemonInDir(targetDir, { ...opts.daemonStopOpts, requireStopped: true });
 
   const { copiedFiles: syncedCount, missingOptional } = repoSync.syncPluginDirWithManifest({
     sourceDir, targetDir, rootFiles: ROOT_FILES_TO_SYNC,
@@ -1805,15 +1806,13 @@ async function uninstallPlugin(opts = {}) {
   if (isProtectedUserDataPath(targetDir)) {
     throw new Error(`Refusing to uninstall protected directory: ${targetDir}`);
   }
-  const stoppedPid = await stopExistingDaemonInDir(targetDir, opts.daemonStopOpts);
+  const stoppedPid = await stopExistingDaemonInDir(targetDir, { ...opts.daemonStopOpts, requireStopped: true });
   const legacyDir = getLegacyTempPluginDir(targetDir);
   if (legacyDir && !isProtectedUserDataPath(legacyDir)) {
-    try {
-      const legStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
-      if (legStat && legStat.isDirectory()) {
-        await stopExistingDaemonInDir(legacyDir, opts.daemonStopOpts);
-      }
-    } catch {}
+    const legStat = assertNotSymbolicLink(legacyDir, "legacy plugin directory");
+    if (legStat?.isDirectory()) {
+      await stopExistingDaemonInDir(legacyDir, { ...opts.daemonStopOpts, requireStopped: true });
+    }
   }
   let removedDomPages = 0;
 

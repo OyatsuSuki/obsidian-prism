@@ -1104,6 +1104,7 @@ export function archiveConversations({
       movedMb: finalManifest.movedMb,
       movedBrainCount,
       movedBrainMb: finalManifest.movedBrainMb,
+      retainedBrainQuarantines: movedItems.map(item => item.brainQuarantine).filter(Boolean),
       failedItems,
       partialSplits,
       remainingEstimatedMb: Number(Math.max(0, (scan.totalBytes - movedBytes) / 1048576).toFixed(1)),
@@ -1253,6 +1254,7 @@ function existingSqliteFiles(dir, candidates) {
 }
 
 function preflightRestore(item, batchDir, convDir, brainDir) {
+  if (item.brainRecovery) throw new Error(`Incomplete archive (brain quarantine: ${item.brainRecovery.quarantine})`);
   const { required, candidates } = sqliteGroup(item);
   const { id } = item;
   const sources = existingSqliteFiles(batchDir, candidates);
@@ -1318,6 +1320,7 @@ export function restoreArchiveBatch({
     const partialSplits = [];
     const resolvedBrainDir = getDefaultBrainDir({ convDir: safeConvDir, brainDir });
     let restoredBrainCount = 0;
+    const retainedBrainQuarantines = [];
 
     assertPathChainNoSymlinks(chosen.batchDir, 'batch directory');
     assertPathChainNoSymlinks(safeConvDir, 'conversations directory');
@@ -1343,6 +1346,7 @@ export function restoreArchiveBatch({
         if (plan.restoreBrain) {
           const result = restoreBrainForItem({ id: item.id, batchDir: chosen.batchDir, brainDir: resolvedBrainDir });
           if (!result.moved) throw new Error('Brain restoration failed');
+          if (result.quarantineRetained) retainedBrainQuarantines.push(result.quarantine);
           restoredBrainCount++;
         }
         restored.push(item.id);
@@ -1362,7 +1366,7 @@ export function restoreArchiveBatch({
       ...(failed.length ? { error: failed[0].error } : {}),
       batchName: chosen.batchName,
       restoredCount: restored.length,
-      restoredBrainCount,
+      restoredBrainCount, retainedBrainQuarantines,
       skippedCount: skipped.length,
       skipped,
       failed,

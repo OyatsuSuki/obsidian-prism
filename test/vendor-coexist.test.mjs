@@ -1967,10 +1967,17 @@ test('PrismDaemon security hardening: fail-closed iframe/context revocation, dis
     );
     assert.deepEqual(killedPids, []);
 
+    // A timestamped record cannot authorize stopping another installation.
+    assert.equal(pidDaemon.stopExistingDaemon({
+      inspectCommandLine: () => 'node /plugins/obsidian-prism/sidecars/daemon/main.mjs',
+      killProcess: mockKill,
+    }), false);
+    assert.deepEqual(killedPids, []);
+
     // 标准校验器面对真实 Obsidian Prism daemon 命令行 -> 允许终止
     assert.equal(
       pidDaemon.stopExistingDaemon({
-        inspectCommandLine: () => 'node /plugins/obsidian-prism/sidecars/daemon/main.mjs',
+        inspectCommandLine: () => `node "${path.join(targetPluginDir, 'sidecars/daemon/main.mjs')}"`,
         killProcess: mockKill,
       }),
       true

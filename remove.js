@@ -310,6 +310,7 @@ async function terminatePidAndWait(pid, opts = {}) {
 async function stopPidFile(filePath, label, opts = {}) {
   const { stopPidOwner } = require('./src/utils/pid-file.cjs');
   const stopped = await stopPidOwner(filePath, {
+    requireStopped: opts.requireStopped,
     alive: opts.isPidAlive || isPidAlive,
     expected: opts.isExpectedDaemonProcess || (pid => isExpectedDaemonProcess(pid, filePath)),
     terminate: pid => terminatePidAndWait(pid, opts),
@@ -328,7 +329,7 @@ async function stopWatcher(opts = {}) {
 
 async function main(argv = process.argv.slice(2), opts = {}) {
   const cli = parseCliArgs(argv);
-  await stopWatcher(opts);
+  await stopWatcher({ ...opts, requireStopped: cli.purgeData });
   const failures = [];
   const port = opts.noCdp ? null : (opts.readPort || readPort)();
   if (!port) {

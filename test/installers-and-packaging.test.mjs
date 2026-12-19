@@ -2387,34 +2387,36 @@ test('remove continues after a window failure and closes each connected session'
   assert.deepEqual(closed, applied);
 });
 
-test('upgrade keeps the daemon import graph complete at every file publication', async t => {
-  const targetDir = mkTmp();
-  t.after(() => fs.rmSync(targetDir, { recursive: true, force: true }));
-  copyUpdatedRuntimeFromRepo(ROOT_DIR, targetDir);
-  const inventory = JSON.parse(fs.readFileSync(path.join(targetDir, INSTALL_MANIFEST_FILENAME)));
-  assert.equal(inventory.version, cdp.PLUGIN_VERSION);
-  const added = new Set([
-    'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
-    'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
-  ]);
-  // Model the preceding tree by dropping the new edges and their four leaves.
-  for (const { path: rel } of inventory.files) {
-    const file = path.join(targetDir, rel);
-    if (added.has(rel)) fs.unlinkSync(file);
-    else if (/\.[cm]?js$/.test(rel)) {
-      const src = fs.readFileSync(file, 'utf8');
-      const old = src.replace(/^.*(?:response-limit\.mjs|proxy-cache-epoch\.mjs|repo-deployment\.mjs|pid-file\.cjs).*$/gm, '');
-      if (old !== src) fs.writeFileSync(file, old);
-    }
+test('upgrade links the baseline daemon at every publication and rollback', async t => {
+  const root = mkTmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const targetDir = path.join(root, 'plugin');
+  const archive = execFileSync('git', ['archive', '5b4d1f10', '--', '.', ':!assets/screenshots'], {
+    cwd: ROOT_DIR, maxBuffer: 32 << 20, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  for (const { typeflag, name, data } of parseTarEntries(archive)) {
+    if (typeflag !== '0') continue;
+    const file = path.join(targetDir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
   }
-  const published = [];
-  function checkGraph() {
+  // The live install also had 29 obsolete files left by earlier upgrades.
+  for (const rel of DEFAULT_OBSOLETE_PATHS) {
+    if (!/^vendor\/(periodic-picker|project-partitions|sidebar-studio|pulse-dashboard\/(compat|sidecars\/panel))\//.test(rel)) continue;
+    const file = path.join(targetDir, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+  }
+  const published = [], rolledBack = [];
+  const failures = [];
+  const env = { ...process.env, NODE_COMPILE_CACHE: path.join(root, 'compile-cache') };
+  function checkGraph(label) {
     const seen = new Set();
     function visit(rel) {
       if (seen.has(rel)) return;
       seen.add(rel);
       const file = path.join(targetDir, rel);
-      assert.ok(fs.existsSync(file), 'missing ' + rel + ' after ' + published.at(-1));
+      assert.ok(fs.existsSync(file), `missing ${rel} at ${label}`);
       const source = fs.readFileSync(file, 'utf8');
       for (const [, spec] of source.matchAll(/(?:\bfrom\s*|\bimport\s*|\brequire\(\s*)['"](\.\.?\/[^'"]+)['"]/g)) {
         visit(path.posix.join(path.posix.dirname(rel), spec));
@@ -2422,23 +2424,49 @@ test('upgrade keeps the daemon import graph complete at every file publication',
     }
     visit('sidecars/daemon/main.mjs');
     assert.ok(seen.has('src/daemon/pid-lock.mjs'));
+    // A fresh process links ESM named imports and reloads CJS and runtime JSON.
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e',
+      "import { PrismDaemon } from './sidecars/daemon/main.mjs';"], {
+      cwd: targetDir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) failures.push(`${label}\n${result.stderr}`);
   }
-  const res = await installPluginMod.installPlugin({
-    targetDir, startDaemon: false, syncShortcuts: false, createLauncher: false, cleanLegacySibling: false,
-    _atomicTestHooks: { beforeCommitFile(rel) { checkGraph(); published.push(rel); } },
-  });
-  assert.equal(res.ok, true);
-  assert.deepEqual(new Set(published.slice(0, added.size)), added);
-  assert.ok(published.length > 100);
-  checkGraph();
-  assert.equal(JSON.parse(fs.readFileSync(path.join(targetDir, INSTALL_MANIFEST_FILENAME))).version, cdp.PLUGIN_VERSION);
+  function trace(list, action) {
+    return (...args) => {
+      action(...args);
+      list.push(path.relative(targetDir, args.at(-1)).split(path.sep).join('/'));
+      checkGraph(`${list === published ? 'publish' : 'rollback'} ${list.length} ${list.at(-1)}`);
+    };
+  }
+  checkGraph('baseline');
+  await assert.rejects(installPluginMod.installPlugin({
+    targetDir, preserveExisting: true, startDaemon: false, syncShortcuts: false, createLauncher: false, cleanLegacySibling: false,
+    _atomicTestHooks: {
+      renameSync: trace(published, fs.renameSync), unlinkSync: trace(published, fs.unlinkSync),
+      rollbackRenameSync: trace(rolledBack, fs.renameSync), rollbackUnlinkSync: trace(rolledBack, fs.unlinkSync),
+      beforeVerify() {
+        assert.equal(JSON.parse(fs.readFileSync(path.join(targetDir, INSTALL_MANIFEST_FILENAME))).version, cdp.PLUGIN_VERSION);
+        throw new Error('force full rollback');
+      },
+    },
+  }), /force full rollback/);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(new Set(published.slice(0, 4)), new Set([
+    'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
+    'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
+  ]));
+  assert.ok(published.length >= 241);
+  assert.deepEqual(rolledBack, [...published].reverse());
+  t.diagnostic(`${published.length + 1} publication and ${rolledBack.length + 1} rollback states linked`);
 });
 
 test('both sync paths reject omitted static module dependencies before publishing', t => {
   const root = mkTmp();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const sourceDir = path.join(root, 'repo'), targetDir = path.join(root, 'target');
-  const dirs = ['sidecars', 'src'];
+  const dirs = ['sidecars', 'src', 'vendor'];
+  fs.mkdirSync(path.join(sourceDir, 'vendor/panel'), { recursive: true });
   fs.mkdirSync(path.join(sourceDir, 'sidecars/daemon'), { recursive: true });
   fs.mkdirSync(path.join(sourceDir, 'src'), { recursive: true });
   fs.mkdirSync(targetDir);
@@ -2446,7 +2474,22 @@ test('both sync paths reject omitted static module dependencies before publishin
   fs.writeFileSync(path.join(targetDir, 'plugin.json'), 'original');
   const rootFiles = ['plugin.json'];
   const hooks = { beforeCommitFile() { assert.fail('premature commit'); } };
+  const daemonFiles = ['main.mjs', 'sidecar.json', 'sensitive-path-rules.json'];
+  for (const name of daemonFiles) fs.writeFileSync(path.join(sourceDir, 'sidecars/daemon', name), '{}');
+  function rejectBoth(missing) {
+    assert.throws(() => copyUpdatedRuntimeFromRepo(sourceDir, targetDir, rootFiles, { syncSubdirs: dirs, _testHooks: hooks }), missing);
+    assert.throws(() => syncPluginDirWithManifest({ sourceDir, targetDir, rootFiles, dirs, _testHooks: hooks }), missing);
+    assert.equal(fs.readFileSync(path.join(targetDir, 'plugin.json'), 'utf8'), 'original');
+  }
+  for (const name of daemonFiles) {
+    const file = path.join(sourceDir, 'sidecars/daemon', name);
+    fs.unlinkSync(file);
+    rejectBoth(err => err.message.includes(`Missing required runtime file: sidecars/daemon/${name}`));
+    fs.writeFileSync(file, '{}');
+  }
   for (const [file, code, missing] of [
+    ['vendor/panel/app.mjs', "import './missing.mjs';", /missing\.mjs/],
+    ['vendor/panel/main.cjs', "require('./missing.cjs');", /missing\.cjs/],
     ['sidecars/daemon/main.mjs', "import { read }\n from './response-limit.mjs';", /response-limit\.mjs/],
     ['src/main.cjs', "const helper = require( /* local */ './helper.cjs');", /helper\.cjs/],
     ['src/main.cjs', 'const helper = require(`./helper.cjs`);', /helper\.cjs/],
@@ -2454,10 +2497,8 @@ test('both sync paths reject omitted static module dependencies before publishin
     ['src/index.js', "export * from './util.js';", /util\.js/],
   ]) {
     fs.writeFileSync(path.join(sourceDir, file), code);
-    assert.throws(() => copyUpdatedRuntimeFromRepo(sourceDir, targetDir, rootFiles, { syncSubdirs: dirs, _testHooks: hooks }), missing);
-    assert.throws(() => syncPluginDirWithManifest({ sourceDir, targetDir, rootFiles, dirs, _testHooks: hooks }), missing);
-    assert.equal(fs.readFileSync(path.join(targetDir, 'plugin.json'), 'utf8'), 'original');
-    fs.unlinkSync(path.join(sourceDir, file));
+    rejectBoth(missing);
+    fs.writeFileSync(path.join(sourceDir, file), '');
   }
   fs.writeFileSync(path.join(sourceDir, 'src/main.js'), "// require('./ignored.cjs')");
   syncPluginDirWithManifest({ sourceDir, targetDir, rootFiles, dirs });
@@ -2543,7 +2584,67 @@ test('legacy numeric PID stop paths reject unrelated node scripts and identify n
   }), true);
 });
 
-test('Dock stop does not remove a replacement PID or state during asynchronous page cleanup', async t => {
+test('Node ownership requires an unambiguous script argument under the recorded root', () => {
+  const root = '/plugins/obsidian-prism', main = `${root}/sidecars/daemon/main.mjs`;
+  const match = (...args) => cdp.matchesExpectedDaemonSignature('node', '', {
+    argv: ['node', ...args], cwd: root, matchedLockPid: true, lockFile: `${root}/.daemon.pid`,
+    lockStartedAt: 110000, processStartMs: 109000,
+  });
+  for (const prefix of [['-'], ['--', '-'], ['--', '-r'], ['--eval', '1'], ['-p', '1'], ['-e1'], ['--print=1'],
+    ['-r'], ['--import'], ['--require'], ['--loader'], ['--unknown'], ['--test'], ['--check']]) {
+    assert.equal(match(...prefix, main), false, prefix.join(' '));
+  }
+  assert.equal(match('/alternate/obsidian-prism/sidecars/daemon/main.mjs'), false);
+  assert.equal(match('other.js', main), false);
+  for (const prefix of [['--'], ['--require', 'x'], ['--import', 'x', '--'], ['-r', 'x'], ['--import=x'], ['--no-warnings']]) {
+    assert.equal(match(...prefix, main), true, prefix.join(' '));
+  }
+});
+
+test('installer and remove leave a numeric PID owned by a stdin program alone', async t => {
+  const root = mkTmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, '.daemon.pid');
+  const child = spawn(process.execPath, ['-', path.join(root, 'sidecars/daemon/main.mjs')], { stdio: ['pipe', 'ignore', 'ignore'] });
+  t.after(() => child.kill());
+  fs.writeFileSync(file, String(child.pid));
+  const opts = { kill() { assert.fail('stdin program received a signal'); } };
+  assert.equal(await installPluginMod.stopExistingDaemonInDir(root, opts), null);
+  assert.equal(await removeMod.stopPidFile(file, 'test', opts), null);
+  assert.equal(fs.readFileSync(file, 'utf8'), String(child.pid));
+});
+
+test('Windows tasklist-only live owner blocks standalone uninstall and data purge without signalling', async t => {
+  const root = mkTmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const targetDir = path.join(root, 'plugin'), hostConfigDir = path.join(root, 'config');
+  fs.mkdirSync(targetDir);
+  fs.mkdirSync(hostConfigDir);
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 500)'], { stdio: 'ignore' });
+  t.after(() => child.kill());
+  const file = path.join(targetDir, '.daemon.pid');
+  fs.writeFileSync(file, JSON.stringify({ pid: child.pid, token: 'owner', startedAt: Date.now() }));
+  const usageCachePath = path.join(hostConfigDir, 'obsidian-prism-usage-rollup-cache.json');
+  fs.writeFileSync(usageCachePath, 'keep');
+  const info = cdp.inspectProcessSync(child.pid, {
+    platform: 'win32', execFileSyncFn: () => `"node.exe","${child.pid}","Console","1","12 K"`,
+  });
+  assert.equal(info.commandLine, '');
+  const daemonStopOpts = {
+    isExpectedDaemonProcess: pid => cdp.isExpectedDaemonProcess(pid, { lockFile: file, procInfo: info }),
+    kill: () => assert.fail('unverified PID received a signal'),
+  };
+  await assert.rejects(installPluginMod.uninstallPlugin({
+    targetDir, hostConfigDir, daemonStopOpts, noCdp: true, syncShortcuts: false, purgeData: true, platformOverride: 'win32',
+  }), /owner/i);
+  await assert.rejects(removeMod.main(['--purge-data'], {
+    ...daemonStopOpts, hostConfigDir, usageCachePath, noCdp: true, daemonPidFile: file, watchPidFile: path.join(root, 'watch'),
+  }), /owner/i);
+  assert.ok(fs.existsSync(file));
+  assert.equal(fs.readFileSync(usageCachePath, 'utf8'), 'keep');
+});
+
+async function dockStopFixture(t) {
   const root = mkTmp();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const moduleFile = path.join(root, 'agy-dock-entry.mjs');
@@ -2554,18 +2655,68 @@ test('Dock stop does not remove a replacement PID or state during asynchronous p
   }
   const { runStop } = await import(pathToFileURL(moduleFile));
   const lock = path.join(root, '.daemon.pid'), state = path.join(root, '.agy-dock-state.json');
-  fs.writeFileSync(lock, JSON.stringify({ pid: 2147483647, token: 'old' }));
+  return { runStop, lock, state, signal: path.join(root, '.agy-dock-stop') };
+}
+
+test('validated tokenless Dock state can stop cooperatively but never authorizes a signal', async t => {
+  const { runStop, lock, state, signal } = await dockStopFixture(t);
+  const pid = 2147483646;
+  const start = Date.now();
+  fs.writeFileSync(lock, JSON.stringify({ pid, token: 'legacy-lock', startedAt: start }));
+  fs.writeFileSync(state, JSON.stringify({ managedBy: 'agy-dock', pid, startedAt: new Date(start).toISOString() }));
+  let alive = true;
+  const signals = [];
+  t.mock.method(process, 'kill', (n, sig) => {
+    assert.equal(n, pid);
+    if (sig !== 0) signals.push(sig);
+    if (fs.existsSync(signal)) {
+      const request = JSON.parse(fs.readFileSync(signal));
+      if (request.pid === pid && request.token === 'legacy-lock') alive = false;
+    }
+    if (!alive) throw Object.assign(new Error(), { code: 'ESRCH' });
+    return true;
+  });
+  const cdp = { isExpectedDaemonProcess: () => false, readPort() {} };
+  await runStop(cdp);
+  assert.equal(alive, false);
+  assert.deepEqual(signals, []);
+  assert.equal(fs.existsSync(lock), false);
+  assert.equal(fs.existsSync(signal), false);
+
+  // Even a positive process probe must not escalate a legacy request to SIGTERM.
+  fs.writeFileSync(lock, JSON.stringify({ pid, token: 'new-lock', startedAt: start }));
+  fs.writeFileSync(state, JSON.stringify({ managedBy: 'agy-dock', pid, startedAt: new Date(start).toISOString() }));
+  alive = true;
+  await assert.rejects(runStop({ ...cdp, isExpectedDaemonProcess: () => true }), /still running/);
+  assert.deepEqual(signals, []);
+  assert.equal(JSON.parse(fs.readFileSync(signal)).token, 'new-lock');
+  assert.ok(fs.existsSync(lock));
+});
+
+test('Dock stop rechecks ownership after page discovery and connection before renderer teardown', async t => {
+  const { runStop, lock, state } = await dockStopFixture(t);
   const replacement = JSON.stringify({ pid: process.pid, token: 'new' });
-  const lines = [];
+  const lines = [], removed = [], closed = [];
   t.mock.method(console, 'log', text => lines.push(text));
-  await runStop({ readPort: () => 1, async listPages() {
-    assert.equal(fs.existsSync(lock), false);
-    await Promise.resolve();
-    fs.writeFileSync(lock, replacement);
-    fs.writeFileSync(state, replacement);
-    return [];
-  } });
-  assert.equal(fs.readFileSync(lock, 'utf8'), replacement);
-  assert.equal(fs.readFileSync(state, 'utf8'), replacement);
-  assert.doesNotMatch(lines.join(' '), /stopped cleanly/);
+  for (const phase of ['none', 'list', 'connect']) {
+    fs.rmSync(state, { force: true });
+    fs.writeFileSync(lock, JSON.stringify({ pid: 2147483647, token: 'old' }));
+    const replace = () => { fs.writeFileSync(lock, replacement); fs.writeFileSync(state, replacement); };
+    await runStop({ readPort: () => 1, REMOVE_EXPRESSION: 'remove', async listPages() {
+      assert.equal(fs.existsSync(lock), false);
+      await Promise.resolve();
+      if (phase === 'list') replace();
+      return [{ webSocketDebuggerUrl: 'page' }];
+    }, CdpSession: { async connect() {
+      if (phase === 'connect') replace();
+      return { async evaluate(expr) { removed.push([phase, expr]); }, close() { closed.push(phase); } };
+    } } });
+    if (phase !== 'none') {
+      assert.equal(fs.readFileSync(lock, 'utf8'), replacement);
+      assert.equal(fs.readFileSync(state, 'utf8'), replacement);
+      assert.doesNotMatch(lines.at(-1), /stopped cleanly/);
+    }
+  }
+  assert.deepEqual(removed, [['none', 'remove']]);
+  assert.ok(closed.includes('connect'));
 });

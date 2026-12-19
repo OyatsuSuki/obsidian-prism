@@ -452,18 +452,26 @@ export async function applyAllChannelsToEntry(orch, entry) {
       return mainRes;
     }
 
+    const failures = [];
+    if (!mainScriptId) failures.push('Ch1: new document script registration failed');
+    if (mainRes?.ok === false || !['ok', 'deferred'].includes(mainRes?.status)) {
+      failures.push(`Ch1: ${extractChannelFailureDetail(mainRes).error}`);
+    }
+    const failed = () => {
+      entry.healthyStreak = 0;
+      entry.verifyDirty = true;
+      transitionEntryState(entry, ENTRY_FSM_STATES.HEALING, 'apply-failed');
+      return { ok: false, status: 'error', error: failures.join(', ') };
+    };
     if (ch1Outcome?.deferred) {
+      if (entry.session.closed || sidebarDocument !== entry.sidebarDocument) failures.push('document replaced');
+      if (failures.length) return failed();
       entry.lastVerifyAt = Date.now();
       entry.verifyDirty = false;
       entry.lastVerifiedCodeHash = orch.codeHash || '';
       return mainRes;
     }
 
-    const failures = [];
-    if (!mainScriptId) failures.push('Ch1: new document script registration failed');
-    if (!mainRes || mainRes.ok === false || mainRes.status === 'error' || mainRes.status === 'eval-error') {
-      failures.push('Ch1: ' + extractChannelFailureDetail(mainRes).error);
-    }
     const applyBatch = async specs => {
       const results = await Promise.allSettled(specs.map(spec => applySinglePersistentChannel(orch, entry, spec, getCurrentCfg)));
       results.forEach((result, i) => {
@@ -488,12 +496,7 @@ export async function applyAllChannelsToEntry(orch, entry) {
     }
 
     if (entry.session.closed || sidebarDocument !== entry.sidebarDocument) failures.push('document replaced');
-    if (failures.length) {
-      entry.healthyStreak = 0;
-      entry.verifyDirty = true;
-      transitionEntryState(entry, ENTRY_FSM_STATES.HEALING, 'apply-failed');
-      return { ok: false, status: 'error', error: failures.join(', ') };
-    }
+    if (failures.length) return failed();
     if (!ch1Outcome) recordEntryCh1Outcome(entry, mainRes, sidebarDocument);
     entry.lastVerifyAt = Date.now();
     entry.healthyStreak = 1;

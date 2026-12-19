@@ -1,5 +1,4 @@
 // Obsidian Prism — Read-only Host Renderer LS Wrapper RPC Adapter (Antigravity v2.34.0+)
-// Used ONLY as a fallback when language_server no longer exposes --csrf_token on the command line.
 // Strictly read-only allowlist; projects numeric/structural telemetry in-renderer and strips all prompts,
 // message text, snippets, tool payloads, and token breakdown trees before crossing CDP.
 import crypto from 'node:crypto';
@@ -204,6 +203,7 @@ export function normalizeRendererQuotaSummary(raw) {
   const out = { response: quotaResponse(groups, buckets) };
   const at = [raw?.fulfilledTimeStamp, raw?.sourceUpdatedAt].find(Number.isFinite);
   if (at != null) out.sourceUpdatedAt = at;
+  if (raw?.fulfilled === true) out.fulfilled = true;
   if (raw?.quotaSource) out.quotaSource = strOr(raw.quotaSource);
   if (raw?.scope != null || raw?.quotaScope != null) out.quotaScope = strOr(raw.scope ?? raw.quotaScope);
   if (raw?.readFailed != null || raw?.quotaReadFailed != null) out.quotaReadFailed = raw.readFailed === true || raw.quotaReadFailed === true;
@@ -460,6 +460,7 @@ function buildRendererRpcParams(method, body = {}) {
     throw new Error(`Unsupported renderer RPC method: ${String(method)}`);
   }
   const safeParams = { method };
+  if (Number.isSafeInteger(body?.providerGeneration)) safeParams.gen = body.providerGeneration;
   if (method === 'GetCascadeTrajectory' || method === 'PeekContextState') {
     const cid = typeof body?.cascadeId === 'string' ? body.cascadeId.trim() : '';
     if (!GUID_RE.test(cid)) throw new Error('Invalid cascadeId for renderer RPC');
@@ -521,14 +522,14 @@ const refTtl = isRemoteWin ? 30000 : 15000;
 const clearCachedRef = (key) => { try { if (g) delete g[key]; } catch {} };
 const saveCachedRef = (key, v) => {
   if (!g || !v) return;
-  const box = { r: typeof WeakRef === 'function' ? new WeakRef(v) : v, t: Date.now() };
+  const box = { gen: params.gen, r: typeof WeakRef === 'function' ? new WeakRef(v) : v, t: Date.now() };
   try { Object.defineProperty(g, key, { value: box, configurable: true, writable: true, enumerable: false }); }
   catch { try { g[key] = box; } catch {} }
 };
 const readCachedRef = (key) => {
   try {
     const entry = g && g[key];
-    if (!entry) return null;
+    if (!entry || (params.gen && entry.gen !== params.gen)) return null;
     if (entry.t && Date.now() - entry.t >= refTtl) return null;
     const ref = entry.r || entry;
     return typeof ref.deref === 'function' ? ref.deref() : ref && ref.value ? ref.value : ref;
@@ -675,7 +676,8 @@ const findReduxQuota = () => {
     const key = scope === 'all' ? scope : 'scope:' + scope;
     const q = findReduxStore()?.getState()?.modelQuotaApi?.queries?.[key];
     return { response: q?.data, scope, fulfilledTimeStamp: q?.fulfilledTimeStamp,
-      readFailed: !q?.data || q.data.readFailed === true || q.status === 'rejected',
+      readFailed: !q?.data || q.data.readFailed === true || q.status === 'rejected' || q.status === 'pending',
+      fulfilled: q?.status === 'fulfilled',
       quotaSource: 'redux-cache', refreshCapable: false };
   } catch { return null; }
 };
@@ -871,7 +873,7 @@ const collectVisibleMainIds = () => {
   try {
     if (typeof g.location?.href === 'string') addFrom(location.href);
     if (typeof g.document?.querySelectorAll === 'function') {
-      // 严格限定仅采集侧栏主对话行，排除子代理子树（避免主对话内子代理卡片 UUID 混入 protectedMainIds 导致永久漏归档）
+      // Exclude subagent IDs from protectedMainIds.
       const subTreeSel = '[data-testid="subagent-node"], [data-testid="subagent-tab-conversation"], [data-ag-sub-running]';
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"], nav [data-cascade-id], aside [data-cascade-id]');
       for (let i = 0; i < rows.length && i < 400 && seen.size < 512; i += 1) {
@@ -1091,10 +1093,11 @@ const execWithLs = async (activeLs, retry = false) => {
       buckets: Array.isArray(g?.buckets) ? g.buckets.map(mapB) : [],
     })) : [];
     const buckets = Array.isArray(root.buckets) ? root.buckets.map(mapB) : [];
+    const stamp = [r?.sourceUpdatedAt, r?.fulfilledTimeStamp, r?.fetchedAt].find(v => v !== undefined);
     const meta = direct ? {
       quotaSource: 'api', refreshCapable: r?.refreshCapable !== false,
       readFailed: r?.readFailed === true || r?.quotaReadFailed === true,
-      sourceUpdatedAt: [r?.sourceUpdatedAt, r?.fulfilledTimeStamp].find(Number.isFinite),
+      sourceUpdatedAt: stamp === undefined || Number.isFinite(stamp) ? stamp : null,
     } : r;
     return { ok: true, data: { ...meta, response: (${quotaResponse})(groups, buckets) } };
   }

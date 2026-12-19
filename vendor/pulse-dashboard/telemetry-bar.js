@@ -126,10 +126,13 @@
 
  function metricsHub(w, owner) {
   const key = '__agPrismMetricsResolve';
-  const hub = w.__agPrismMetricsHub ||= { seq: w.__agPrismMetricsSeq || 1e5, map: new Map(), prev: w[key] };
-  (hub.owners ||= new Set()).add(owner);
-  w[key] = hub.dispatch ||= (id, data) => hub.map.has(id)
+  w.__agPrismMetricsHub ||= { seq: w.__agPrismMetricsSeq || 1e5, map: new Map(), prev: w[key] };
+  const hub = w.__agPrismMetricsHub;
+  hub.owners ||= new Set();
+  hub.owners.add(owner);
+  hub.dispatch ||= (id, data) => hub.map.has(id)
    ? hub.map.get(id)(data) : typeof hub.prev === 'function' && hub.prev(id, data);
+  w[key] = hub.dispatch;
   hub.detach ||= (o) => {
    if (!hub.owners.delete(o) || hub.owners.size || hub.map.size) return;
    if (w[key] === hub.dispatch) { if (hub.prev) w[key] = hub.prev; else delete w[key]; }
@@ -145,7 +148,7 @@
   let cfg = { telemetryModule: 'auto', telemetryMetrics: 'auto', telemetryPopoverStyle: 'classic', language: 'auto' };
   let latestSnap = null, destroyed = false, pollTm = 0, hovTm = 0, inflight = null, inflightCid = null, lastCid = null;
   let unsubBus = null, mutObs = null, popQueued = false, popFrame = 0, classicCard = null, activeClassicFooter = null;
-  let nextRevision = 0, contextRevision = 0;
+  let nextRevision = 0, contextRevision = 0, lastKey = '';
   const pending = new Set(), revisions = new Map(), popTimers = [], popSigs = new WeakMap();
   const snapMap = new Map(), tuMap = new Map(), footMap = new Map(), trigMap = new Map();
   const isStale = () => destroyed || Boolean(win && win.__agPrismTelGen && win.__agPrismTelGen !== gen);
@@ -349,6 +352,10 @@
    if (inflight && inflightCid === cid && !freshContext && !quotaRefresh && !includeQuota) return inflight;
    inflightCid = cid;
    const key = cid?.toLowerCase() || '', revision = ++nextRevision;
+   if (key !== lastKey) {
+    latestSnap = null; snapMap.clear(); tuMap.clear(); revisions.clear();
+   }
+   lastKey = key;
    capSet(revisions, key, revision, 16);
    const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, includeQuota, selectLatest: true, includeConversations: false })
     .then((snap) => {

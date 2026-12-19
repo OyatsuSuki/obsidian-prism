@@ -71,10 +71,12 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
 
   function metricsHub(w, owner) {
     const key = '__agPrismMetricsResolve';
-    const hub = w.__agPrismMetricsHub ||= { seq: w.__agPrismMetricsSeq || 1e5, map: new Map(), prev: w[key] };
-    (hub.owners ||= new Set()).add(owner);
-    w[key] = hub.dispatch ||= (id, data) => hub.map.has(id)
+    w.__agPrismMetricsHub ||= { seq: w.__agPrismMetricsSeq || 1e5, map: new Map(), prev: w[key] };
+    const hub = w.__agPrismMetricsHub;
+    hub.owners ||= new Set(); hub.owners.add(owner);
+    hub.dispatch ||= (id, data) => hub.map.has(id)
       ? hub.map.get(id)(data) : isFn(hub.prev) && hub.prev(id, data);
+    w[key] = hub.dispatch;
     hub.detach ||= (o) => {
       if (!hub.owners.delete(o) || hub.owners.size || hub.map.size) return;
       if (w[key] === hub.dispatch) { if (hub.prev) w[key] = hub.prev; else delete w[key]; }
@@ -83,7 +85,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     };
     return hub;
   }
-
   const createHomeStudioPanelController = (cfg) => {
     const { usageCore, storageUsageCacheKey = 'ag-prism:trajRollup.v1', waitTickMs = 120, getHomeLayout, getLang, uiText, getDisplayName, ensureHooks, canMountRealCanvas, setAttrIfChanged, runGuardedMut } = cfg;
     const scOpt = cfg.scopeKey || '', isHostDead = cfg.isDestroyed;
@@ -200,7 +201,6 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       Promise.resolve().then(fn).then(done, () => done(null));
     });
     const callPrismMetricsBinding = (w, input) => new Promise((res) => {
-      // Both clients share IDs below the legacy 700M and 800M ranges.
       const hub = metricsHub(w, dispose), id = 1e8 + (++hub.seq & 0x1fffffff);
       const finish = (data) => {
         if (!hub.map.delete(id)) return;
@@ -238,7 +238,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           }
           if (gen !== qGen || isDestroyed()) return quotaSnap;
           gen = chk(snap?.[qk]);
-          if (hasUsableQuotas(snap)) { quotaSnap = snap; quotaFailAt = 0; quotaEpoch++; ok = true; quotaAt = isDegQ(snap) ? (manualAt = 0) : Date.now(); }
+          if (hasUsableQuotas(snap)) { quotaSnap = snap; quotaFailAt = 0; quotaEpoch++; ok = true; if (isDegQ(snap)) { quotaAt = 0; manualAt = 0; } else quotaAt = Date.now(); }
         } catch {}
         return quotaSnap;
       })();

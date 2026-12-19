@@ -1,5 +1,4 @@
 // Obsidian Prism — Omni Native Browser Router, Context Menu & Streaming Workbench Client (Ch2)
-// Guarantees: 0 custom side-dock, right-click menu in #ag-prism-overlay-portal, CSS.highlights zero-DOM-mutation + span fallback, style.css token alignment & zero-residue destroy()/sync().
 
 (function (root, factory) {
   'use strict';
@@ -781,7 +780,6 @@
       };
     }
 
-    // ── Legacy `.ag-omni-dock` Residue Sweeper (#209) ────────────────────────
     function purgeLegacyOmniDock() {
       if (!D || typeof D.querySelectorAll !== 'function') return;
       try {
@@ -805,7 +803,6 @@
       } catch (_) {}
     }
 
-    // ── Bridge / RPC Client (`__agPrismOmniBridge` + `__agPrismOmniCall`) ────
     let previousResolver;
     function resolveRpc(id, res) {
       const entry = pendingRpc.get(id);
@@ -831,7 +828,9 @@
         }
         if (typeof W.__agPrismOmniCall === 'function') {
           installRpcResolver();
-          const id = W.__agPrismOmniSeq = ((W.__agPrismOmniSeq || 0) + 1) & 0x3fffffff || 1;
+          W.__agPrismOmniSeq ||= 100000 + ((Date.now() & 0xffff) << 4);
+          const id = ((W.__agPrismOmniSeq + 1) & 0x3fffffff) || 1;
+          W.__agPrismOmniSeq = id;
           return new Promise((resolve) => {
             const timer = setTimeout(() => { pendingRpc.delete(id); resolve({ ok: false, timeout: true }); }, timeoutMs);
             pendingRpc.set(id, { resolve, timer });
@@ -935,7 +934,14 @@
       }
       const selector = '[data-testid="conversation-view"]';
       const focused = D?.activeElement?.closest?.(selector);
-      const view = focused?.isConnected ? focused : D?.querySelector?.(selector);
+      const visible = el => {
+        if (!el?.isConnected || el.hidden || el.closest?.('[hidden],[aria-hidden="true"]')) return false;
+        const style = W.getComputedStyle?.(el) || el.style;
+        if (style?.display === 'none' || style?.visibility === 'hidden') return false;
+        const rect = el.getBoundingClientRect?.();
+        return !rect || (rect.width > 0 && rect.height > 0);
+      };
+      const view = visible(focused) ? focused : Array.from(D?.querySelectorAll?.(selector) || []).find(visible);
       const cascadeId = view?.getAttribute?.('data-cascade-id');
       if (GUID_RE.test(cascadeId)) return { kind: 'cascadeId', cascadeId };
       for (const el of view?.querySelectorAll?.('[data-cascade-id]') || []) {
@@ -1482,7 +1488,6 @@
       return null;
     }
 
-    // ── Zero-DOM-Mutation CSS Highlight Hit-Testing ──────────────────────────
     function resolveCaretPoint(clientX, clientY) {
       if (!D || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
       try {
@@ -1669,7 +1674,6 @@
       }
     }
 
-    // ── Safe Incremental Scanner (`CSS.highlights` Primary + `<span>` Fallback) ─
     function isExcludedElement(el) {
       if (!el || el.nodeType !== 1) return true;
       if (SKIP_WALK_TAGS.has(el.tagName)) return true;

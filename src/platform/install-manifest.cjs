@@ -342,7 +342,7 @@ function pruneEmptyParentDirs(filePath, stopRoot) {
 // must never hide an incomplete distribution.
 function runtimeDependencies(item, byPath) {
   const file = item.entry.path;
-  if (!/^(?:src|sidecars\/daemon)\/.*\.[cm]?js$/.test(file)) return [];
+  if (!/^(?:src|sidecars|vendor)\/.*\.[cm]?js$/.test(file)) return [];
   const source = item.buf.toString('utf8');
   if (!/\b(?:import|require|export)\b/.test(source)) return [];
   const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
