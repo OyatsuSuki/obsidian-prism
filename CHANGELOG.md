@@ -5,6 +5,32 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.7] - 2026-12-20
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.7`**：全面适配 **Antigravity `2.42.0-1`**、完成全仓死代码清理与架构加固、并精选移植上游 **`v1.1.0-beta.6`** 的全部高价值修复（`#448`/PR #461、`#460`/PR #459、`#437`、`#453`/PR #454、分片编译缓存恢复与 `#465`），完整保留本分支精简 12 通道架构与个人定制。
+
+### Antigravity `2.42.0-1` 深度适配与活体兼容性修复
+- **共享宿主选择器契约与探针校正**：重构 `src/compat/host-selectors.cjs` 与 `scripts/probe-host-compat.mjs`，修复 `conversationView` 误匹配侧边栏会话行、`mainContentBody` 指向 `[data-main-content-body]`、`composerEditor` 锚定 Lexical 编辑器、`hoverCardPortal` 识别 `[data-hover-card-popup]`、`modelSelectorTrigger` 支持 `menu` 回退，并拆分 `stepPlan` 与 `thinkingTrigger`；修复 `scripts/profile-live-perf.mjs` 在 0 帧样本下误报 `HEALTHY` 的问题。
+- **配额新鲜度、作用域与跨账号隔离**：在 `renderer-rpc-adapter.mjs`、`store.mjs`、`quota-guard.mjs`、`telemetry-scope.mjs` 与 `telemetry-cache.mjs` 中完整保留 Redux `fulfilledTimeStamp` / `scope` / `readFailed` / `refreshCapable` 元数据，修正扁平桶冷却与时间戳溢出保护，根治切号与冷缓存下的跨账号配额及远端会话摘要串号问题。
+- **v2.42 界面、汉化与 9 大 Vendor 适配**：
+  - `host-i18n` 补齐侧边栏 `Projects`/`Conversations`/`Settings` 汉化，修复 React 复用文本节点卸载还原旧文案问题并启用低优先级节流。
+  - `thought-translator` 与 `ui-runtime.js` 支持 v2.42 合并工具调用文案（`Preparing tool calls (#)` / `ephemeral-tool-status`，排除 `tool-group-elapsed`），并根治同代重扫饿死与 4ms 并发测试抖动。
+  - `prompt-suggester` 与 `ui-runtime.js` 增加对 v2.42 原生预测徽标（`suggested-input-tab-badge`）与 typeahead 菜单的 Tab/Enter 共存保护。
+  - 适配 v2.42 `send-button` 发射动画、`running-items-card`、`[data-plugin-theme-wallpaper]` 主页与会话壁纸包裹层、`artifact-pdf-fallback`/`artifact-no-preview` 回退，以及 Linux 原生 sidecar 二进制名 `antigravity-app` 识别。
+
+### 稳定性、安全加固与性能/体积优化
+- **归档完整性、安装清单与保数据卸载**：全状态 manifest 恢复前预检完整 SQLite 组与 UUID 一致性；`EXDEV` 跨设备脑目录移动改用同盘隔离重命名并支持失败自动回挂；拆分 watcher 与 plugin 两套独立安装清单杜绝 `style.css` 自删与哈希错配；支持 `--preserve-existing` 字节级无损热同步，并在 `DEFAULT_OBSOLETE_PATHS` 清理 29 个已退役 vendor 孤儿文件；修复降级卸载器 `AG_PRISM_PURGE_DATA=0` 误递归删用户目录。
+- **守护进程单实例、通道哈希与渲染循环根治**：引入独占文件锁与生命周期代际守卫消除双启动与关停后定时器/会话/服务泄漏；修复 Windows `getDefaultWindowsAppStoragePath` 导出名错误；修复 Ch13/Ch15 通道哈希错配消除每轮 153 KB 重复注入；消除 Pulse 原生弹窗无限 `MutationObserver → rAF` 重绘循环，并统一共享 Metrics Hub 与跨重注单调请求序号；补齐 Workbench Studio 隔离夹具、日志脱敏、流式响应体限流与 Inline Diff 同步异常重试。
+- **死代码清理与体积优化**：删除全仓核验后的冗余/废弃实现（`TranscriptReader`、废弃 Swarm 发现分支、`cleanupObsoletePathsInDir`、`installedAgentExecutable`、重复原子文件实现等），通过 Ch1 共享 packed-data 解码器回收 **~2.56 KB**（`Ch1 auto = 386,583 B`），`Ch15` 与 `telemetry-bar.js` 同步保持充裕预算余量。
+
+### 上游 `v1.1.0-beta.6` 精选移植
+- **热自愈版本失配熔断与版本文件延后落盘（`#448` / PR #461）**：在 `src/daemon/session-heal.mjs` 连续 3 次版本失配时自动熔断重注入，并在 `src/platform/install-manifest.cjs` 保持新增依赖优先的同时将 `plugin.json`/`install-manifest.json`/`package.json` 延后至阶段末提交（244/244 中间态与回滚态 ESM 链接验证通过）。
+- **桌宠半空抓取恢复与失焦 FX 显存释放（`#460` / PR #459）**：在 `src/frontend/dual-mascot-rig.js` 引入 `flightOwner` 防止半空重抓残留 `ballisticActive`，窗口失焦时抑制星光粒子并释放 FX 画布显存。
+- **局域网私有 IPv4 明文 HTTP 模型端点按配置直连（`#437`）**：在 `src/security/net-guard.mjs` 新增 `isLanModelEndpoint()` 并接入 `translator-service.mjs` 与 `suggester-service.mjs`，支持显式开启的私网 HTTP（含 80 端口）直连并自动绕过代理，公网仍强制 HTTPS 与 SSRF 防护。
+- **Windows 归档两段式进程过滤（`#453` / PR #454）**：抽离 `sidecars/daemon/archive-win-tasklist.mjs` 并接入 `archive-process-gate.mjs` / `archive-storage-probe.mjs`，避免 `tasklist /V` 卡顿并严格校验 CSV 行。
+- **分片编译缓存 stat 纪元与写入确认**：抽离 `src/compiler/bundle-source-stats.cjs`，在 `bundle-cache.cjs` / `bundle-cache-io.cjs` / `channel-orchestrator.mjs` 中保留同步校验期内的 `_selfStatMemo` 并强化分片写入确认与损坏自愈。
+- **历史会话双色调权限图标自动恢复（`#465`）**：在 `src/frontend/host-workbench-enhancer.js` 中监听权限触发器与 SVG 重挂并自动补染。
+
 ## [1.2.0-oyatsu.6] - 2026-12-16
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.6`**：选择性移植上游 `v1.0.9..v1.1.0-beta.5` 中的高价值修复与 Antigravity `2.40.0 / 2.40.1` 兼容适配，完整保留本分支精简 12 通道架构与全部个人定制。
