@@ -645,7 +645,7 @@ describe("css-compositor-zero-has", () => {
     assert.ok(ovRunLine.includes('contain:layout style;') && ovRunLine.includes('contain:paint;transform:translateZ(0);'), 'running rows must isolate layout/style and GPU-promote pulse bar');
 
     // 3) Top expensive rules pruned cleanly without regressing exemptions
-    const homeChildLine = styleCss.split('\n').find((l) => l.includes('.agy-home>div:not(.ag-cs-ripple-host)')) || '';
+    const homeChildLine = styleCss.split('\n').find((l) => l.includes('.agy-home>div:not([data-plugin-theme-wallpaper]):not(.ag-cs-ripple-host)')) || '';
     assert.ok(homeChildLine, 'L200 must narrow .agy-home>* to .agy-home>div:not(...)');
     const toolGroupLine = styleCss.split('\n').find((l) => l.includes('[data-testid="tool-group-collapsible"],[data-testid="worked-for-collapsible"])+div{')) || '';
     assert.ok(toolGroupLine.includes('&>:is(span,div){font-size:12.5px!important;line-height:18px!important}'), 'L253 must narrow descendant :is(span,div) to direct child &>:is(span,div)');
@@ -659,7 +659,8 @@ describe("css-compositor-zero-has", () => {
 
     const prefix = 'html[data-ag-cs-style][data-ag-cs-palette=obsidian][data-ag-cs-home=classic]:not([data-ag-prism-wallpaper=on])';
     const bgSel = `${prefix}>body:not([data-has-browser-hole=true]):not([data-has-drawer-browser-hole=true]) .agy-home:not([data-has-browser-hole=true])`;
-    const wpSel = `${prefix} .agy-home>img[data-testid=plugin-theme-home-wallpaper]`;
+    const wpSel = `${prefix} .agy-home>:is([data-plugin-theme-wallpaper="home"],img[data-testid=plugin-theme-home-wallpaper])`;
+    assert.ok(flatStyleCss.includes('.agy-home>div:not([data-plugin-theme-wallpaper])'), 'wallpaper wrappers stay below foreground content');
 
     const flatRules = [...flatStyleCss.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
     const bgRule = flatRules.find((m) => m[1].trim() === bgSel);
@@ -2795,6 +2796,16 @@ describe("step-plan-style", () => {
     assert.equal(ovShell.getAttribute('data-ag-overview-running'), '1', 'expanded 1fr running-items-panel with status-task-running must activate overview-running');
 
     runPanel.className = 'grid grid-rows-[0fr]';
+    const portal = makeNode('div', { attrs: { 'data-testid': 'running-items-card' } });
+    body.appendChild(portal);
+    ctl.sync({ o: true });
+    assert.equal(ovShell.hasAttribute('data-ag-overview-running'), false, 'empty sheet is not running');
+    portal.appendChild(makeNode('svg', { attrs: { 'data-testid': 'status-task-running' } }));
+    ctl.sync({ o: true });
+    assert.equal(ovShell.getAttribute('data-ag-overview-running'), '1', 'a portaled v2.42 task activates the overview');
+    portal.setAttribute('data-state', 'closed');
+    ctl.sync({ o: true });
+    assert.equal(ovShell.hasAttribute('data-ag-overview-running'), false, 'closed popover cannot keep the overview running');
     bgRowOv.appendChild(makeNode('svg', { attrs: { 'data-testid': 'status-task-running' } }));
     ctl.sync({ o: true });
     assert.equal(bgRowOv.getAttribute('data-ag-sub-running'), '1', 'background-task-row with status-task-running must get data-ag-sub-running="1"');

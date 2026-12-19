@@ -2931,6 +2931,8 @@ test('PR #51 queued-messages-card roof-perch: zero bottom gap, interactive roof 
   composerShell.appendChild(card);
 
   inputBox.appendChild(queuedWrap);
+  const runningCard = makeEl('div', { attrs: { 'data-testid': 'running-items-card' }, text: 'Running' });
+  inputBox.appendChild(runningCard);
   inputBox.appendChild(composerShell);
   rtcWrap.appendChild(inputBox);
   convView.appendChild(rtcWrap);
@@ -2991,6 +2993,8 @@ test('PR #51 queued-messages-card roof-perch: zero bottom gap, interactive roof 
     assert.equal(res.status, 'ok');
 
     // 1) Visible queued-messages-card becomes mascot roof anchor with zero bottom gap & full interactivity
+    assert.equal(runningCard.hasAttribute('data-ag-cs-queued'), false, 'running-items-card never participates in inline clearance');
+    assert.equal(runningCard.style.getPropertyValue('margin-bottom'), '');
     assert.equal(queuedWrap.hasAttribute('data-ag-cs-queued'), false, 'queued wrapper must have 0 bottom-gap attribute');
     assert.equal(queuedWrap.style.getPropertyValue('margin-bottom'), '', 'queued wrapper must have 0 inline margin-bottom');
     assert.equal(queuedCard.getAttribute('data-ag-cs-crab-anchor'), 'queued');

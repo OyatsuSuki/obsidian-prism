@@ -69,13 +69,27 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
   const getDoc = () => (typeof document < 'u' ? document : null), getWin = () => (typeof window < 'u' ? window : G);
   const getStoreApi = () => G.__agPrismHomeStorage || (typeof require === 'function' ? (() => { try { return require('../runtime/home-studio-storage.js'); } catch { return null; } })() : null);
 
+  function metricsHub(w) {
+    const hub = w.__agPrismMetricsHub || (w.__agPrismMetricsHub = { seq: 0, map: new Map() });
+    if (!hub.dispatch) {
+      if (!('prev' in hub)) hub.prev = w.__agPrismMetricsResolve;
+      hub.dispatch = (id, data) => {
+        const done = hub.map.get(id);
+        if (done) done(data);
+        else if (isFn(hub.prev)) hub.prev(id, data);
+      };
+    }
+    if (w.__agPrismMetricsResolve !== hub.dispatch) w.__agPrismMetricsResolve = hub.dispatch;
+    return hub;
+  }
+
   const createHomeStudioPanelController = (cfg) => {
     const { usageCore, storageUsageCacheKey = 'ag-prism:trajRollup.v1', waitTickMs = 120, getHomeLayout, getLang, uiText, getDisplayName, ensureHooks, canMountRealCanvas, setAttrIfChanged, runGuardedMut } = cfg;
     const scOpt = cfg.scopeKey || '', isHostDead = cfg.isDestroyed;
     let disposed = false, usageLoading = false, usageHasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false;
     const isDestroyed = () => disposed || !!isHostDead?.(), usageRecords = new Map(), replacedGreetings = new Map(), stApi = getStoreApi();
     const isColdRec = (id, r) => (stApi ? stApi.isColdId(id, r) : !!r?._cold);
-    let lastUsageFetchAt = 0, lastQuotaFetchAt = 0, lastQuotaFailAt = 0, lastQuotaTabTriggerAt = 0, lastManualRefreshAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, quotaBindingSeq = 0, usageDataEpoch = 0, deferredUsageTimer = 0, heatTipRaf = 0;
+    let lastUsageFetchAt = 0, lastQuotaFetchAt = 0, lastQuotaFailAt = 0, lastQuotaTabTriggerAt = 0, lastManualRefreshAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, usageDataEpoch = 0, deferredUsageTimer = 0, heatTipRaf = 0;
     let liveQuotaSnap = null, quotaPending = null, cachedAggData = null, panelSeat = null, panelEl = null, panelBody = null, heatTipEl = null, shownHeatCell = null, pendingHeatCell = null, pendingHeatGrid = null;
     let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local', selectedModel = '';
     const scopePrefKey = 'ag-prism:homeSessionScope.v1', HC = 'ag-cs-home-', QC = 'ag-cs-quota-';
@@ -133,8 +147,8 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     };
     loadScopeCache(curScope);
 
-    let qGen = 0, qCtx;
-    const clearQuota = (ctx) => { qCtx = ctx; quotaEpoch++; liveQuotaSnap = quotaPending = null; lastQuotaFetchAt = lastQuotaFailAt = 0; return ++qGen; };
+    let qGen = 0, qCtx, cancelBinding;
+    const clearQuota = (ctx) => { cancelBinding?.(); qCtx = ctx; quotaEpoch++; liveQuotaSnap = quotaPending = null; lastQuotaFetchAt = lastQuotaFailAt = 0; return ++qGen; };
     const switchScope = (next) => {
       const norm = normalizeScopeKey(next) || 'local';
       if (norm === curScope) return false;
@@ -180,18 +194,23 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const inCooldown = (at, ms, now = Date.now()) => at > 0 && now >= at && now - at < ms;
     const validQuotaGrp = (g) => Boolean(g && (!usageCore?.quotaWindows || usageCore.quotaWindows(g).length > 0));
     const hasUsableQuotas = (s) => Array.isArray(s?.groups) && s.groups.some(validQuotaGrp);
-    const withTimeout = (fn, ms, onT) => new Promise((res) => {
-      let s = 0, t = sT(() => { try { onT?.(); } catch {} d(null); }, ms), d = (v) => { if (!s) { s = 1; cT(t); res(v); } };
-      Promise.resolve().then(fn).then((v) => d(v || null), () => d(null));
+    const withTimeout = (fn, ms) => new Promise((res) => {
+      const t = sT(() => res(null), ms), done = (v) => { cT(t); res(v || null); };
+      Promise.resolve().then(fn).then(done, () => done(null));
     });
-    const callPrismMetricsBinding = (w, inp) => {
-      const k = '__agPrismMetricsResolve', id = 8e8 + (++quotaBindingSeq), prev = w[k];
-      let cb, done, rst = () => { if (!done) { done = 1; if (w[k] === cb) prev ? (w[k] = prev) : delete w[k]; } };
-      return withTimeout(() => new Promise((res) => {
-        w[k] = cb = (r, p) => (r === id ? (rst(), res(p && typeof p === 'object' ? p : null)) : isFn(prev) && prev(r, p));
-        try { w.__agPrismMetricsCall(JSON.stringify({ id, input: inp })); } catch { rst(); res(null); }
-      }), 10500, rst);
-    };
+    const callPrismMetricsBinding = (w, input) => new Promise((res) => {
+      const hub = metricsHub(w);
+      const id = 8e8 + ((++hub.seq) & 0x0fffffff);
+      const finish = (data) => {
+        if (!hub.map.delete(id)) return;
+        cancelBinding = null; cT(timer);
+        res(data && typeof data === 'object' ? data : null);
+      };
+      const timer = sT(finish, 10500);
+      cancelBinding = finish;
+      hub.map.set(id, finish);
+      try { w.__agPrismMetricsCall(JSON.stringify({ id, input })); } catch { finish(); }
+    });
     const isDegQ = (s) => !!(s && (s.quotaStale || s.quotaDegraded || s.degraded || s.stale));
     const refreshLiveTelemetrySnapshot = (force = false, opts = null) => {
       if (isDestroyed()) return liveQuotaSnap;
@@ -212,7 +231,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           if (!snap) {
             if (isPH && hm) await callHm(10500);
             else if (br) await wt(() => br.getMetrics(req), 10500);
-            else if (mc) pick(await callPrismMetricsBinding(win, req));
+            else if (mc && gen === qGen && !isDestroyed()) pick(await callPrismMetricsBinding(win, req));
             else if (!telOff && !hm && isFn(tel?.refresh)) await wt(() => tel.refresh(), 4500);
             if (!snap && !telOff && !qGen && isLoc) pick(tel?.getLatestSnapshot?.());
           }

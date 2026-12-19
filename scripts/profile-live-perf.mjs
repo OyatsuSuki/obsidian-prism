@@ -12,6 +12,7 @@ const ROOT_DIR = path.resolve(path.dirname(__filename), '..');
 export const DEFAULT_DURATION_MS = 3000;
 export const MIN_DURATION_MS = 500;
 export const MAX_DURATION_MS = 30000;
+const MIN_COVERAGE = 0.8;
 
 export function parseCliArgs(argv = []) {
   const args = {
@@ -67,7 +68,7 @@ export function buildPerfSampleExpression(durationMs = DEFAULT_DURATION_MS) {
     const html = doc && doc.documentElement ? doc.documentElement : null;
     const ga = (k) => (html && typeof html.getAttribute === 'function' ? html.getAttribute(k) : null);
 
-    const frameDeltas = [];
+    const frameDeltas = [], excludedGapsMs = [];
     const longTasks = [];
     let ltSupported = false;
     let obs = null;
@@ -86,56 +87,47 @@ export function buildPerfSampleExpression(durationMs = DEFAULT_DURATION_MS) {
       }
     }
 
-    let rafId = 0;
-    let startTs = 0;
-    let lastTs = 0;
-    let actualMs = 0;
+    const focused = () => typeof doc?.hasFocus === 'function' ? doc.hasFocus() : null;
+    const startFocused = focused(), startHidden = Boolean(doc?.hidden);
+    const startWall = nowFn();
+    let rafId = null, startTs = null, lastTs = null;
 
     try {
       await new Promise((resolve) => {
-        const startWall = nowFn();
-        const hardTimer = setTimeout(() => {
-          if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
-          rafId = 0;
-          actualMs = Math.max(1, nowFn() - (startTs || startWall));
-          resolve();
-        }, durMs + 250);
+        if (typeof requestAnimationFrame !== 'function') return resolve();
+        const hardTimer = setTimeout(resolve, durMs + 250);
 
         const step = (ts) => {
-          const t = typeof ts === 'number' ? ts : nowFn();
-          if (!startTs) {
+          const t = Math.max(startWall, typeof ts === 'number' ? ts : nowFn());
+          if (startTs === null) {
             startTs = t;
-            lastTs = t;
           } else {
             const dt = t - lastTs;
-            if (dt > 0 && dt < 2000) frameDeltas.push(dt);
-            lastTs = t;
+            if (dt >= 2000) excludedGapsMs.push(+dt.toFixed(2));
+            else if (dt > 0) frameDeltas.push(dt);
           }
+          lastTs = t;
           if (t - startTs >= durMs) {
             clearTimeout(hardTimer);
-            rafId = 0;
-            actualMs = Math.max(1, t - startTs);
+            rafId = null;
             resolve();
             return;
           }
           rafId = requestAnimationFrame(step);
         };
 
-        if (typeof requestAnimationFrame === 'function') {
-          rafId = requestAnimationFrame(step);
-        } else {
-          clearTimeout(hardTimer);
-          actualMs = durMs;
-          resolve();
-        }
+        rafId = requestAnimationFrame(step);
       });
     } finally {
-      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
       if (obs) {
         try { obs.disconnect(); } catch {}
       }
     }
 
+    const wallMs = nowFn() - startWall;
+    const actualMs = startTs === null ? wallMs : lastTs - startTs;
+    const capturedMs = frameDeltas.reduce((sum, dt) => sum + dt, 0);
     const sorted = frameDeltas.slice().sort((a, b) => a - b);
     const pct = (p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))] : 0);
     const frames = frameDeltas.length;
@@ -184,10 +176,17 @@ export function buildPerfSampleExpression(durationMs = DEFAULT_DURATION_MS) {
 
     return {
       sampledAt: new Date().toISOString(),
+      startHidden, startFocused,
       hidden: Boolean(doc && doc.hidden),
+      focused: focused(),
       fps: {
         frames,
         durationMs: +actualMs.toFixed(1),
+        wallMs: +wallMs.toFixed(1),
+        firstFrameDelayMs: startTs === null ? null : +(startTs - startWall).toFixed(1),
+        lastFrameMs: lastTs === null ? null : +(lastTs - startWall).toFixed(1),
+        coverageRatio: wallMs > 0 ? Math.min(1, capturedMs / wallMs) : 0,
+        excludedGapsMs,
         avgFps,
         p50FrameMs: +pct(0.5).toFixed(2),
         p95FrameMs: +pct(0.95).toFixed(2),
@@ -205,6 +204,7 @@ export function buildPerfSampleExpression(durationMs = DEFAULT_DURATION_MS) {
         canvasCount,
         activeCanvasCount,
         webgl2CanvasCount,
+        canvasInventory: { nonzeroSize: activeCanvasCount, webgl2MarkerMatches: webgl2CanvasCount },
         perfMode: (html && html.dataset && html.dataset.agCsPerfMode) || ga('data-ag-cs-perf-mode') || 'balanced',
         motionLevel: ga('data-ag-cs-motion') || 'unknown',
         targetFps: ga('data-ag-cs-target-fps') || 'unknown',
@@ -233,15 +233,29 @@ function fetchLoopbackJson(port, urlPath, timeoutMs = 2500) {
   });
 }
 
+const sufficientFrames = (fps) => fps?.frames > 0 && fps.avgFps !== 0 && fps.coverageRatio >= MIN_COVERAGE;
+
 export function evaluateHealthWarnings(sample) {
   const warnings = [];
   if (!sample) return ['missing-sample'];
-  if (sample.fps?.p95FrameMs > 28) warnings.push(`p95 帧间隔偏高 (${sample.fps.p95FrameMs} ms)`);
+  const fps = sample.fps;
+  if (!sufficientFrames(fps)) warnings.push(`有效帧不足或覆盖率低于 ${MIN_COVERAGE * 100}%`);
+  if (fps?.excludedGapsMs?.length) warnings.push(`已排除 ${fps.excludedGapsMs.length} 段长帧间隔 (>=2000 ms)`);
+  if (fps?.frames > 0 && fps.jankFramesOver20ms / fps.frames >= 0.1) warnings.push(`Jank 比例偏高 (${fps.jankFramesOver20ms}/${fps.frames})`);
+  if (fps?.maxFrameMs >= 100) warnings.push(`最差帧间隔过长 (${fps.maxFrameMs} ms)`);
+  if (sample.longTasks?.totalBlockingMs >= 100) warnings.push(`TBT 偏高 (${sample.longTasks.totalBlockingMs} ms)`);
+  if (fps?.p95FrameMs > 28) warnings.push(`p95 帧间隔偏高 (${fps.p95FrameMs} ms)`);
   if (sample.longTasks?.count > 5) warnings.push(`采样窗内 LongTask 过多 (${sample.longTasks.count} 次, TBT=${sample.longTasks.totalBlockingMs} ms)`);
   if (sample.dom?.canvasCount > 16) warnings.push(`页面 Canvas 数量偏多 (${sample.dom.canvasCount})`);
   if (sample.dom?.totalNodes > 12000) warnings.push(`DOM 节点数较高 (${sample.dom.totalNodes})`);
   if (sample.memory && sample.memory.usedJSHeapMB > 600) warnings.push(`JS 堆占用偏高 (${sample.memory.usedJSHeapMB} MB)`);
   return warnings;
+}
+
+export function evaluateHealth(sample) {
+  const warnings = evaluateHealthWarnings(sample);
+  if (!sufficientFrames(sample?.fps)) return { status: 'INCONCLUSIVE', warnings };
+  return { status: warnings.length ? 'ATTENTION' : 'HEALTHY', warnings };
 }
 
 export async function runLivePerfProfile(opts = {}) {
@@ -259,15 +273,13 @@ export async function runLivePerfProfile(opts = {}) {
   try {
     const expr = buildPerfSampleExpression(durationMs);
     const sample = await session.evaluate(expr, true, durationMs + 5000);
-    const warnings = evaluateHealthWarnings(sample);
     return {
       source: 'live-cdp-readonly',
       port,
       targetTitle: target.title || '',
       browser: versionInfo?.Browser || '',
       ...sample,
-      warnings,
-      status: warnings.length === 0 ? 'HEALTHY' : 'ATTENTION',
+      ...evaluateHealth(sample),
     };
   } finally {
     session.close();
@@ -275,13 +287,17 @@ export async function runLivePerfProfile(opts = {}) {
 }
 
 export function formatPerfReport(report) {
+  const fps = report.fps;
+  const { status, warnings } = report.status ? report : evaluateHealth(report);
   const lines = [
-    `=== Obsidian Prism Live Performance Profile (${report.status || 'OK'}) ===`,
+    `=== Obsidian Prism Live Performance Profile (${status}) ===`,
     `Window   : ${report.targetTitle || 'unknown'} | Port: ${report.port || '-'} | Host: ${report.browser || 'unknown'}`,
     `Mode     : perf=${report.dom?.perfMode} | motion=${report.dom?.motionLevel} | targetFps=${report.dom?.targetFps} | view=${report.dom?.isHome ? 'home' : report.dom?.isConv ? 'conv' : 'other'}`,
+    `Capture  : wall=${fps?.wallMs} ms | first=${fps?.firstFrameDelayMs ?? '-'} ms | last=${fps?.lastFrameMs ?? '-'} ms | coverage=${((fps?.coverageRatio || 0) * 100).toFixed(1)}% | excluded gaps (>=2000 ms)=${fps?.excludedGapsMs?.join(', ') || 'none'}`,
+    `State    : focused=${report.startFocused} -> ${report.focused} | hidden=${report.startHidden} -> ${report.hidden}`,
     `FPS      : avg=${report.fps?.avgFps} fps | p50=${report.fps?.p50FrameMs} ms | p95=${report.fps?.p95FrameMs} ms | max=${report.fps?.maxFrameMs} ms | jank(>20ms)=${report.fps?.jankFramesOver20ms}/${report.fps?.frames}`,
     `LongTask : count=${report.longTasks?.count} | TBT=${report.longTasks?.totalBlockingMs} ms | max=${report.longTasks?.maxDurationMs} ms (supported=${report.longTasks?.supported})`,
-    `DOM/GPU  : nodes=${report.dom?.totalNodes} | canvases=${report.dom?.canvasCount} (active=${report.dom?.activeCanvasCount}, webgl2=${report.dom?.webgl2CanvasCount}) | sleep(ripple=${report.dom?.rippleSleeping}, aura=${report.dom?.auraSleeping})`,
+    `DOM      : nodes=${report.dom?.totalNodes} | canvases=${report.dom?.canvasCount} (nonzero size=${report.dom?.activeCanvasCount}, WebGL2 marker matches=${report.dom?.webgl2CanvasCount}) | sleep(ripple=${report.dom?.rippleSleeping}, aura=${report.dom?.auraSleeping})`,
   ];
   if (report.worker) {
     lines.push(`Worker   : probe=${report.worker.probe?.ok ? 'ok' : report.worker.probe?.reason} | activeWorkers=${report.worker.activeWorkers} | fallbacks=${report.worker.totalFallbacks}`);
@@ -289,8 +305,8 @@ export function formatPerfReport(report) {
   if (report.memory) {
     lines.push(`Memory   : used=${report.memory.usedJSHeapMB} MB / total=${report.memory.totalJSHeapMB} MB / limit=${report.memory.jsHeapLimitMB} MB`);
   }
-  if (Array.isArray(report.warnings) && report.warnings.length > 0) {
-    lines.push(`Warnings : ${report.warnings.join('; ')}`);
+  if (Array.isArray(warnings) && warnings.length > 0) {
+    lines.push(`Warnings : ${warnings.join('; ')}`);
   }
   return lines.join('\n');
 }

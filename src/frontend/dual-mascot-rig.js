@@ -137,7 +137,6 @@
 
   const F = (rows, ox = 0, oy = 0, extra = null) =>
     extra ? { rows, ox, oy, ...extra } : { rows, ox, oy };
-  const rep = (s, n) => Array(n).fill(s);
 
   function mirrorFrame(fr, partW) {
     const w = max(...fr.rows.map((r) => r.length));
@@ -2415,7 +2414,6 @@
       const { minPx, maxPx } = crabBoundsPx();
       return clamp(round(x), minPx, maxPx);
     };
-    const crabMaxX = () => crabBoundsPx().maxPx;
     const nearestFreeCrab = (hx) => miniCrabs.filter((mc) => !mc.act || tickIdx - mc.act.start < 0).sort((m1, m2) => abs(crabHostCenter(m1) - hx) - abs(crabHostCenter(m2) - hx))[0] || null;
     const actorFree = (a, now) => !a.dragging && !a.ballisticActive && !a.stackedOn && !a.seq && a.y === 0 && !(a.overridePose === 'dangle' && now < a.overrideUntil);
     const mkSeg = (ticks, x0, x1, sprite, ex) => ({ ticks, x0, x1, y0: 0, y1: 0, sprite, ...ex });

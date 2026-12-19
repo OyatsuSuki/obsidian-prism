@@ -8,6 +8,108 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { collectStaticRuntimeChannelEntries } from '../scripts/build-common.mjs';
 import { PrismDaemon } from '../sidecars/daemon/main.mjs';
+import { buildPerfSampleExpression, evaluateHealth, formatPerfReport } from '../scripts/profile-live-perf.mjs';
+
+describe('read-only frame profiler', () => {
+  async function capture(timestamps, duration = 500) {
+    let now = 0, step, deadline;
+    const pending = vm.runInNewContext(buildPerfSampleExpression(duration), {
+      document: { hidden: false, hasFocus: () => now === 0 },
+      performance: { now: () => now },
+      setTimeout(cb, ms) { deadline = () => { now = ms; cb(); }; return 1; },
+      clearTimeout() { deadline = null; },
+      requestAnimationFrame(cb) { step = cb; return 0; },
+      cancelAnimationFrame() { step = null; },
+    });
+    for (now of timestamps) step(now);
+    deadline?.();
+    return pending;
+  }
+
+  test('empty, delayed and stalled windows are inconclusive, including timestamp zero', async () => {
+    const empty = await capture([]);
+    assert.equal(empty.fps.frames, 0);
+    assert.equal(empty.fps.firstFrameDelayMs, null);
+    assert.equal(empty.fps.lastFrameMs, null);
+    assert.equal(empty.fps.wallMs, 750);
+    assert.equal(evaluateHealth(empty).status, 'INCONCLUSIVE');
+    assert.match(formatPerfReport(empty), /INCONCLUSIVE/);
+    assert.equal(evaluateHealth({ fps: { frames: 1, avgFps: 0, coverageRatio: 1 } }).status, 'INCONCLUSIVE');
+    const late = await capture([550, 566, 582]);
+    assert.equal(late.fps.firstFrameDelayMs, 550);
+    assert.equal(late.fps.lastFrameMs, 582);
+    assert.equal(late.fps.coverageRatio, 32 / 750);
+    assert.equal(late.startFocused, true);
+    assert.equal(late.focused, false);
+    assert.equal(evaluateHealth(late).status, 'INCONCLUSIVE');
+    const stalled = await capture([0, 16, 2016, 2032], 2500);
+    assert.equal(stalled.fps.frames, 2);
+    assert.deepEqual([...stalled.fps.excludedGapsMs], [2000]);
+    assert.equal(stalled.fps.coverageRatio, 32 / 2750);
+    assert.equal(evaluateHealth(stalled).status, 'INCONCLUSIVE');
+    assert.match(formatPerfReport(stalled), /excluded gaps .*?=2000/);
+    const healthy = await capture(Array.from({ length: 51 }, (_, i) => i * 10));
+    assert.equal(healthy.fps.coverageRatio, 1);
+    assert.equal(evaluateHealth(healthy).status, 'HEALTHY');
+  });
+
+  test('jank, worst frame and TBT each flag a fast p95 independently', () => {
+    const fps = { frames: 100, coverageRatio: 1, avgFps: 60, p95FrameMs: 16 };
+    for (const [sample, reason] of [
+      [{ fps: { ...fps, jankFramesOver20ms: 12, p95FrameMs: 23 } }, /Jank/],
+      [{ fps: { ...fps, maxFrameMs: 180 } }, /最差帧/],
+      [{ fps, longTasks: { count: 1, totalBlockingMs: 150 } }, /TBT/],
+    ]) {
+      const report = evaluateHealth(sample);
+      assert.equal(report.status, 'ATTENTION');
+      assert.equal(report.warnings.length, 1);
+      assert.match(report.warnings[0], reason);
+    }
+  });
+});
+
+test('Home Studio shares one metrics dispatcher across reinjections and releases only its own requests', async () => {
+  const src = fs.readFileSync(path.join(import.meta.dirname, '../src/frontend/home-studio-panel.js'), 'utf8');
+  const ids = [], forwarded = [], timers = new Set();
+  const win = {
+    __agPrismMetricsCall(raw) { ids.push(JSON.parse(raw).id); },
+    __agPrismMetricsResolve(id) { forwarded.push(id); },
+    setTimeout(fn) { timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  };
+  const inject = () => {
+    vm.runInNewContext(src, win);
+    return win.__agPrismHomeStudioPanel.createHomeStudioPanelController({});
+  };
+  const first = inject(), pending = first.refreshLiveTelemetrySnapshot(true);
+  const hub = win.__agPrismMetricsHub, dispatch = win.__agPrismMetricsResolve;
+  const pulseId = 7e8 + ((++hub.seq) & 0x0fffffff);
+  let pulse;
+  hub.map.set(pulseId, (data) => { pulse = data; hub.map.delete(pulseId); });
+  first.dispose();
+  assert.equal(await pending, null);
+  assert.equal(hub.map.has(ids[0]), false);
+  assert.equal(timers.size, 0);
+  const next = inject(), current = next.refreshLiveTelemetrySnapshot(true);
+  assert.equal(win.__agPrismMetricsResolve, dispatch);
+  assert.deepEqual(ids, [800000001, 800000003]);
+  dispatch(ids[0], { groups: [{ stale: true }] });
+  assert.deepEqual(forwarded, [ids[0]]);
+  assert.equal(next.getFsmState().quota, 'loading');
+  dispatch(pulseId, 'pulse');
+  assert.equal(pulse, 'pulse');
+  const fresh = { groups: [{ remaining: 50 }] };
+  dispatch(ids[1], fresh);
+  assert.equal(await current, fresh);
+  assert.equal(hub.map.size, 0);
+  assert.equal(timers.size, 0);
+  const timed = next.refreshLiveTelemetrySnapshot(true);
+  for (const expire of timers) expire();
+  await timed;
+  assert.equal(hub.map.size, 0);
+  assert.equal(win.__agPrismMetricsResolve, dispatch);
+  next.dispose();
+});
 
 describe("perf-optimizations", () => {
   const require = createRequire(import.meta.url);
@@ -4532,6 +4634,94 @@ describe("runtime-bus-and-reflow-guards", () => {
 
     return { win, doc, html, head, body, makeEl, makeText, mos, ios, flushRafs, advance, getNow: () => now, setNow: (v) => { now = v; } };
   }
+
+  test('v2.42 send icons launch for both IDs and Enter ignores active typeahead completions', () => {
+    const env = createRichMockDom();
+    let sends = 0;
+    env.win.__agAnimatedIcons = { renderIcon: () => '<svg></svg>' };
+    env.win.__agPrismConvAura = {
+      createConvAuraController: () => ({
+        sync() {}, refreshTheme() {}, unmount() {}, setActiveView() {}, setSemanticState() {}, prime() {}, wake() {},
+        getInstance: () => null, advancePhase: () => 'off', triggerStart() { sends++; },
+      }),
+    };
+    const box = env.makeEl('div', { 'data-testid': 'agent-input-box' });
+    const editor = env.makeEl('div', { role: 'combobox', contenteditable: 'true' });
+    box.appendChild(editor);
+    const buttons = ['send-button', 'input-send-button', 'input-cancel-button', 'stop-button'].map((id) => {
+      const button = env.makeEl('button', { 'data-testid': id });
+      button.appendChild(env.makeEl('svg'));
+      return box.appendChild(button);
+    });
+    env.body.appendChild(box);
+    for (const file of ['stream-choreography.js', 'ui-runtime.js']) {
+      vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/frontend', file), 'utf8'), env.win);
+    }
+    env.win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, mascot: 'off' });
+    env.flushRafs();
+    assert.deepEqual(buttons.map((b) => b.getAttribute('data-ag-cs-icon-injected')), ['arrow-up-launch', 'arrow-up-launch', null, null]);
+    const enter = () => env.win.dispatchEvent({ type: 'keydown', target: editor, key: 'Enter' });
+    editor.setAttribute('aria-expanded', 'true');
+    enter();
+    editor.setAttribute('aria-expanded', 'false');
+    editor.setAttribute('aria-activedescendant', 'typeahead-item-0');
+    enter();
+    editor.removeAttribute('aria-activedescendant');
+    const menu = env.makeEl('div', { 'data-mention-menu': '' });
+    env.body.appendChild(menu);
+    enter();
+    menu.removeAttribute('data-mention-menu');
+    menu.setAttribute('role', 'listbox');
+    enter();
+    assert.equal(sends, 0);
+    menu.setAttribute('data-state', 'closed');
+    enter();
+    assert.equal(sends, 1);
+    menu.removeAttribute('data-state');
+    menu.hidden = true;
+    enter();
+    assert.equal(sends, 2);
+    const pre = env.makeEl('pre', { 'data-ag-cs-rich-pre': '1', 'data-ag-cs-code-sticky': '1' });
+    env.body.appendChild(pre);
+    env.win.__agPrism.destroy();
+    assert.equal(pre.hasAttribute('data-ag-cs-rich-pre'), false, 'core fallback cleans markers even without a mounted enhancer');
+    assert.equal(pre.hasAttribute('data-ag-cs-code-sticky'), false);
+  });
+
+  test('v2.42 running sheet sends overlay updates for portal mount, status changes and close', () => {
+    const env = createRichMockDom();
+    const shell = env.makeEl('div', { 'data-ag-cs-overview-shell': '1' });
+    shell.appendChild(env.makeEl('div', { 'data-testid': 'overview-panel' }));
+    env.body.appendChild(shell);
+    for (const file of ['stream-choreography.js', 'host-workbench-enhancer.js', 'ui-runtime.js']) {
+      vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/frontend', file), 'utf8'), env.win);
+    }
+    env.win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, mascot: 'off' });
+    const flush = () => { env.flushRafs(); env.flushRafs(); };
+    flush();
+    const observer = env.mos.find((m) => m.active && m.target === env.html);
+    const card = env.makeEl('div', { 'data-testid': 'running-items-card' });
+    const status = env.makeEl('span', { 'data-testid': 'status-task-running' });
+    card.appendChild(status);
+    env.body.appendChild(card);
+    observer.emit([{ type: 'childList', target: env.body, addedNodes: [card], removedNodes: [] }]);
+    flush();
+    assert.equal(shell.getAttribute('data-ag-overview-running'), '1');
+    assert.equal(card.style.getPropertyValue('margin-bottom'), '');
+    status.remove();
+    observer.emit([{ type: 'childList', target: card, addedNodes: [], removedNodes: [status] }]);
+    flush();
+    assert.equal(shell.hasAttribute('data-ag-overview-running'), false);
+    card.appendChild(status);
+    observer.emit([{ type: 'childList', target: card, addedNodes: [status], removedNodes: [] }]);
+    flush();
+    assert.equal(shell.getAttribute('data-ag-overview-running'), '1');
+    card.setAttribute('data-state', 'closed');
+    observer.emit([{ type: 'attributes', target: card, attributeName: 'data-state' }]);
+    flush();
+    assert.equal(shell.hasAttribute('data-ag-overview-running'), false);
+    env.win.__agPrism.destroy();
+  });
 
   // ── 1) ui-runtime: isConvRunning(true) 透传 + onRootMutations 批量上限保护 (bS >= 40) + 编辑器光标保护 ──
   test('1) ui-runtime: forwards skipSyncVis=true to convAuraMod.isConvRunning on hot paths & caps bulk mutation classification at 40 while preserving inEditor caretDirty', () => {

@@ -33,6 +33,7 @@ const REQUIRED_CONTRACT_IDS = [
   'overviewPanelHost',
   'chatBackdropChain',
   'stepPlan',
+  'thinkingTrigger',
   'mainContentBody',
 ];
 
@@ -44,12 +45,14 @@ function buildFullPrimarySnapshotHtml() {
   <div class="agy-shell">
     <div data-testid="sidebar-split"></div>
     <div data-testid="pane-titlebar-toolbar"></div>
-    <main data-testid="main-content-body">
+    <main data-main-content-body>
       <div data-testid="conversation-view">
         <div data-testid="autoscroll-viewport">
           <div data-testid="step-plan"></div>
+          <button data-testid="thinking-collapsible-trigger"></button>
         </div>
         <div data-testid="agent-input-box">
+          <div contenteditable="true" role="combobox"></div>
           <div data-testid="composer-footer">
             <button data-testid="model-selector-trigger"><svg data-testid="model-selector-icon"></svg>Model</button>
             <button data-testid="context-usage-indicator">12%</button>
@@ -59,6 +62,7 @@ function buildFullPrimarySnapshotHtml() {
     </main>
     <aside data-testid="overview-panel-host"></aside>
   </div>
+  <div data-hover-card-popup></div>
   <div data-radix-popper-content-wrapper>
     <div data-testid="model-selector-panel"></div>
   </div>
@@ -66,7 +70,7 @@ function buildFullPrimarySnapshotHtml() {
 </html>`;
 }
 
-test('HOST_SELECTOR_CONTRACTS 注册表完整性：覆盖全部 13 条核心契约及三层元数据规范', () => {
+test('HOST_SELECTOR_CONTRACTS 注册表完整性：覆盖全部核心契约及三层元数据规范', () => {
   const contracts = selectorsMod.HOST_SELECTOR_CONTRACTS;
   assert.ok(Array.isArray(contracts) && contracts.length >= REQUIRED_CONTRACT_IDS.length);
 
@@ -131,6 +135,62 @@ test('evaluateSelectorsInDoc 精准区分 OK / FALLBACK_ONLY / BROKEN_CRITICAL �
   assert.equal(convRow.matchedLayer, 'none');
 });
 
+const row = (report, id) => report.results.find((r) => r.id === id);
+
+function probeBoth(html, opts = {}) {
+  const document = parseHtmlToReadonlyDoc(html);
+  const report = selectorsMod.evaluateSelectorsInDoc(document, { autoDetect: true, ...opts });
+  const live = vm.runInNewContext(selectorsMod.buildLiveProbeExpression(undefined, opts), { document, location: {} });
+  assert.equal(live.overallStatus, report.overallStatus);
+  assert.deepEqual(JSON.parse(JSON.stringify(live.results)), report.results);
+  return report;
+}
+
+test('v2.42 sidebar rows never identify a conversation, even when a composer remains mounted', () => {
+  const sidebar = '<div data-testid="conversation-row-sidebar" data-cascade-id="other"></div>';
+  const html = buildFullPrimarySnapshotHtml().replace('<main data-main-content-body>', '<main data-main-content-body>' + sidebar);
+  assert.equal(row(probeBoth(html), 'conversationView').count, 1);
+  const missing = probeBoth(html.replace('data-testid="conversation-view"', ''));
+  assert.equal(row(missing, 'conversationView').status, 'BROKEN_CRITICAL');
+  const shell = html.replace(/<div data-testid="conversation-view">[\s\S]*?<\/main>/, '</main>');
+  assert.equal(row(probeBoth(shell), 'conversationView').status, 'DEFERRED_DYNAMIC');
+  assert.equal(row(probeBoth(shell, { strictAll: true }), 'conversationView').status, 'BROKEN_CRITICAL');
+});
+
+test('v2.42 toolbar cannot supply mainContentBody, and a bare composer is a fragile fallback', () => {
+  const html = buildFullPrimarySnapshotHtml();
+  assert.equal(row(probeBoth(html.replace('data-main-content-body', '')), 'mainContentBody').status, 'BROKEN_CRITICAL');
+  const old = probeBoth(html.replace('data-main-content-body', 'data-testid="main-content-body"').replace('contenteditable="true"', ''));
+  assert.equal(row(old, 'mainContentBody').matchedLayer, 'fallback');
+  assert.equal(row(old, 'composerEditor').matchedLayer, 'structural');
+  assert.equal(old.overallStatus, 'FALLBACK_ONLY');
+});
+
+test('v2.42 hover popup, menu trigger and plan chip resolve independently of thinking blocks', () => {
+  const html = buildFullPrimarySnapshotHtml()
+    .replace('data-testid="step-plan"', 'data-testid="step-plan-chip"')
+    .replace('data-testid="model-selector-trigger"', 'aria-haspopup="menu" aria-label="Select model"');
+  const report = probeBoth(html);
+  assert.equal(row(report, 'hoverCardPortal').matchedSelector, '[data-hover-card-popup]');
+  assert.equal(row(report, 'modelSelectorTrigger').matchedLayer, 'fallback');
+  assert.equal(row(report, 'stepPlan').matchedLayer, 'primary');
+  const inactive = probeBoth(html.replace('data-testid="step-plan-chip"', '').replace('data-hover-card-popup', ''));
+  assert.equal(row(inactive, 'thinkingTrigger').matchedLayer, 'primary');
+  assert.equal(row(inactive, 'stepPlan').status, 'DEFERRED_DYNAMIC');
+  assert.equal(row(inactive, 'hoverCardPortal').status, 'DEFERRED_DYNAMIC');
+});
+
+test('missing major in active conversation degrades both reports, closed overlays do not', () => {
+  const html = buildFullPrimarySnapshotHtml().replace('data-testid="model-selector-panel"', '');
+  const closed = probeBoth(html);
+  assert.equal(row(closed, 'modelSelectorPanel').status, 'DEFERRED_DYNAMIC');
+  assert.equal(closed.overallStatus, 'OK');
+  const missing = probeBoth(html.replace('data-testid="autoscroll-viewport"', ''));
+  assert.equal(missing.overallStatus, 'DEGRADED');
+  assert.equal(missing.counts.missingMajor, 1);
+  assert.match(formatCompatReport(missing), /DEGRADED .*missingMajor=1/);
+});
+
 test('buildLiveProbeExpression 语法合法且严格保持零写入/零点击/零副作用', () => {
   const expr = selectorsMod.buildLiveProbeExpression();
   assert.equal(typeof expr, 'string');
@@ -167,7 +227,7 @@ test('buildLiveProbeExpression 语法合法且严格保持零写入/零点击/�
       title: 'Antigravity - Main',
       documentElement: { getAttribute: () => '1.0.8-beta.3', setAttribute: () => { writeAttempts += 1; } },
       querySelectorAll(sel) {
-        return sel.includes('data-testid') || sel.includes('.agy-shell') || sel.includes('data-radix-popper') ? [fakeEl] : [];
+        return selectorsMod.HOST_SELECTOR_CONTRACTS.some((c) => c.primary.selector === sel) ? [fakeEl] : [];
       },
     },
     location: { protocol: 'vscode-file:' },
@@ -186,8 +246,9 @@ test('scripts/probe-host-compat.mjs CLI 对 workbench/replica.html 与破损快�
   // 1) 直接实跑仓库内真实静态外壳快照 workbench/replica.html
   const replicaPath = path.join(ROOT_DIR, 'workbench', 'replica.html');
   const rep = runSnapshotProbe(replicaPath);
-  assert.equal(rep.overallStatus, 'OK', `workbench/replica.html expected OK, got:\n${formatCompatReport(rep)}`);
-  assert.ok(rep.counts.primary >= 4, 'workbench/replica.html must hit primary anchors for shell contracts');
+  assert.equal(rep.overallStatus, 'FALLBACK_ONLY', `workbench/replica.html expected structural main body, got:\n${formatCompatReport(rep)}`);
+  assert.equal(rep.counts.primary, 3);
+  assert.equal(row(rep, 'mainContentBody').matchedLayer, 'structural');
   assert.equal(rep.counts.brokenCritical, 0);
 
   // 2) CLI --json 模式实跑 workbench/replica.html（exit 0）
@@ -197,7 +258,7 @@ test('scripts/probe-host-compat.mjs CLI 对 workbench/replica.html 与破损快�
     { cwd: ROOT_DIR, encoding: 'utf8', windowsHide: true }
   );
   const parsed = JSON.parse(stdout);
-  assert.equal(parsed.overallStatus, 'OK');
+  assert.equal(parsed.overallStatus, rep.overallStatus);
   assert.equal(parsed.source, 'snapshot');
   assert.equal(parsed.results.length, selectorsMod.HOST_SELECTOR_CONTRACTS.length);
 
@@ -222,6 +283,15 @@ test('scripts/probe-host-compat.mjs CLI 对 workbench/replica.html 与破损快�
     const brokenJson = JSON.parse(capturedOut);
     assert.equal(brokenJson.overallStatus, 'BROKEN_CRITICAL');
     assert.ok(brokenJson.counts.brokenCritical >= 1);
+
+    const degradedPath = path.join(tmpDir, 'degraded.html');
+    fs.writeFileSync(degradedPath, buildFullPrimarySnapshotHtml().replace('data-testid="context-usage-indicator"', ''));
+    assert.equal(runSnapshotProbe(degradedPath).overallStatus, 'DEGRADED');
+    assert.throws(
+      () => execFileSync(process.execPath, ['scripts/probe-host-compat.mjs', '--snapshot', degradedPath, '--json', '--fail-on-fallback'],
+        { cwd: ROOT_DIR, encoding: 'utf8', windowsHide: true }),
+      (err) => err.status === 1 && JSON.parse(err.stdout).overallStatus === 'DEGRADED'
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

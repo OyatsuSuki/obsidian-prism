@@ -553,7 +553,16 @@ test('Code block enhancer marks sticky header, never auto-folds, protects active
   assert.equal(tallDoneBlk.card.hasAttribute('data-ag-cs-code-folded'), false);
   assert.equal(foldBtn.textContent, '折叠 (64行)');
 
+  const nested = buildHostCodeBlock(3), root = buildHostCodeBlock(5), unrelated = buildHostCodeBlock(6);
+  prose.appendChild(nested.pre);
+  prose.appendChild(root.pre);
+  env.body.appendChild(unrelated.pre);
+  ctl.sync({ l: true, dirtyAddedRoots: [nested.header, root.pre, unrelated.pre] });
+  assert.equal(unrelated.pre.hasAttribute('data-ag-cs-rich-pre'), false);
+  const enhanced = [shortBlk, tallDoneBlk, streamingBlk, nested, root];
+  for (const { pre } of enhanced) assert.equal(pre.getAttribute('data-ag-cs-rich-pre'), '1');
   ctl.destroy();
+  for (const { pre } of enhanced) assert.equal(pre.hasAttribute('data-ag-cs-rich-pre'), false);
   assert.equal(env.doc.querySelectorAll('.ag-cs-code-fold-btn').length, 0);
 });
 
@@ -695,6 +704,7 @@ test('Navigator rail outline indexes chapters + prompts without permanent bottom
   assert.equal(hijackedInEditor, false, 'Must never hijack Alt+Arrow inside editable composer/inputs');
 
   ctl.destroy();
+  assert.equal(t70.step.hasAttribute('data-ag-cs-sonar'), false, 'destroy clears sonar before the pending timeout');
 });
 
 // ── Test 4: Stream Choreography Edge-Case Anti-Flicker Guards ─────────────
@@ -819,7 +829,7 @@ test('style.css covers all 6 Wave-2 config hooks, eliminates double borders & en
     'data-ag-cs-code-folded="1"',
     '.agy-md-table.md-table-frame',
     ':not([data-testid="entity-pill"])',
-    '[data-testid="running-items-panel"]',
+    '[data-testid="running-items-card"]',
     '[data-testid="background-task-command"]',
     '[data-testid="subagent-node"]',
     '[data-testid="artifact-row"]',
@@ -876,7 +886,6 @@ test('style.css covers all 6 Wave-2 config hooks, eliminates double borders & en
     '.ag-m3-diff-actions',
     '[data-testid="toast-notification"]',
     '[data-testid="add-resource-menu"]',
-    '[data-testid="running-items-card"]',
     '.markdown-frontmatter',
     '.ag-cs-perm-deck',
     '[data-ag-perm-hosted="1"]',

@@ -40,7 +40,6 @@
       chapterBadge: a[11],
     };
   }
-  UI_STRINGS.zh = UI_STRINGS['zh-CN'];
 
   function isElementLike(n) {
     return Boolean(n && (n.nodeType === 1 || (n.nodeType === undefined && typeof n.tagName === 'string')));
@@ -248,7 +247,7 @@
     let openOutlineRaf = 0;
     let pendingOpenRail = null;
     let foldFeedbackTimer = 0;
-    const sonarTimers = new Set();
+    const pulses = new Map();
 
     // Dedicated timer/rAF sets for non-Diff animations (strictly decoupled from Channel 6 Inline Diff)
     const nonDiffAnimTimers = new Set();
@@ -521,12 +520,13 @@
       syncSidecarThemeBridge(Boolean(force));
       refreshCodeFoldLabels();
       refreshOutlineLocaleTexts();
+      syncDiff();
+    }
+
+    function syncDiff(scanScopes) {
       try {
         win?.__agPrismInlineDiff?.sync?.(getConfig(), {
-          t: tFn,
-          getLang,
-          runGuardedMut: mut,
-          setAttrIfChanged: setA,
+          t: tFn, getLang, runGuardedMut: mut, setAttrIfChanged: setA, scope: scanScopes,
         });
       } catch {}
     }
@@ -625,31 +625,21 @@ if (!pre || !resp) return false;
 for (let cur = pre; cur && cur !== resp; cur = cur.parentElement) if (cur.nextElementSibling) return true;
 return false;
 }
-const collectScoped = (scopes, sel, upSel = null) => {
-  const out = [], seen = new Set();
-  const add = (el) => { if (el && !seen.has(el) && (!upSel || cl(el, upSel))) { seen.add(el); out.push(el); } };
+const S_PRE_HOST = '[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]';
+function collectScoped(scopes, sel) {
+  const out = new Set();
   for (const sc of scopes) {
     if (!sc || sc.isConnected === false) continue;
-    if (isM(sc, sel)) { add(sc); continue; }
-    const up = upSel ? null : cl(sc, sel);
-    if (up) { add(up); continue; }
-    if (typeof sc.querySelectorAll === 'function') for (const el of qa(sc, sel)) add(el);
+    const self = sel === 'pre' ? tagU(sc) === 'PRE' : isM(sc, sel);
+    const up = self ? sc : cl(sc, sel);
+    if (up) out.add(up);
+    else for (const el of qa(sc, sel)) out.add(el);
   }
-  return out;
-};
-const S_PRE_HOST = '[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]';
-function collectScopedPres(scanScopes) {
-  if (!scanScopes?.length) return qa(doc, '[data-testid="planner-response-text"] pre, [data-testid="agent-response"] pre, [data-testid="artifact-view"] pre');
-  const out = [], seen = new Set();
-  const addPre = (p) => { if (p && !seen.has(p) && cl(p, S_PRE_HOST)) { seen.add(p); out.push(p); } };
-  for (const sc of scanScopes) {
-    if (!sc || sc.isConnected === false) continue;
-    if (tagU(sc) === 'PRE') { addPre(sc); continue; }
-    const upPre = cl(sc, 'pre');
-    if (upPre) { addPre(upPre); continue; }
-    if (typeof sc.querySelectorAll === 'function') for (const p of qa(sc, 'pre')) addPre(p);
-  }
-  return out;
+  return [...out];
+}
+function collectScopedPres(scopes) {
+  return scopes?.length ? collectScoped(scopes, 'pre').filter((p) => cl(p, S_PRE_HOST))
+    : qa(doc, '[data-testid="planner-response-text"] pre, [data-testid="agent-response"] pre, [data-testid="artifact-view"] pre');
 }
 function syncCodeBlocks(scanScopes = null, activeConv = null) {
 if (isDead() || !doc?.querySelectorAll) return;
@@ -719,11 +709,15 @@ const btns = qa(doc, '.ag-cs-code-fold-btn');
 if (!btns.length) return;
 mut(() => { for (const b of btns) { const n = parseInt(ga(b, 'data-lines') || '0', 10) || MIN_CODE_FOLD_LINES; b.textContent = formatFoldBtnLabel(ga(b, 'aria-expanded') === 'false', n); } });
 }
+function pulseMarker(el, attr, ms) {
+  pulses.get(el)?.();
+  mut(() => setA(el, attr, '1'));
+  const clear = () => { clearTimeout(timer); pulses.delete(el); mut(() => ra(el, attr)); };
+  const timer = setTimeout(clear, ms);
+  pulses.set(el, clear);
+}
 function pulseSonarOnElement(target) {
-if (!target) return;
-mut(() => sa(target, 'data-ag-cs-sonar', '1'));
-const tid = setTimeout(() => { sonarTimers.delete(tid); if (!isDead() && target.isConnected !== false) mut(() => ra(target, 'data-ag-cs-sonar')); }, SONAR_DURATION_MS);
-sonarTimers.add(tid);
+  if (target) pulseMarker(target, 'data-ag-cs-sonar', SONAR_DURATION_MS);
 }
 function scrollElementToTopInViewport(target) {
 if (!target) return;
@@ -1104,7 +1098,8 @@ function hasActiveFiberSubagents(secEl) {
   } catch {}
   return false;
 }
-const activeOvRun = new Set(), A_OV_RUN = 'data-ag-overview-running', A_OV_ANIM = 'data-ag-ov-sec-anim', S_OVP = '[data-testid="overview-panel"]', S_OVS = '[data-ag-cs-overview-shell="1"]', S_RPO = '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]';
+const activeOvRun = new Set(), A_OV_RUN = 'data-ag-overview-running', A_OV_ANIM = 'data-ag-ov-sec-anim', S_OVP = '[data-testid="overview-panel"]', S_OVS = '[data-ag-cs-overview-shell="1"]',
+  S_RPO = '[data-testid="running-items-card"],[data-testid="running-items-panel"].grid-rows-\\[1fr\\]';
 const isOvVis = (el) => !!(el && el.isConnected !== false && !el.hidden && ga(el, 'aria-hidden') !== 'true' && ga(el, 'data-state') !== 'closed' && !ha(el, 'data-ending-style') && el.style?.display !== 'none' && el.style?.visibility !== 'hidden' && !/(?:^|\s)(?:hidden|invisible|opacity-0|pointer-events-none)(?:\s|$)/.test(el.className || ''));
 const AMB_SEL = `[data-testid="subagent-node"],[data-testid="running-row"],[data-testid="background-task-row"],[data-testid="step-plan"],${S_OVP},${S_OVS}`;
 function syncSubagentRunningAmbient(force = false, scanScopes = null) {
@@ -1112,8 +1107,7 @@ function syncSubagentRunningAmbient(force = false, scanScopes = null) {
   const now = getNow();
   if (!force && now - lastAmbientSyncAt < 120) {
     if (!ambientThrottleTimer) {
-      ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, 120 - (now - lastAmbientSyncAt)));
-      nonDiffAnimTimers.add(ambientThrottleTimer);
+      ambientThrottleTimer = schedNonDiffTimer(() => syncSubagentRunningAmbient(true), Math.max(16, 120 - (now - lastAmbientSyncAt)));
     }
     return;
   }
@@ -1130,13 +1124,10 @@ function syncSubagentRunningAmbient(force = false, scanScopes = null) {
     else if (tid === 'overview-panel') ovPanels.push(el);
     if (ga(el, 'data-ag-cs-overview-shell') === '1') ovShells.push(el);
   }
-  let anyInRun = null;
-  const getAnyInRun = () => {
-    if (anyInRun !== null) return anyInRun;
-    anyInRun = false;
-    for (const rp of qa(doc, S_RPO)) if (qs(rp, SP)) { anyInRun = true; break; }
-    return anyInRun;
-  };
+  const running = new Set();
+  if (ovPanels.length) for (const el of qa(doc, S_RPO)) {
+    if (isOvVis(el) && qs(el, SP)) running.add(cl(el, S_CV) || findPrimaryConvView());
+  }
   mut(() => {
     for (const r of rows) togA(r, 'data-ag-sub-running', qs(r, SP));
     for (const sp of sps) togA(sp, 'data-ag-sp-running', qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]'));
@@ -1145,8 +1136,7 @@ function syncSubagentRunningAmbient(force = false, scanScopes = null) {
       const ovShell = cl(ovPanel, S_OVS) || ovPanel.parentElement || null;
       const vis = isOvVis(ovPanel) && (!ovShell || isOvVis(ovShell));
       const ovCv = vis ? cl(ovPanel, S_CV) : null;
-      const localRun = vis && (ovCv ? Boolean(qs(qs(ovCv, S_RPO), SP)) : getAnyInRun());
-      let ovRun = vis && (localRun || Boolean(qs(ovPanel, SP)));
+      let ovRun = vis && ((ovCv ? running.has(ovCv) : running.size) || qs(ovPanel, SP));
       for (const sec of qa(ovPanel, '.p-1')) {
         const hb = qs(sec, 'button');
         if (!hb) continue;
@@ -1292,15 +1282,7 @@ return false;
 }
 const row = findQueuedMessageRow(btn, card);
 if (!row) return false;
-row._agQueuedActTimer = clrT(row._agQueuedActTimer);
-mut(() => setA(row, 'data-ag-queued-act', '1'));
-const tid = setTimeout(() => {
-nonDiffAnimTimers.delete(tid);
-row._agQueuedActTimer = 0;
-if (!isDead() && row.isConnected !== false && ha(row, 'data-ag-queued-act')) mut(() => ra(row, 'data-ag-queued-act'));
-}, 220);
-row._agQueuedActTimer = tid;
-nonDiffAnimTimers.add(tid);
+pulseMarker(row, 'data-ag-queued-act', 220);
 return true;
 }
 function clearOvSecTimers(secEl) {
@@ -1415,27 +1397,18 @@ const activeConv = hasFlags && flags.activeConv && flags.activeConv.isConnected 
 const scanScopes = isFull || langChanged ? null : rawRoots.length ? rawRoots : activeConv ? [activeConv] : null;
 if (isFull || flags.c || flags.l || flags.r || flags.s) syncCascadeChange(true);
 if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-      if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
-        syncCodeBlocks(scanScopes, activeConv);
-        syncNavRails();
-        syncAutoScrollFloorGuard();
-        sbClip?.sync?.();
-      }
-if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) syncSubagentRunningAmbient(Boolean(isFull || flags.o), flags?.o ? null : scanScopes);
+const mainDirty = isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged;
+if (mainDirty) {
+  syncCodeBlocks(scanScopes, activeConv);
+  syncNavRails();
+  syncAutoScrollFloorGuard();
+  sbClip?.sync?.();
+}
+if (mainDirty || flags.o) syncSubagentRunningAmbient(Boolean(isFull || flags.o), scanScopes);
 if (flags?.o && !isFull && !flags.c && !flags.r) sbClip?.sync?.(1);
 if (isFull || flags.o || flags.c || flags.b || flags.r) syncPermissionsMenuState();
 if (isFull || flags.g || flags.o || flags.r) syncSettingsDialogChrome(doc, mut, setA);
-if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
-try {
-win?.__agPrismInlineDiff?.sync?.(getConfig(), {
-t: tFn,
-getLang,
-runGuardedMut: mut,
-setAttrIfChanged: setA,
-...(scanScopes ? { scope: scanScopes } : {}),
-});
-} catch {}
-}
+if (mainDirty) syncDiff(scanScopes);
 if (langChanged) {
 refreshCodeFoldLabels();
 refreshOutlineLocaleTexts();
@@ -1448,7 +1421,9 @@ refreshOutlineLocaleTexts();
       cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide(); sbClip?.destroy?.();
       foldFeedbackTimer = cTO(foldFeedbackTimer);
       ambientThrottleTimer = 0;
-      [sonarTimers, nonDiffAnimTimers].forEach((s) => { s.forEach(clearTimeout); s.clear(); });
+      pulses.forEach((clear) => clear());
+      nonDiffAnimTimers.forEach(clearTimeout);
+      nonDiffAnimTimers.clear();
       ovSecAnimRafs.forEach(cAF);
       ovSecAnimRafs.clear();
       try { win?.__agPrismInlineDiff?.unbindHooks?.(); } catch {}
@@ -1464,12 +1439,11 @@ refreshOutlineLocaleTexts();
       if (doc?.querySelectorAll) {
         mut(() => {
           for (const sel of ['.ag-cs-code-fold-btn', '.ag-cs-nav-outline-popover', '.ag-cs-nav-outline-trigger']) qa(doc, sel).forEach((n) => { n.remove(); });
-          for (const k of 'cs-code-folded|cs-code-sticky|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|scrolling|ov-sec-anim|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split('|')) {
+          for (const k of 'cs-code-folded|cs-code-sticky|cs-rich-pre|cs-sonar|queued-act|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|scrolling|ov-sec-anim|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split('|')) {
             const a = 'data-ag-' + k; qa(doc, `[${a}]`).forEach((el) => { ra(el, a); });
           }
-          qa(doc, '[data-ag-queued-act]').forEach((el) => { ra(el, 'data-ag-queued-act'); delete el._agQueuedActTimer; });
-          qa(doc, '[data-ag-ov-sec-closing]').forEach((el) => {
-            ra(el, 'data-ag-ov-sec-closing');
+          qa(doc, S_OVP + ' .p-1,[data-ag-ov-sec-closing]').forEach((el) => {
+            clrA(el, A_OVC);
             for (const k of ['_agOvBypassClick', '_agOvCloseTimer', '_agOvOpenTimer', '_agOvOpenRaf']) delete el[k];
           });
         });

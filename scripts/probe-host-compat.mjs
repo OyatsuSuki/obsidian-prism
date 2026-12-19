@@ -254,13 +254,11 @@ function matchSelectorGroup(allElements, selector) {
 export function runSnapshotProbe(htmlPath, opts = {}) {
   const absPath = path.resolve(htmlPath);
   const doc = parseHtmlToReadonlyDoc(fs.readFileSync(absPath, 'utf8'));
-  const hasConv = Boolean(doc.querySelector('[data-testid="conversation-view"], [data-cascade-id], [data-testid="agent-input-box"], [data-testid="model-selector-trigger"]'));
-  const snapshotShellOnly = opts.strictAll === true ? false : opts.shellOnly === true ? true : !hasConv;
   return {
     source: 'snapshot',
     snapshotPath: path.relative(ROOT_DIR, absPath).replace(/\\/g, '/'),
     title: doc.title,
-    ...evaluateSelectorsInDoc(doc, { contracts: opts.contracts || HOST_SELECTOR_CONTRACTS, snapshotShellOnly }),
+    ...evaluateSelectorsInDoc(doc, { contracts: opts.contracts, autoDetect: true, snapshotShellOnly: opts.shellOnly, strictAll: opts.strictAll }),
   };
 }
 
@@ -288,7 +286,7 @@ export async function runLiveProbe(opts = {}) {
   const target = eligible[0];
   const session = await cdp.CdpSession.connect(target.webSocketDebuggerUrl);
   try {
-    const expr = buildLiveProbeExpression(opts.contracts || HOST_SELECTOR_CONTRACTS, { snapshotShellOnly: opts.shellOnly === true });
+    const expr = buildLiveProbeExpression(opts.contracts || HOST_SELECTOR_CONTRACTS, { snapshotShellOnly: opts.shellOnly, strictAll: opts.strictAll });
     const probeRes = await session.evaluate(expr, false, 4000);
     return {
       source: 'live', port, targetTitle: target.title || '',
@@ -307,7 +305,7 @@ export function formatCompatReport(report) {
   if (report.snapshotPath) lines.push(`Snapshot : ${report.snapshotPath} (${report.title || 'untitled'})`);
   if (report.browser || report.userAgent) lines.push(`Host     : ${report.browser || 'unknown'} | UA: ${report.userAgent || 'unknown'}`);
   const c = report.counts;
-  lines.push(`Overall  : ${report.overallStatus} (primary=${c.primary}, fallback=${c.fallback}, structural=${c.structural}, deferred=${c.deferred}, missing=${c.missing}, brokenCritical=${c.brokenCritical})`);
+  lines.push(`Overall  : ${report.overallStatus} (primary=${c.primary}, fallback=${c.fallback}, structural=${c.structural}, deferred=${c.deferred}, missing=${c.missing}, missingMajor=${c.missingMajor}, brokenCritical=${c.brokenCritical})`);
   lines.push('-'.repeat(86));
   for (const r of report.results) {
     const countInfo = r.count > 0 ? `n=${r.count}${r.visibleCount > 0 ? ` vis=${r.visibleCount}` : ''}` : 'n=0';
@@ -339,11 +337,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
   }
   (async () => {
     const report = args.live
-      ? await runLiveProbe({ port: args.port, shellOnly: args.shellOnly })
+      ? await runLiveProbe({ port: args.port, shellOnly: args.shellOnly, strictAll: args.strictAll })
       : runSnapshotProbe(args.snapshot, { strictAll: args.strictAll, shellOnly: args.shellOnly });
     console.log(args.json ? JSON.stringify(report, null, 2) : formatCompatReport(report));
     if (report.overallStatus === PROBE_STATUSES.BROKEN_CRITICAL) process.exit(2);
-    if (args.failOnFallback && report.overallStatus === PROBE_STATUSES.FALLBACK_ONLY) process.exit(1);
+    if (args.failOnFallback && report.overallStatus !== PROBE_STATUSES.OK) process.exit(1);
   })().catch((err) => {
     console.error(`[compat:probe] ${err.message}`);
     process.exit(1);

@@ -134,7 +134,6 @@
 
   const mkSp = (allowed, d, aliases) => (aliases ? { allowed, default: d ?? allowed[0], aliases } : { allowed, default: d ?? allowed[0] });
   const S_ON = O.freeze(mkSp(['on', 'off']));
-  const S_OFF = O.freeze(mkSp(['on', 'off'], 'off'));
   const S_AUTO = O.freeze(mkSp(['auto', 'on', 'off']));
   const S_T = O.freeze(mkSp([true, false]));
   const S_F = O.freeze(mkSp([true, false], false));
@@ -2418,7 +2417,7 @@
               if (restTag.style) O.assign(restTag.style, { fontSize: '11px', opacity: '0.68' });
               ap(chipsEl, restTag);
             } else {
-              for (const [sp, col, nm, cnt] of spInfo) {
+              for (const [sp, col, nm] of spInfo) {
                 const chip = doc.createElement('span');
                 sa(chip, 'data-ag-summary-sp', sp);
                 if (chip.style) {
@@ -3243,7 +3242,7 @@
           goMemSel.value = '2GiB';
           const goMemApplyBtn = mkB('ag-cs-repo-sync-btn', U('goMemLimitApplyBtn', 'Apply'), 'data-ag-cs-gomemlimit-apply'), goMemClearBtn = mkSB(U('goMemLimitClearBtn', 'Clear'), 'data-ag-cs-gomemlimit-clear');
 
-          let detailLoaded = false, selectedBatchName = '', cachedBatches = [];
+          let detailLoaded = false, selectedBatchName = '';
           const fmtMbShort = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
           const toggleConfirmBox = (t) => { const bs = [archConfirmBox, restoreConfirmBox, oldMainConfirmBox], o = Boolean(t && t.hidden); runGuardedMut(() => { for (const b of bs) setVis(b, b === t ? o : false); }); return o; };
           const syncRestoreDesc = () => {
@@ -3255,7 +3254,7 @@
             const list = [];
             if (isArr(batches)) for (const b of batches) if (b && typeof b.batchName === 'string' && b.batchName) list.push(b);
             if (!list.length && latestBatch && typeof latestBatch.batchName === 'string' && latestBatch.batchName) list.push(latestBatch);
-            cachedBatches = list; const prevSel = selectedBatchName; restoreBatchSelect[K_TC] = '';
+            const prevSel = selectedBatchName; restoreBatchSelect[K_TC] = '';
             for (const b of list) { const opt = mkEl('option', '', b.movedCount !== undefined || b.movedMb !== undefined ? `${b.batchName} (${b.movedCount || 0}/${fmtMbShort(b.movedMb)})` : b.batchName); opt.value = b.batchName; ap(restoreBatchSelect, opt); }
             const kept = list.length ? (list.some((b) => b.batchName === prevSel) ? prevSel : list[0].batchName) : '';
             selectedBatchName = kept; restoreBatchSelect.value = kept; setVis(restoreBatchRow, list.length > 0); syncRestoreDesc();
