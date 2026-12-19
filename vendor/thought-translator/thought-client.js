@@ -65,7 +65,7 @@
 
   const SEL_TRIGGER = 'button[data-testid="thinking-collapsible-trigger"]';
   const SEL_OVERLAY = '.ag-prism-thought-overlay[data-op-thought="1"]';
-  const SEL_TOOL_TRIGGERS = '[data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"]';
+  const SEL_TOOL_TRIGGERS = '[data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"], [data-testid="ephemeral-tool-status"]';
   const SEL_TOOL_ROWS = '[data-testid="tool-call-row"], [data-ag-tool-row="1"]';
   const SEL_TITLE_CONTAINERS =
     '[data-testid="conversation-row-sidebar"], [data-testid="conversation-row-history"], [data-testid="breadcrumb-segment"]';
@@ -2989,7 +2989,7 @@ trackedWaitPanels.delete(panel);
  const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
  if (TOOL_SKIP_TAGS.has(tag)) return true;
  const tid = ga(el, 'data-testid') || '';
- if (tid === 'thinking-collapsible-trigger' || tid === 'prism-thought-ai-config' || tid === 'prism-thought-general-config') return true;
+ if (tid === 'tool-group-elapsed' || tid === 'thinking-collapsible-trigger' || tid === 'prism-thought-ai-config' || tid === 'prism-thought-general-config') return true;
  if (hasAttr(el, 'data-file-href') || hasAttr(el, 'data-file-path') || hasAttr(el, 'data-omni-path')) return true;
  return false;
  }
@@ -3103,7 +3103,9 @@ const groupTrigs = scope.querySelectorAll ? scope.querySelectorAll(SEL_TOOL_TRIG
 const findBody = W.__agPrismToolStepVerbs?.findToolCollapsibleBody;
 for (let i = 0; i < groupTrigs.length; i++) {
 const trig = groupTrigs[i]; if (!trig) continue;
-if (ga(trig, 'data-testid') === 'tool-group-collapsible') stage(trig);
+const tid = ga(trig, 'data-testid');
+if (tid === 'ephemeral-tool-status') { stage(trig); continue; }
+if (tid === 'tool-group-collapsible') stage(trig);
 if (ga(trig, A_EXP) !== 'true') continue;
 const bodyDiv = findBody ? findBody(trig) : nextSib(trig);
 if (bodyDiv && (findBody || String(bodyDiv.tagName || '').toUpperCase() === 'DIV')) stage(bodyDiv);
@@ -3603,17 +3605,20 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  scanSliceState = null;
  }
  function isScanSliceStale(st) {
- if (!st || st.gen !== scanSliceGen || currentMode === 'off') return true;
- if (!st.convRoot) return false;
- if (!isConn(st.convRoot)) return true;
- if (st.convCid && (ga(st.convRoot, 'data-cascade-id') || '') !== st.convCid) return true;
- const live = typeof document !== 'undefined' && document.querySelector ? document.querySelector('[data-testid="conversation-view"]') : null;
- return Boolean(live && live !== st.convRoot);
+ if (!st || st.gen !== scanSliceGen || currentMode === 'off' || st.mode !== currentMode || st.lang !== currentLang || st.doc !== W.document) return true;
+ const live = W.document?.querySelector?.('[data-testid="conversation-view"]') || null;
+ return live !== st.convRoot || (live && (!isConn(live) || (ga(live, 'data-cascade-id') || '') !== st.convCid));
+ }
+ function coalesceScan() {
+ if (!scanSliceState) return false;
+ if (isScanSliceStale(scanSliceState)) { cancelScanSlice(); return false; }
+ scanSliceState.dirty = true;
+ return true;
  }
  function scheduleScanSlice(gen) {
  if (gen !== scanSliceGen || currentMode === 'off' || scanSliceRaf || scanSliceTimer) return;
  const raf = !isDocHiddenOrSleep() ? getRafFn() : null;
- const run = () => { scanSliceRaf = 0; scanSliceTimer = null; runScanSlice(gen); };
+ const run = () => { if (gen !== scanSliceGen) return; scanSliceRaf = 0; scanSliceTimer = null; runScanSlice(gen); };
  if (raf) scanSliceRaf = raf(run);
  else { scanSliceTimer = setTimeout(run, 0); scanSliceTimer?.unref?.(); }
  }
@@ -3623,7 +3628,10 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const t0 = perfNow();
  if (st.phase === 'collect') {
  const { triggers, lastIdx, candidates, activePanelSet, vp } = st;
+ const start = st.idx;
  while (st.idx <= lastIdx) {
+ // Charge skipped triggers too, while guaranteeing one step per slice.
+ if (st.idx > start && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
  const i = st.idx++, btn = triggers[i];
  if (!btn || !isConn(btn)) continue;
  const isLatest = i === lastIdx, allowPreload = triggerTiming === 'preload' && isLatest, expanded = ga(btn, A_EXP) === 'true';
@@ -3653,7 +3661,6 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  if (panel) activePanelSet.add(panel);
  const tier = isLatest && expanded ? 25 : band === 2 ? 20 : isLatest ? 12 : 10;
  candidates.push({ b: btn, a: allowPreload, p: tier * 1000 + i });
- if (st.idx <= lastIdx && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
  }
  st.preToolTargets = translateToolSummaries && typeof document !== 'undefined' ? collectToolSummaryTargets(vp) : null;
  hasOffscreenLazyPanels = st.sawOffscreenLazy;
@@ -3684,17 +3691,18 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  syncThoughtFsm('slice-done');
  if (translateToolSummaries) scanToolSummaryContainers(preToolTargets);
  if (translateTitles) scanConversationTitles();
+ if (st.dirty) scheduleScan(0);
  }
  function scanNow() {
  scanTimer = null; scanReschedOnAbort = false;
- cancelScanSlice();
+ if (coalesceScan()) return;
  if (currentMode === 'off') { syncThoughtFsm('scan-off'); return; }
+ const convRoot = cachedConvRoot = W.document?.querySelector?.('[data-testid="conversation-view"]') || null;
  const triggers = queryTriggers();
  if (!triggers.length) { syncThoughtFsm('scan-empty'); if (translateToolSummaries) scanToolSummaryContainers(); if (translateTitles) scanConversationTitles(); return; }
- const convRoot = isConn(cachedConvRoot) ? cachedConvRoot : (typeof document !== 'undefined' && document.querySelector ? document.querySelector('[data-testid="conversation-view"]') : null);
  const gen = ++scanSliceGen;
  scanSliceState = {
- gen, convRoot, convCid: convRoot ? (ga(convRoot, 'data-cascade-id') || '') : '',
+ gen, doc: W.document, mode: currentMode, lang: currentLang, dirty: false, convRoot, convCid: convRoot ? (ga(convRoot, 'data-cascade-id') || '') : '',
  triggers: Array.from(triggers), lastIdx: triggers.length - 1, idx: 0, phase: 'collect',
  candidates: [], activePanelSet: new Set(), vp: readViewportDims(), sawOffscreenLazy: false, preToolTargets: null,
  };
@@ -3702,7 +3710,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  runScanSlice(gen);
  }
  function scheduleScan(delayMs = 55) {
- if (currentMode === 'off') return;
+ if (currentMode === 'off' || coalesceScan()) return;
  const bus = getDomBus();
  if (bus?.scheduleTask) {
  if (scanTimer === 'bus') {
@@ -3798,7 +3806,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  if (needScan) scheduleScan(25);
  },
  scan() { scheduleScan(45); },
- scanImmediate() { clrScan(); scanNow(); },
+ scanImmediate() { if (!coalesceScan()) { clrScan(); scanNow(); } },
  getViewMode() { loadViewModePreference(); return currentViewMode; },
  setViewMode(nextViewMode, opts = {}) {
  const normalized = nextViewMode === 'bilingual' ? 'bilingual' : 'immersive';

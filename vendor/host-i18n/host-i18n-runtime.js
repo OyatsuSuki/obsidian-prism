@@ -53,7 +53,7 @@
     '[data-testid="slash-command-menu"]', '.agy-fastpick',
     '[data-testid="conversation-view"]', '[data-testid="agent-input-box"]',
     '[data-testid="subagent-tab-conversation"]', '[data-testid="side-question-panel"]',
-    '[data-testid="conversation-list-sidebar"]', '[data-testid="conversation-row-sidebar"]',
+    '[data-testid="conversation-row-sidebar"]', '[contenteditable="true"]',
     '[data-testid="project-header"]', '[data-testid="workspace-switcher"]',
     '[data-testid="home-greeting"]', '[data-testid="editor-tabs"]', '[data-testid="file-tabs"]',
     '[data-resource-name]', '[data-uri]', '[data-file-path]',
@@ -64,6 +64,7 @@
     '[data-testid="sidebar-navigation-items"]',
     '[data-testid="new-conversation-button"]',
     '[data-testid="automations-button"]',
+    '[data-testid="settings-button"]',
     '[data-testid="section-header"]',
     '[data-testid="pinned-section-header"]',
     '[data-testid="coordinator-section-header"]',
@@ -128,7 +129,11 @@
     if (el.isContentEditable === true || getAttr(el, 'contenteditable') === 'true') return true;
     if (isPrismOwnedElement(el) || isExternalOwnedElement(el)) return true;
     if (isFn(el.closest)) {
-      try { if (el.closest(BLOCKED_SELECTORS)) return true; } catch {}
+      try {
+        if (el.closest(BLOCKED_SELECTORS)) return true;
+        if (el.closest('[data-testid="conversation-list-sidebar"]') &&
+            !el.closest('[data-testid="conversation-list-sidebar"] [data-testid="section-header"]')) return true;
+      } catch {}
     }
     return false;
   }
@@ -265,7 +270,8 @@
     const mode = opts.mode === 'on' || opts.mode === 'off' ? opts.mode : 'auto';
     const engine = createHostI18nEngine({ dict: opts.dict, root: win, reverseModule: opts.reverseModule });
 
-    const origMap = typeof WeakMap === 'function' ? new WeakMap() : null;
+    const translations = new WeakMap();
+    let pruneCursor;
     const trackedNodes = new Set();
     const state = {
       active: false,
@@ -299,16 +305,22 @@
       return count;
     }
 
+    function reconcileTracked() {
+      pruneCursor ||= trackedNodes.values();
+      for (let i = 0; i < 64; i++) {
+        const { value: node, done } = pruneCursor.next();
+        if (done) { pruneCursor = null; break; }
+        if (node.isConnected === false) trackedNodes.delete(node);
+      }
+    }
+
     function restoreAll() {
       trackedNodes.forEach(function (node) {
-        try {
-          if (node && origMap && origMap.has(node)) {
-            const orig = origMap.get(node);
-            if (node.nodeValue !== orig) node.nodeValue = orig;
-            origMap.delete(node);
-          }
-        } catch {}
+        const record = translations.get(node);
+        if (record && node.nodeValue === record.translated) node.nodeValue = record.host;
+        translations.delete(node);
       });
+      pruneCursor = null;
       trackedNodes.clear();
       try {
         if (doc && isFn(doc.querySelectorAll)) {
@@ -320,14 +332,21 @@
     }
 
     function processTextNode(node, isOffReverse) {
-      if (!node || node.nodeType !== 3) return;
+      if (!node || node.nodeType !== 3 || node.isConnected === false) return;
       const parent = node.parentElement;
       if (!parent || isBlockedContainer(parent)) return;
       const cur = node.nodeValue;
+      const record = translations.get(node);
+      if (record) {
+        if (cur === record.translated) { trackedNodes.add(node); return; }
+        // React retained the text node but supplied new host text.
+        translations.delete(node);
+        trackedNodes.delete(node);
+      }
       if (!cur || !cur.trim()) return;
       const next = isOffReverse ? engine.reverseText(cur) : engine.translateText(cur);
       if (!next || next === cur) return;
-      if (origMap && !origMap.has(node)) origMap.set(node, cur);
+      translations.set(node, { host: cur, translated: next });
       trackedNodes.add(node);
       node.nodeValue = next;
       if (!isOffReverse && cur.trim() === 'Appearance' && /^H[1-6]$/.test(String(parent.tagName || '').toUpperCase()) && isFn(parent.closest) && parent.closest('[role="dialog"]')) {
@@ -362,6 +381,7 @@
     function runScan() {
       scanScheduled = false;
       if (state.destroyed || !state.active || !doc) return;
+      reconcileTracked();
       const isOffReverse = state.mode === 'off';
       if (isOffReverse) {
         if (doc.body) scanContainer(doc.body, true);
@@ -414,7 +434,7 @@
       const bus = (win && win.__agPrismDomBus) || (root && root.__agPrismDomBus);
       const MO = opts.MutationObserver || (win && win.MutationObserver) || (typeof MutationObserver === 'function' ? MutationObserver : null);
       if (bus && isFn(bus.subscribe)) {
-        unsubBus = bus.subscribe('host-i18n', function () { scheduleScan(); }, { throttleMs: 350 });
+        unsubBus = bus.subscribe('host-i18n', function () { scheduleScan(); }, { priority: 'low', throttleMs: 350 });
       } else if (MO && doc.body) {
         mutObs = new MO(function () { scheduleScan(); });
         mutObs.observe(doc.body, { childList: true, subtree: true });

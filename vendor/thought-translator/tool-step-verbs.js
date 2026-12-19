@@ -24,12 +24,13 @@
     'Posted',
     'Waiting',
     'Asking',
+    'Preparing tool calls',
   ]);
 
   const TOOL_STEP_VERB_LOCALES = Object.freeze({
-    'zh-CN': '已分析|已搜索|已运行|正在运行|已编辑|已查看|已探索|已创建|已更新|已删除|已列出|已检查|已读取|已终止|已发布|等待中|正在询问',
-    ja: '分析済み|検索済み|実行済み|実行中|編集済み|閲覧済み|探索済み|作成済み|更新済み|削除済み|一覧取得|確認済み|読込済み|終了済み|投稿済み|待機中|質問中',
-    de: 'Analysiert|Gesucht|Ausgeführt|Läuft|Bearbeitet|Angesehen|Erkundet|Erstellt|Aktualisiert|Gelöscht|Aufgelistet|Geprüft|Gelesen|Beendet|Gepostet|Wartet|Fragt',
+    'zh-CN': '已分析|已搜索|已运行|正在运行|已编辑|已查看|已探索|已创建|已更新|已删除|已列出|已检查|已读取|已终止|已发布|等待中|正在询问|正在准备工具调用',
+    ja: '分析済み|検索済み|実行済み|実行中|編集済み|閲覧済み|探索済み|作成済み|更新済み|削除済み|一覧取得|確認済み|読込済み|終了済み|投稿済み|待機中|質問中|ツール呼び出しを準備中',
+    de: 'Analysiert|Gesucht|Ausgeführt|Läuft|Bearbeitet|Angesehen|Erkundet|Erstellt|Aktualisiert|Gelöscht|Aufgelistet|Geprüft|Gelesen|Beendet|Gepostet|Wartet|Fragt|Tool-Aufrufe werden vorbereitet',
   });
 
   const TOOL_STEP_VERB_MAP = Object.create(null);
@@ -53,11 +54,14 @@
   }
 
   function lookupStaticToolVerb(trimmed, targetLang) {
-    if (!trimmed || trimmed.length < 3 || trimmed.length > 14 || /\s/.test(trimmed)) return null;
+    if (!trimmed || trimmed.length < 3) return null;
     const tl = normalizeVerbLang(targetLang);
     const map = tl ? TOOL_STEP_VERB_MAP[tl] : null;
+    const preparing = /^Preparing tool calls( \(\d+\))?$/.exec(trimmed);
+    if (preparing && tl === 'en') return trimmed;
     if (!map) return null;
-    return map[trimmed.toLowerCase()] || null;
+    if (preparing) return map['preparing tool calls'] + (preparing[1] || '');
+    return trimmed.length <= 14 ? map[trimmed.toLowerCase()] || null : null;
   }
 
   function ga(el, k) {

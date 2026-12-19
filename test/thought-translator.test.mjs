@@ -2209,9 +2209,13 @@ test('Smooth Token Pacer + incremental .ag-prism-thought-chunk fade-in, paragrap
 
 test('Cache jank root-cause guards: persisted custom styleTag 0ms hit, collapsed preload O(1) skip, checkVisibility/800px lazy hydration & capture scroll', async () => {
   const tmpDir = mkRealTempDir('prism-thought-cacheperf-');
+  let svc, api;
+  const scrollListeners = [];
+  const frames = new Map();
+  let clock = 100, cost = 0, frame = 0;
   try {
     // 1) Backend getWarmCacheSnapshot caps at <= 40 entries & <= 80,000 chars, and cached hit skips duplicate onPartial
-    const svc = new ThoughtTranslatorService({ configDir: tmpDir });
+    svc = new ThoughtTranslatorService({ configDir: tmpDir });
     for (let i = 0; i < 65; i++) {
       svc._setCache(`ai_custom_vl9dgg_v3_k${i}_100`, `工程长思考缓存片段-${i}-` + '稳'.repeat(2400));
     }
@@ -2243,9 +2247,11 @@ test('Cache jank root-cause guards: persisted custom styleTag 0ms hit, collapsed
       path.join(ROOT_DIR, 'vendor', 'thought-translator', 'thought-client.js'),
       'utf8'
     );
-    const scrollListeners = [];
     let delayedGetCacheResolve = null;
     const { doc, rootBody, localStorage, sandbox } = createMockDomEnv({
+      performance: { now: () => (clock += cost) },
+      requestAnimationFrame(cb) { frames.set(++frame, cb); return frame; },
+      cancelAnimationFrame(id) { frames.delete(id); },
       __agPrismThoughtBridge: {
         call: (p) => {
           if (p && p.action === 'get-cache') {
@@ -2320,7 +2326,7 @@ test('Cache jank root-cause guards: persisted custom styleTag 0ms hit, collapsed
     };
 
     vm.runInNewContext(clientSrc, sandbox);
-    const api = sandbox.__agPrismThought;
+    api = sandbox.__agPrismThought;
 
     let getItemCallsAfterInit = 0;
     const origGetItem = localStorage.getItem;
@@ -2381,15 +2387,28 @@ test('Cache jank root-cause guards: persisted custom styleTag 0ms hit, collapsed
     if (delayedGetCacheResolve) delayedGetCacheResolve({ ok: true, styleTag: customTag, entries: preSeededCache });
     await new Promise((r) => setTimeout(r, 30));
 
-    api.destroy();
+    // Even cached and collapsed triggers consume the slice. Drain a deterministic frame at a time.
+    cost = 2;
+    api.scanImmediate();
+    assert.equal(api.getFsmState().scanPhase, 'collect');
+    assert.equal(frames.size, 1);
+    for (let i = 0; frames.size && i < 20; i++) {
+      const [id, fn] = frames.entries().next().value;
+      frames.delete(id);
+      fn(clock);
+    }
+    assert.equal(frames.size, 0);
+    assert.equal(api.getFsmState().scanPhase, null);
+    assert.equal(latestSubtreeExtracts, 1);
+  } finally {
+    api?.destroy();
+    svc?.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
     assert.equal(
       scrollListeners.filter((x) => x.type === 'scroll').length,
       0,
       'destroy() must cleanly remove capture scroll listener'
     );
-    svc.dispose();
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
@@ -4135,7 +4154,7 @@ test('Issue #99: thought-client + tool-step-verbs translates v2.35 tool steps be
   // Verify 4-locale static verb table completeness & 0 CJK leakage in non-CJK locale (de)
   const verbsApi = sandbox.window.__agPrismToolStepVerbs;
   assert.ok(verbsApi, 'tool-step-verbs module must expose __agPrismToolStepVerbs');
-  assert.equal(verbsApi.TOOL_STEP_VERB_KEYS.length, 17);
+  assert.equal(verbsApi.TOOL_STEP_VERB_KEYS.length, 18);
   const cjkRe = /[\u3400-\u9FFF\uF900-\uFAFF]/;
   for (const loc of ['zh-CN', 'zh-TW', 'ja', 'de']) {
     for (const k of verbsApi.TOOL_STEP_VERB_KEYS) {
@@ -4840,6 +4859,10 @@ test('Scan resilience: cancelGroup("conv:") never deadlocks scanTimer, 4ms rAF t
 
     let frames = 0;
     while (rafQueue.size > 0 && frames < 20) {
+      const head = rafQueue.keys().next().value;
+      api2.scanImmediate();
+      api2.scan();
+      assert.equal(rafQueue.keys().next().value, head, 'same-generation rescans must let the current slice finish');
       assert.equal(rafQueue.size, 1);
       const [[id, cb]] = [...rafQueue.entries()];
       rafQueue.delete(id);
@@ -5171,4 +5194,39 @@ test('Machine translate fallback: HTTPS allowlist, 4-locale Bing/GTX maps, surro
   } finally {
     api.destroy();
   }
+});
+
+test('2.42 merged and streaming tool status labels translate locally and leave the elapsed timer alone', () => {
+  const src = ['tool-step-verbs.js', 'thought-client.js'].map(name =>
+    fs.readFileSync(path.join(ROOT_DIR, 'vendor/thought-translator', name), 'utf8')).join(';\n');
+  let calls = 0;
+  const { doc, sandbox } = createMockDomEnv({
+    __agPrismThoughtBridge: { call: async () => ({}), translateStream: async () => { calls++; return {}; } },
+  });
+  const label = (id, text, parent = doc.body) => {
+    const el = doc.createElement('span');
+    el.setAttribute('data-testid', id);
+    el.appendChild(doc.createTextNode(text));
+    parent.appendChild(el);
+    return el;
+  };
+  const group = label('tool-group-collapsible', 'Preparing tool calls (12)');
+  const timer = label('tool-group-elapsed', 'Waiting', group);
+  const status = label('ephemeral-tool-status', 'Preparing tool calls');
+  vm.runInNewContext(src, sandbox);
+  const api = sandbox.__agPrismThought;
+  try {
+    const lookup = sandbox.__agPrismToolStepVerbs.lookupStaticToolVerb;
+    assert.equal(lookup('Preparing tool calls (one)', 'ja'), null);
+    assert.equal(lookup('Preparing tool calls for a project', 'de'), null);
+    for (const [lang, expected] of [['zh-CN', '正在准备工具调用'], ['ja', 'ツール呼び出しを準備中'], ['de', 'Tool-Aufrufe werden vorbereitet'], ['en', 'Preparing tool calls']]) {
+      doc.documentElement.setAttribute('data-ag-cs-lang', lang);
+      api.sync({ thoughtTranslate: 'ai', language: lang, translateToolSummaries: true });
+      api.scanImmediate();
+      assert.equal(status.textContent, expected);
+      assert.equal(group.childNodes[0].nodeValue, expected + ' (12)');
+      assert.equal(timer.textContent, 'Waiting');
+    }
+    assert.equal(calls, 0);
+  } finally { api.destroy(); }
 });

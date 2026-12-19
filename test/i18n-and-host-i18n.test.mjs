@@ -647,7 +647,12 @@ test('host-i18n v2.38 static-shell runtime: whitelisted regions, 0 pointer/click
   const env = createHostI18nEnv();
   const navItems = env.makeEl('div', { attrs: { 'data-testid': 'sidebar-navigation-items' } });
   const navBtn = env.makeEl('button', { text: 'Settings', attrs: { title: 'Open Settings', 'aria-label': 'Settings', 'data-tooltip': 'Settings' } });
-  navItems.append(navBtn);
+  navBtn.setAttribute('data-testid', 'settings-button');
+  const list = env.makeEl('div', { attrs: { 'data-testid': 'conversation-list-sidebar' } });
+  const projects = env.makeEl('div', { attrs: { 'data-testid': 'section-header' } });
+  projects.append(env.makeEl('span', { text: 'Projects' }));
+  const projectTitle = env.makeEl('button', { attrs: { 'data-testid': 'project-header' }, text: 'Projects' });
+  const chatTitle = env.makeEl('div', { attrs: { 'data-testid': 'conversation-row-sidebar' }, text: 'Conversations' });
   const secHdr = env.makeEl('div', { attrs: { 'data-testid': 'section-header' }, text: 'Conversations' });
   const menuItem = env.makeEl('button', { attrs: { 'data-testid': 'title-menu-bar-item' }, text: 'File' });
   const dlg = env.makeEl('div', { attrs: { role: 'dialog' } });
@@ -658,14 +663,19 @@ test('host-i18n v2.38 static-shell runtime: whitelisted regions, 0 pointer/click
   const homeLbl = env.makeEl('span', { text: 'Cancel' });
   home.append(homeLbl);
   const bareDiv = env.makeEl('div', { text: 'Settings' });
-  env.body.append(navItems, secHdr, menuItem, dlg, home, bareDiv);
+  list.append(projects, projectTitle, secHdr, chatTitle);
+  env.body.append(navItems, list, navBtn, menuItem, dlg, home, bareDiv);
 
   const inst = hostI18nRuntime.mountHostI18n({ root: env.win, doc: env.doc, dict: HOST_ZH_DICT, mode: 'auto' });
   try {
     const st = inst.getStatus();
     assert.equal(st.active, true);
     assert.equal(st.status, 'active');
-    assert.equal(st.translatedCount, 6);
+    assert.equal(st.translatedCount, 7);
+    assert.equal(projects.textContent, '项目列表');
+    assert.equal(secHdr.textContent, '会话列表');
+    assert.equal(projectTitle.textContent, 'Projects');
+    assert.equal(chatTitle.textContent, 'Conversations');
     assert.equal(env.html.getAttribute('data-ag-prism-host-i18n'), 'active');
     assert.equal(navBtn.textContent, '设置');
     assert.equal(dlgH2.textContent, HOST_ZH_DICT.exact.Appearance);
@@ -819,6 +829,7 @@ test('host-i18n 0fps hibernation via __agPrismDomBus, detached node pruning & Re
   try {
     assert.equal(btn1.textContent, '设置');
     assert.equal(busSubs[0].opts?.throttleMs, 350);
+    assert.equal(busSubs[0].opts.priority, 'low');
 
     env.doc.hidden = true;
     env.doc.dispatchEvent({ type: 'visibilitychange' });
@@ -843,13 +854,25 @@ test('host-i18n 0fps hibernation via __agPrismDomBus, detached node pruning & Re
     env.advanceTime(32);
     assert.equal(btn3.textContent, '取消');
 
+    btn2.firstChild.nodeValue = 'Cancel';
+    busSubs[0].cb();
+    env.advanceTime(32);
+    assert.equal(btn2.textContent, '取消');
+    btn3.firstChild.nodeValue = 'New host value';
+    busSubs[0].cb();
+    env.advanceTime(32);
     // Detach btn1 -> pruned from translatedCount
     btn1.isConnected = false;
     btn1.firstChild.isConnected = false;
-    assert.equal(inst.getStatus().translatedCount, 2);
+    busSubs[0].cb();
+    env.advanceTime(32);
+    assert.equal(inst.getStatus().translatedCount, 1);
+    btn3.firstChild.nodeValue = 'Still owned by host';
   } finally {
     inst.destroy();
   }
+  assert.equal(nav.children[1].textContent, 'Cancel');
+  assert.equal(nav.children[2].textContent, 'Still owned by host');
   assert.equal(busUnsub, true);
 
   // 2) React 19 multi-HostText interpolation updates cleanly without tearing sibling text nodes
