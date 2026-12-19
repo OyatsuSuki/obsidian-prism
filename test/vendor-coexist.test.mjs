@@ -681,7 +681,8 @@ test('PrismDaemon & install-plugin.cjs: obsidian-prism target, legacy antigravit
   execFileSync('git', ['-C', localGitRepo, 'config', 'user.email', 'test@obsidian-prism.local'], { stdio: 'ignore' });
   execFileSync('git', ['-C', localGitRepo, 'config', 'user.name', 'Obsidian Prism Test'], { stdio: 'ignore' });
   fs.writeFileSync(path.join(localGitRepo, 'README.md'), '# v1\n', 'utf8');
-  execFileSync('git', ['-C', localGitRepo, 'add', 'README.md'], { stdio: 'ignore' });
+  fs.writeFileSync(path.join(localGitRepo, 'cdp.js'), "exports.SYNC_ROOT_FILES = ['README.md'];\n", 'utf8');
+  execFileSync('git', ['-C', localGitRepo, 'add', 'README.md', 'cdp.js'], { stdio: 'ignore' });
   execFileSync('git', ['-C', localGitRepo, 'commit', '-m', 'init commit'], { stdio: 'ignore' });
   const branchName = execFileSync('git', ['-C', localGitRepo, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim();
 
@@ -1026,6 +1027,10 @@ test('PrismDaemon & install-plugin.cjs: obsidian-prism target, legacy antigravit
 
     const uninst = await installPluginTool.uninstallPlugin({ targetDir: targetPluginDir, noCdp: true });
     assert.equal(uninst.ok, true);
+    assert.equal(fs.existsSync(path.join(targetPluginDir, 'config.json')), true, 'Keep-data uninstall must preserve config.json');
+    assert.equal(fs.existsSync(path.join(targetPluginDir, 'plugin.json')), false, 'Keep-data uninstall must remove managed plugin files');
+    const purgeUninst = await installPluginTool.uninstallPlugin({ targetDir: targetPluginDir, noCdp: true, purgeData: true });
+    assert.equal(purgeUninst.ok, true);
     assert.equal(fs.existsSync(targetPluginDir), false);
   } finally {
     if (daemon) await daemon.stop(false).catch(() => {});
