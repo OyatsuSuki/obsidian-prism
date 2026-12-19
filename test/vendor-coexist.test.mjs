@@ -835,6 +835,7 @@ test('PrismDaemon & install-plugin.cjs: obsidian-prism target, legacy antigravit
                   result: {
                     type: 'object',
                     value: {
+                      ok: true,
                       ready: true,
                       hasPrism: true,
                       hasRepoBridge: true,
