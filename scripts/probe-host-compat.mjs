@@ -218,7 +218,7 @@ function matchCompound(el, compound) {
       else if (pseudo === 'not' && arg && matchCompound(el, arg)) return false;
       i += pm[0].length;
     } else {
-      const tm = /^([A-Za-z][A-Za-z0-9:-]*)/.exec(compound.slice(i));
+      const tm = /^([A-Za-z][A-Za-z0-9-]*)/.exec(compound.slice(i));
       if (!tm || el.tag !== tm[1].toLowerCase()) return false;
       i += tm[0].length;
     }

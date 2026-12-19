@@ -2364,6 +2364,72 @@ test('omni-client: yields host-native http(s) <a href>, routes .ag-prism-thought
   client.destroy();
 });
 
+test('Omni fallback resumes the window sequence, skips zero on wrap and ignores pre-remount resolvePath replies', async () => {
+  const { window, document, rpcCalls } = createFakeDomEnvironment();
+  const host = mountMockHostRoot(document, { withBrowserCtx: false });
+  window.__agPrismOmniSeq = 0x3ffffffe;
+  const mount = () => {
+    const client = omniMod.createOmniClient({ window, document });
+    client.sync({ omniModule: 'on' }, { baseUrl: 'http://127.0.0.1:43999', token: 'test' });
+    return client;
+  };
+  const old = mount(), pending = old.openFile('old.txt');
+  old.destroy();
+  const current = mount();
+  try {
+    const fresh = current.openFile('new.txt');
+    assert.deepEqual(rpcCalls.map(r => [r.action, r.id]), [['resolvePath', 0x3fffffff], ['resolvePath', 1]]);
+    window.__agPrismOmniResolve(rpcCalls[0].id, { ok: true, absPath: '/old.txt' });
+    window.__agPrismOmniResolve(rpcCalls[1].id, { ok: true, absPath: '/new.txt' });
+    await Promise.all([pending, fresh]);
+    assert.equal(new URL(current.getState().lastOpenedTab.url).searchParams.get('path'), '/new.txt');
+    assert.equal(host.dispatched.filter(a => a.type === 'sidePanelV2/setContent').length, 1);
+  } finally { current.destroy(); }
+});
+
+test('Omni DOM fallback targets the mounted conversation and returns home when only a sidebar row remains', async () => {
+  const { window, document } = createFakeDomEnvironment({ location: { pathname: '/', search: '' } });
+  const host = mountMockHostRoot(document, { withBrowserCtx: false });
+  delete host.state.multiConvoLayout.focusedPaneId;
+  const row = document.createElement('div'), view = document.createElement('div');
+  row.setAttribute('data-testid', 'conversation-row-sidebar');
+  row.setAttribute('data-cascade-id', host.cascadeId);
+  document.body.appendChild(row);
+  const cascadeId = '22222222-3333-4444-8555-666666666666';
+  view.setAttribute('data-testid', 'conversation-view');
+  view.setAttribute('data-cascade-id', cascadeId);
+  document.body.appendChild(view);
+  const client = omniMod.createOmniClient({ window, document });
+  const open = async expected => {
+    host.dispatched.length = 0;
+    await client.openUrl('https://example.org/', 'builtin');
+    assert.deepEqual(host.dispatched.map(a => a.payload.treeId), [expected, expected, expected]);
+  };
+  try {
+    await open({ kind: 'cascadeId', cascadeId });
+    delete host.state.multiConvoLayout;
+    view.removeAttribute('data-cascade-id');
+    const nestedRow = document.createElement('div');
+    nestedRow.setAttribute('data-testid', 'conversation-row-sidebar');
+    nestedRow.setAttribute('data-cascade-id', host.cascadeId);
+    view.appendChild(nestedRow);
+    const content = document.createElement('div');
+    content.setAttribute('data-cascade-id', cascadeId);
+    view.appendChild(content);
+    await open({ kind: 'cascadeId', cascadeId });
+    const other = document.createElement('div');
+    other.setAttribute('data-testid', 'conversation-view');
+    other.setAttribute('data-cascade-id', host.cascadeId);
+    document.body.appendChild(other);
+    other.focus();
+    await open({ kind: 'cascadeId', cascadeId: host.cascadeId });
+    other.remove();
+    await open({ kind: 'cascadeId', cascadeId });
+    view.remove();
+    await open({ kind: 'home' });
+  } finally { client.destroy(); }
+});
+
 test('omni-client: falls back to Redux sidePanelV2/setContent + setActiveTab when React Context is absent and sets friendly pageTitle', async () => {
   const { window, document } = createFakeDomEnvironment();
   const host = mountMockHostRoot(document, { withBrowserCtx: false, withV2: true });

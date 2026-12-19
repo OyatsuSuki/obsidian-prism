@@ -22,11 +22,13 @@ import {
 } from '../vendor/pulse-dashboard/sidecars/panel/discovery.mjs';
 import {
   buildRendererRpcExpression,
+  normalizeRendererQuotaSummary,
   normalizeRendererSummaries,
   normalizeRendererTrajectory,
   protoTimestampToIso,
 } from '../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
 import { ensureMetricsCollector } from '../src/daemon/telemetry-cache.mjs';
+import { QuotaForceRefreshGuard } from '../src/daemon/quota-guard.mjs';
 import { createScopedRendererClient } from '../src/daemon/telemetry-scope.mjs';
 import { TelemetrySubsystem } from '../src/daemon/telemetry-subsystem.mjs';
 import {
@@ -886,6 +888,91 @@ test('MetricsStore includeQuota:false vs true, PR #217 TTL guard, freshContext c
   await collect({ conversationId: CID_1, force: false, freshContext: true });
   assert.equal(forwarded[0].freshContext, true);
   assert.equal(forwarded[0].force, false);
+});
+
+const quotaBucket = remainingFraction => ({ bucketId: 'gemini-5h', window: '5h', remainingFraction });
+
+test('A quota-only account switch invalidates remote summaries and trajectories and rejects retained failed quota', async t => {
+  let email = 'a@example.test', failed = false, remaining = 0.23, summary;
+  const client = {
+    server: { pid: 0, scopeKey: 'ssh:home' },
+    discover() { return this.server; },
+    resetTrajectories() { summary = null; },
+    async call(method) {
+      if (method === 'GetUserStatus') return { userStatus: { email, cascadeModelConfigData: {
+        clientModelConfigs: [{ label: 'Gemini', quotaInfo: { remainingFraction: 0.95, resetTime: Number.MAX_SAFE_INTEGER } }],
+      } } };
+      if (method === 'GetAllCascadeTrajectories') return summary ||= { trajectorySummaries: { [CID_1]: { summary: email } } };
+      return normalizeRendererQuotaSummary({ buckets: [quotaBucket(remaining)], quotaSource: 'redux-cache',
+        refreshCapable: false, readFailed: failed, fulfilledTimeStamp: 1234 });
+    },
+    async trajectory(id) { return makeTrajectory(id, { usedTokens: email.startsWith('a') ? 120000 : 90000 }); },
+  };
+  const store = new MetricsStore(client, { background: null, history: { load() {}, save() {} } });
+  t.after(() => store.dispose());
+  const read = () => store.snapshot({ selectLatest: false, quotaRefresh: true });
+  const a = await store.snapshot();
+  assert.equal(a.groups[0].windows['5h'].remaining, 0.23);
+  assert.equal(a.conversations[0].title, email);
+  assert.equal(a.speed.context.usedTokens, 120000);
+  email = 'b@example.test';
+  failed = true;
+  for (const b of [await read(), await read()]) {
+    assert.notEqual(b.quotaContext, a.quotaContext);
+    assert.deepEqual(b.conversations, []);
+    assert.equal(b.groups[0].windows['5h'].remaining, 0.95);
+    assert.equal(b.quotaSource, 'user-status');
+  }
+  const selected = await store.snapshot({ includeQuota: false });
+  assert.equal(selected.conversations[0].title, email);
+  assert.equal(selected.speed.context.usedTokens, 90000);
+  failed = false;
+  remaining = 0.72;
+  assert.equal((await read()).groups[0].windows['5h'].remaining, 0.72);
+  client.server.scopeKey = 'ssh:other';
+  failed = true;
+  assert.equal((await read()).groups[0].windows['5h'].remaining, 0.95);
+});
+
+test('Scope reset detaches pending quota reads and a late reply cannot clear the replacement request', async t => {
+  const pending = [];
+  const store = new MetricsStore({
+    call(method) {
+      if (method === 'GetUserStatus') return { userStatus: { email: 'a@example.test' } };
+      return new Promise(resolve => pending.push(resolve));
+    },
+  }, { background: null });
+  t.after(() => store.dispose());
+  const old = store.refreshQuota(true);
+  await Promise.resolve();
+  store.resetScope();
+  const current = store.refreshQuota(true);
+  await Promise.resolve();
+  assert.equal(pending.length, 2);
+  pending.shift()({ buckets: [quotaBucket(0.23)] });
+  await assert.rejects(old);
+  const joined = store.refreshQuota(true);
+  await Promise.resolve();
+  assert.equal(pending.length, 1);
+  pending.shift()({ buckets: [quotaBucket(0.95)] });
+  await Promise.all([current, joined]);
+  assert.equal(store.quota[0].windows['5h'].remaining, 0.95);
+});
+
+test('Redux quota freshness stays unknown for missing or out-of-range source time even with a fresh fetch time', async t => {
+  let sourceUpdatedAt;
+  const store = new MetricsStore({
+    discover: () => ({ pid: 1 }),
+    call: method => method === 'GetUserStatus' ? { userStatus: {} } : {
+      buckets: [quotaBucket(0.5)], quotaSource: 'redux-cache', refreshCapable: false, sourceUpdatedAt, fetchedAt: Date.now(),
+    },
+  }, { background: null });
+  t.after(() => store.dispose());
+  for (sourceUpdatedAt of [0, undefined, -1, NaN, Number.MAX_SAFE_INTEGER, 8.64e15]) {
+    const snap = await store.snapshot({ selectLatest: false, force: true });
+    assert.equal(snap.quotaUpdatedAt, sourceUpdatedAt === 8.64e15 ? '+275760-09-13T00:00:00.000Z' : null);
+    assert.equal(snap.groups[0].windows['5h'].remaining, 0.5);
+  }
 });
 
 test('Backend trajectory caching: >=200-step 20s TTL + compaction/sharp-drop bust, settled cache invalidation, HTTP TrajectoryReader rewind & ScopedRenderer race guard', async (t) => {
@@ -2543,7 +2630,6 @@ test('Recent-consumption quota forecast: avoids false weekly exhaust alarms, rea
 });
 
 test('Home Studio quota regression: proto3 empty window="", space/limit labels, flat buckets & Orchestrator (Neon) fallback grouping', async () => {
-  const { normalizeRendererQuotaSummary, buildRendererRpcExpression } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
   const { quotaMetrics } = await import('../vendor/pulse-dashboard/sidecars/panel/metrics.mjs');
   const { MetricsStore, fallbackQuotaFromUserStatus } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
   const now = Date.UTC(2026, 11, 8, 11, 0, 0);
@@ -2619,9 +2705,10 @@ test('Home Studio quota regression: proto3 empty window="", space/limit labels, 
   // 2) Flat response.buckets preserved by normalizeRendererQuotaSummary & in-page renderer dispatcher
   const flatRaw = {
     response: {
+      groups: [],
       buckets: [
         { bucketId: 'gemini-5h', window: '', remaining: { case: 'remainingFraction', value: 0.77 }, resetTime: reset5h },
-        { bucketId: 'gemini-weekly', window: '', remaining: { case: 'remainingFraction', value: 0.44 }, resetTime: resetWk },
+        { bucketId: 'gemini-weekly', window: '', remaining: { remainingFraction: 0.44 }, resetTime: resetWk },
       ],
     },
   };
@@ -2646,7 +2733,12 @@ test('Home Studio quota regression: proto3 empty window="", space/limit labels, 
   rpcSb.window = rpcSb;
   const rpcOut = await vm.runInNewContext(buildRendererRpcExpression('RetrieveUserQuotaSummary', {}), rpcSb);
   assert.equal(rpcOut.ok, true);
-  assert.equal(quotaMetrics(normalizeRendererQuotaSummary(rpcOut.data), now)[0]?.windows?.weekly?.remaining, 0.44, 'In-page renderer RPC must preserve flat buckets and omit empty window=""');
+  const guard = new QuotaForceRefreshGuard(), direct = normalizeRendererQuotaSummary(rpcOut.data);
+  assert.equal(direct.refreshCapable, true);
+  assert.equal(direct.quotaSource, 'api');
+  guard.recordSuccess(direct);
+  assert.equal(guard.prepare({ forceRefresh: true }).action, 'cached');
+  assert.equal(quotaMetrics(direct, now)[0]?.windows?.weekly?.remaining, 0.44, 'In-page renderer RPC must preserve flat buckets and omit empty window=""');
 
   // 3) MetricsStore must stay live (non-degraded) on proto3 empty-window RetrieveUserQuotaSummary instead of falling back to GetUserStatus
   const userStatusWithOrch = {
@@ -2917,6 +3009,7 @@ test('Pulse drains native popover mutations, replaces rows once per change and u
     requestAnimationFrame(fn) { frames.set(fn, fn); return fn; },
     cancelAnimationFrame(fn) { frames.delete(fn); },
     __agPrismDomBus: { subscribe(id, fn, opts) {
+      assert.equal(id, 'telemetry-bar');
       assert.equal(opts.priority, 'low');
       assert.equal(opts.throttleMs, 250);
       onDom = fn;
@@ -2984,6 +3077,60 @@ test('Pulse drains native popover mutations, replaces rows once per change and u
   assert.equal(typeof onDom, 'function');
 });
 
+test('Pulse mounts once on the registered test-ID footer, including when both primary anchors match', () => {
+  const { doc, body, makeNode } = createFusionDom();
+  const footer = makeNode('div', { attrs: { 'data-testid': 'composer-footer' } });
+  body.appendChild(footer);
+  const ctl = telemetryBar.createTelemetryController({ win: {}, doc });
+  try {
+    ctl.__test.renderBar();
+    assert.equal(footer.querySelectorAll('[data-ag-prism-pulse-bar]').length, 1);
+    footer.classList.add('agy-composer-footer');
+    ctl.__test.renderBar();
+    assert.equal(footer.querySelectorAll('[data-ag-prism-pulse-bar]').length, 1);
+  } finally { ctl.destroy(); }
+  assert.equal(footer.querySelectorAll('[data-ag-prism-pulse-bar]').length, 0);
+});
+
+test('Pulse and Home Studio route late baseline replies externally and restore the current resolver on last detach', async () => {
+  const { doc } = createFusionDom(), ids = [], forwarded = [];
+  const a = id => forwarded.push(['A', id]), b = id => forwarded.push(['B', id]);
+  const win = { setTimeout, clearTimeout, __agPrismMetricsResolve: a,
+    __agPrismMetricsCall(raw) { ids.push(JSON.parse(raw).id); } };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/frontend/home-studio-panel.js'), 'utf8'), win);
+  const studio = win.__agPrismHomeStudioPanel.createHomeStudioPanelController({});
+  let pulse = telemetryBar.createTelemetryController({ win, doc });
+  try {
+    const p = pulse.refresh(true), s = studio.refreshLiveTelemetrySnapshot(true);
+    const dispatch = win.__agPrismMetricsResolve;
+    dispatch(700000001, { groups: ['old Pulse'] });
+    dispatch(800000001, { groups: ['old Studio'] });
+    assert.deepEqual(forwarded, [['A', 700000001], ['A', 800000001]]);
+    assert.equal(new Set(ids).size, 2);
+    assert.ok(ids.every(id => id > 0 && id <= 0x7fffffff));
+    dispatch(ids[1], { groups: ['studio'] });
+    assert.deepEqual((await s).groups, ['studio']);
+    studio.dispose();
+    assert.equal(win.__agPrismMetricsResolve, dispatch);
+    dispatch(ids[0], { groups: ['pulse'] });
+    assert.deepEqual((await p).groups, ['pulse']);
+    const late = pulse.refresh(true);
+    pulse.destroy();
+    await late;
+    assert.equal(win.__agPrismMetricsResolve, a);
+    assert.equal(win.__agPrismMetricsHub, undefined);
+    win.__agPrismMetricsResolve = b;
+    pulse = telemetryBar.createTelemetryController({ win, doc });
+    const next = pulse.refresh(true);
+    win.__agPrismMetricsResolve(ids[2], { groups: ['old'] });
+    win.__agPrismMetricsResolve(ids[3], { groups: ['new'] });
+    assert.deepEqual((await next).groups, ['new']);
+    assert.deepEqual(forwarded.at(-1), ['B', ids[2]]);
+  } finally { studio.dispose(); pulse.destroy(); }
+  assert.equal(win.__agPrismMetricsResolve, b);
+  assert.equal(win.__agPrismMetricsHub, undefined);
+});
+
 test('Pulse shares one metrics dispatcher and isolates replies across requests, accounts and reinjection', async () => {
   const { doc } = createFusionDom();
   const ids = [], prev = [];
@@ -3010,7 +3157,7 @@ test('Pulse shares one metrics dispatcher and isolates replies across requests, 
     assert.deepEqual(prev, [55]);
     const late = request();
     const hub = win.__agPrismMetricsHub;
-    hub.map.set(800000100, () => prev.push('studio'));
+    hub.map.set(800000100, () => { hub.map.delete(800000100); prev.push('studio'); });
     ctl.destroy();
     await late;
     assert.deepEqual([...hub.map.keys()], [800000100]);
@@ -3059,11 +3206,11 @@ test('Pulse remote summaries respect reset, forced refresh and 32-scope limits e
 });
 
 test('2.42 Redux quota keeps exact scope, failure and source time through the store', async (t) => {
-  const { normalizeRendererQuotaSummary } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
   const stamp = Date.now() - 120000;
   const quota = name => ({ groups: [{ displayName: name, buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.8 }] }] });
   const queries = {
     all: { fulfilledTimeStamp: stamp, data: { ...quota('Gemini'), readFailed: true } },
+    'scope:flat': { fulfilledTimeStamp: stamp, data: { groups: [], buckets: [quotaBucket(0.37)] } },
     'scope:other': { fulfilledTimeStamp: stamp + 50, data: quota('Other') },
   };
   const root = { __reactFiber$1: { memoizedProps: { value: { getUserStatus() {}, getCascadeTrajectory() {} } } } };
@@ -3074,6 +3221,16 @@ test('2.42 Redux quota keeps exact scope, failure and source time through the st
     buildRendererRpcExpression('RetrieveUserQuotaSummary', { scope, forceRefresh: true }), sb)).data);
   assert.equal((await read('other')).response.groups[0].displayName, 'Other');
   assert.equal((await read('scope:other')).quotaScope, 'other');
+  const flat = await read('flat');
+  assert.equal(flat.response.buckets[0].remainingFraction, 0.37);
+  assert.equal(flat.quotaSource, 'redux-cache');
+  assert.equal(flat.quotaScope, 'flat');
+  assert.equal(flat.sourceUpdatedAt, stamp);
+  assert.equal(flat.quotaReadFailed, false);
+  assert.equal(flat.refreshCapable, false);
+  const guard = new QuotaForceRefreshGuard();
+  guard.recordSuccess(flat);
+  assert.equal(guard.prepare({ forceRefresh: true }).action, 'forward');
   assert.equal((await read('missing')).response.groups.length, 0);
   const cached = await read();
   assert.equal(cached.quotaScope, 'all');

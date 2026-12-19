@@ -171,6 +171,11 @@ export function normalizeRendererUserStatus(raw) {
 const isObj = (v) => Boolean(v && typeof v === 'object');
 const strOr = (v, fb = '') => (typeof v === 'string' ? v : fb);
 
+function quotaResponse(groups, buckets) {
+  if (!buckets.length) return { groups };
+  return groups.length ? { groups, buckets } : { buckets };
+}
+
 export function normalizeRendererQuotaSummary(raw) {
   const root = isObj(raw?.response) ? raw.response : isObj(raw) ? raw : {};
   const normB = (b) => {
@@ -196,7 +201,7 @@ export function normalizeRendererQuotaSummary(raw) {
     ? root.groups.filter(isObj).map((g) => ({ displayName: strOr(g.displayName), description: strOr(g.description), buckets: Array.isArray(g.buckets) ? g.buckets.filter(isObj).map(normB) : [] }))
     : [];
   const buckets = Array.isArray(root.buckets) ? root.buckets.filter(isObj).map(normB) : [];
-  const out = { response: buckets.length ? { groups, buckets } : { groups } };
+  const out = { response: quotaResponse(groups, buckets) };
   const at = [raw?.fulfilledTimeStamp, raw?.sourceUpdatedAt].find(Number.isFinite);
   if (at != null) out.sourceUpdatedAt = at;
   if (raw?.quotaSource) out.quotaSource = strOr(raw.quotaSource);
@@ -1076,8 +1081,8 @@ const execWithLs = async (activeLs, retry = false) => {
         bucketId: b?.bucketId, displayName: b?.displayName, description: b?.description,
         ...(w ? { window: w } : {}), disabled: Boolean(b?.disabled),
         remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
-        remainingFraction: b?.remainingFraction,
-        remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
+        remainingFraction: b?.remainingFraction ?? b?.remaining?.remainingFraction,
+        remainingAmount: numStr(b?.remainingAmount ?? b?.remaining?.remainingAmount),
         resetTime: ts(b && b.resetTime),
       };
     };
@@ -1086,7 +1091,12 @@ const execWithLs = async (activeLs, retry = false) => {
       buckets: Array.isArray(g?.buckets) ? g.buckets.map(mapB) : [],
     })) : [];
     const buckets = Array.isArray(root.buckets) ? root.buckets.map(mapB) : [];
-    return { ok: true, data: { ...(!direct && r), response: buckets.length ? { groups, buckets } : { groups } } };
+    const meta = direct ? {
+      quotaSource: 'api', refreshCapable: r?.refreshCapable !== false,
+      readFailed: r?.readFailed === true || r?.quotaReadFailed === true,
+      sourceUpdatedAt: [r?.sourceUpdatedAt, r?.fulfilledTimeStamp].find(Number.isFinite),
+    } : r;
+    return { ok: true, data: { ...meta, response: (${quotaResponse})(groups, buckets) } };
   }
   if (params.method === 'GetAllCascadeTrajectories') {
     const maxEntries = Number.isInteger(params.maxEntries) && params.maxEntries >= 1 && params.maxEntries <= 4096 ? params.maxEntries : 1024;

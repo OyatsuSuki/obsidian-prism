@@ -3,7 +3,7 @@
  'use strict';
  const G = root;
  const BAR_ID = 'ag-prism-pulse-bar', NATIVE_ATTR = 'data-ag-prism-native-telemetry';
- const TRIG_SEL = '[data-testid="context-usage-indicator"]', FOOT_SEL = '.agy-composer-footer';
+ const TRIG_SEL = '[data-testid="context-usage-indicator"]', FOOT_SEL = '.agy-composer-footer,[data-testid="composer-footer"]';
  const SUB_SEL = '[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"],[data-testid="side-question-panel"]';
  const PANE_SEL = `${SUB_SEL},[data-testid="conversation-view"],[data-tiling-pane]`;
  const RUN_SEL = '[data-testid="agent-input-box"] [data-testid="input-cancel-button"],[data-testid="agent-input-box"] [data-testid="stop-button"]';
@@ -124,17 +124,18 @@
   const SHADOW_CSS = ':host{display:inline-flex;align-items:center;flex:none;min-width:0;margin-left:auto;font:11.5px/1 var(--font-sans,system-ui,-apple-system,sans-serif);user-select:none}:host([hidden]){display:none!important}.bar{appearance:none;border:1px solid #0000;background:#0000;color:var(--muted-foreground,#FFFFFF9E);height:24px;padding:0 7px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color .14s,border-color .14s,color .14s}.bar:hover{background:var(--ag-cs-hover-wash,#FFFFFF12);border-color:var(--ag-cs-border-1,#FFFFFF1A);color:var(--foreground,#FFFFFFEB)}.bar:focus-visible{outline:1.5px solid var(--primary,#669DF6);outline-offset:1px}.item{display:inline-flex;align-items:baseline;gap:3px}.val{font-family:var(--ag-cs-mono-stack,ui-monospace,Menlo,monospace);font-weight:500;color:var(--foreground,#FFFFFFE0)}.item[data-warn="1"] .val{color:var(--warning,#F2B84B)}.item[data-warn="2"] .val{color:var(--error,#F87171)}.lbl{opacity:.76;font-size:11px}.sep{width:2px;height:2px;border-radius:999px;background:currentColor;opacity:.45;flex:none}';
  const LAY_ATTRS = ['data-ag-prism-popover-2col', 'data-ag-prism-popover-inner', 'data-ag-prism-usage-col'];
 
- function metricsHub(w) {
-  const hub = w.__agPrismMetricsHub || (w.__agPrismMetricsHub = { seq: 0, map: new Map() });
-  if (!hub.dispatch) {
-   if (!('prev' in hub)) hub.prev = w.__agPrismMetricsResolve;
-   hub.dispatch = (id, data) => {
-    const done = hub.map.get(id);
-    if (done) done(data);
-    else if (typeof hub.prev === 'function') hub.prev(id, data);
-   };
-  }
-  if (w.__agPrismMetricsResolve !== hub.dispatch) w.__agPrismMetricsResolve = hub.dispatch;
+ function metricsHub(w, owner) {
+  const key = '__agPrismMetricsResolve';
+  const hub = w.__agPrismMetricsHub ||= { seq: w.__agPrismMetricsSeq || 1e5, map: new Map(), prev: w[key] };
+  (hub.owners ||= new Set()).add(owner);
+  w[key] = hub.dispatch ||= (id, data) => hub.map.has(id)
+   ? hub.map.get(id)(data) : typeof hub.prev === 'function' && hub.prev(id, data);
+  hub.detach ||= (o) => {
+   if (!hub.owners.delete(o) || hub.owners.size || hub.map.size) return;
+   if (w[key] === hub.dispatch) { if (hub.prev) w[key] = hub.prev; else delete w[key]; }
+   w.__agPrismMetricsSeq = hub.seq;
+   delete w.__agPrismMetricsHub;
+  };
   return hub;
  }
 
@@ -194,7 +195,8 @@
    for (const ms of [60, 180]) popTimers.push(setTimeout(schedPop, ms));
   };
   const callRpc = (input) => new Promise((resolve) => {
-   const hub = metricsHub(win), id = 7e8 + ((++hub.seq) & 0x0fffffff);
+   // Both clients share IDs below the legacy 700M and 800M ranges.
+   const hub = metricsHub(win, destroy), id = 1e8 + (++hub.seq & 0x1fffffff);
    const finish = (data) => {
     if (!pending.delete(finish)) return;
     hub.map.delete(id); clearTimeout(timer); resolve(data);
@@ -420,6 +422,7 @@
    if (popQueued) win.requestAnimationFrame ? win.cancelAnimationFrame?.(popFrame) : clearTimeout(popFrame);
    popQueued = false;
    for (const finish of pending) finish();
+   win.__agPrismMetricsHub?.detach?.(destroy);
    inflight = latestSnap = null;
    revisions.clear(); snapMap.clear(); tuMap.clear();
    for (const [f, e] of footMap) dropFooter(f, e);

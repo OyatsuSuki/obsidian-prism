@@ -92,9 +92,10 @@ test('Home Studio shares one metrics dispatcher across reinjections and releases
   assert.equal(timers.size, 0);
   const next = inject(), current = next.refreshLiveTelemetrySnapshot(true);
   assert.equal(win.__agPrismMetricsResolve, dispatch);
-  assert.deepEqual(ids, [800000001, 800000003]);
+  assert.ok(ids[0] > 0 && ids[0] < 700000000 && ids[1] === ids[0] + 2);
+  dispatch(800000001, { groups: [{ stale: true }] });
   dispatch(ids[0], { groups: [{ stale: true }] });
-  assert.deepEqual(forwarded, [ids[0]]);
+  assert.deepEqual(forwarded, [800000001, ids[0]]);
   assert.equal(next.getFsmState().quota, 'loading');
   dispatch(pulseId, 'pulse');
   assert.equal(pulse, 'pulse');
@@ -109,6 +110,24 @@ test('Home Studio shares one metrics dispatcher across reinjections and releases
   assert.equal(hub.map.size, 0);
   assert.equal(win.__agPrismMetricsResolve, dispatch);
   next.dispose();
+  assert.equal(win.__agPrismMetricsHub, undefined);
+  assert.equal(win.__agPrismMetricsResolve, hub.prev);
+});
+
+test('Home Studio leaves loading after a provider-free refresh and can retry when the binding arrives', async () => {
+  const win = { setTimeout, clearTimeout };
+  vm.runInNewContext(fs.readFileSync(path.join(import.meta.dirname, '../src/frontend/home-studio-panel.js'), 'utf8'), win);
+  const studio = win.__agPrismHomeStudioPanel.createHomeStudioPanelController({});
+  try {
+    assert.equal(await studio.refreshLiveTelemetrySnapshot(), null);
+    assert.equal(studio.getFsmState().quota, 'idle');
+    const snap = { groups: [{ remaining: 0.5 }] };
+    win.__agPrismMetricsCall = raw => win.__agPrismMetricsResolve(JSON.parse(raw).id, snap);
+    assert.equal(await studio.refreshLiveTelemetrySnapshot(true), snap);
+    assert.equal(studio.getFsmState().quota, 'ok');
+  } finally { studio.dispose(); }
+  assert.equal('__agPrismMetricsResolve' in win, false);
+  assert.equal('__agPrismMetricsHub' in win, false);
 });
 
 describe("perf-optimizations", () => {
@@ -4634,6 +4653,39 @@ describe("runtime-bus-and-reflow-guards", () => {
 
     return { win, doc, html, head, body, makeEl, makeText, mos, ios, flushRafs, advance, getNow: () => now, setNow: (v) => { now = v; } };
   }
+
+  test('v2.42 isolated and wrapped ephemeral tool statuses translate on mutation without a manual scan', () => {
+    const env = createRichMockDom();
+    delete env.win.IntersectionObserver;
+    let translations = 0;
+    env.win.__agPrismThoughtBridge = { call: async () => ({}), translateStream: async () => { translations++; return {}; } };
+    const conv = env.body.appendChild(env.makeEl('div', { 'data-testid': 'conversation-view', 'data-cascade-id': 'cid-1' }));
+    const list = conv.appendChild(env.makeEl('div', { 'data-testid': 'autoscroll-viewport' }));
+    for (const file of ['vendor/thought-translator/tool-step-verbs.js', 'vendor/thought-translator/thought-client.js',
+      'src/frontend/stream-choreography.js', 'src/frontend/ui-runtime.js']) {
+      vm.runInNewContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), env.win);
+    }
+    const cfg = { ...cdp.DEFAULT_CONFIG, mascot: 'off', language: 'zh-CN', thoughtTranslate: 'ai', translateToolSummaries: true };
+    env.win.__agCsUiMain(cfg);
+    env.win.__agPrismThought.sync(cfg);
+    const drain = () => { for (let i = 0; i < 4; i++) { env.flushRafs(); env.advance(150); } };
+    try {
+      drain();
+      const root = env.mos.find(m => m.active && m.target === env.html);
+      for (const wrap of [false, true]) {
+        const label = env.makeEl('span', { 'data-testid': 'ephemeral-tool-status', text: 'Preparing tool calls' });
+        const node = wrap ? env.makeEl('div') : label;
+        if (wrap) node.appendChild(label);
+        list.appendChild(node);
+        drain();
+        assert.equal(label.textContent, 'Preparing tool calls');
+        root.emit([{ type: 'childList', target: list, addedNodes: [node], removedNodes: [] }]);
+        drain();
+        assert.equal(label.textContent, '正在准备工具调用');
+      }
+      assert.equal(translations, 0);
+    } finally { env.win.__agPrismThought.destroy(); env.win.__agPrism.destroy(); }
+  });
 
   test('v2.42 send icons launch for both IDs and Enter ignores active typeahead completions', () => {
     const env = createRichMockDom();

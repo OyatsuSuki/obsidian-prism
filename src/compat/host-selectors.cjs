@@ -76,7 +76,7 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   ),
   mkContract(
     'conversationView', 'critical', 'conversation', '2.33.0',
-    ['src/frontend/style.css', 'src/frontend/ui-runtime.js', 'src/frontend/stream-choreography.js', 'src/frontend/conv-aura.js'],
+    ['src/frontend/style.css', 'src/frontend/ui-runtime.js', 'src/frontend/stream-choreography.js', 'src/frontend/conv-aura.js', 'vendor/omni-viewer/omni-client.js'],
     ['[data-testid="conversation-view"]', '主对话流容器'],
     ['.agy-conversation:not([data-testid="conversation-row-sidebar"]), [data-testid="chat-panel"]', '对话流语义类'],
     ['[data-testid="overview-panel-host"] > [data-cascade-id]:not([data-testid="conversation-row-sidebar"])', '主对话区直属会话容器']

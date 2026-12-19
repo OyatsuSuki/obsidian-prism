@@ -1648,7 +1648,7 @@ if (s) axU(s, false);
 const isPulseHostNode = (n) => !!(n && (n.id === 'ag-prism-pulse-bar' || n.id === 'ag-pulse-status-bar' || ha(n, 'data-ag-prism-pulse-bar') || ga(n, 'data-ag-prism-fallback') === '1' || ga(n, 'data-ag-pulse-bar') === 'true'));
 const CLEARANCE_TIDS = new Set([T_TK, T_SQ, T_RP, T_QM, 'ask-question-option']);
 const COMP_TIDS = new Set([...CLEARANCE_TIDS, T_IB, 'input-cancel-button', 'stop-button', 'cancel-button', 'agent-loading', 'send-button', 'input-send-button', 'model-selector-trigger']);
-const COLL_TIDS = new Set([T_WF, T_TH, 'tool-group-collapsible', T_CF, 'sidecar-iframe', 'sidecar-iframe-slot', 'artifact-view']);
+const COLL_TIDS = new Set([T_WF, T_TH, 'tool-group-collapsible', 'ephemeral-tool-status', T_CF, 'sidecar-iframe', 'sidecar-iframe-slot', 'artifact-view']);
 const COLL_SEL = [...COLL_TIDS].map(_ts).join(',') + ',pre';
 const TK_SUB_SEL = `${TK_SEL},${S_AQO},${_ts(T_QM)}`;
 const S_BGC = _ts(T_BGC), S_ACTIVITY = `${_ts(T_SP)},${S_RC}`, S_CFH = _ts(T_CF);
@@ -1708,11 +1708,10 @@ else if (qs(el, `style:not([id]):not([${TS_A}]),img:not([${TI_A}])`)) dirtyTurbo
 }
 if (tid === T_SP || tid === T_RC || q(S_ACTIVITY)) df.o = true;
 if (inc('md-table-host') || (tg === 'TABLE' && inc('md-table-el')) || q('.md-table-host,table.md-table-el')) { df.l = true; if (ia) dirtyTableRoots.add(el); else dirtyTableRemoved = true; }
-const isTk = tid === T_TH, isCf = tid === T_CF;
-if (isTk || isCf || tg === 'PRE' || COLL_TIDS.has(tid)) {
+if (tg === 'PRE' || COLL_TIDS.has(tid)) {
 df.l = true;
-if (isTk) df.tk = true;
-if (isCf) df.cf = true;
+if (tid === T_TH) df.tk = true;
+if (tid === T_CF) df.cf = true;
 if (ia) dirtyCollapsibleTargets.add(el);
 } else if (hc && cHit) {
 const ch = qs(el, COLL_SEL);

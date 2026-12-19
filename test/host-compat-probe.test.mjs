@@ -166,6 +166,17 @@ test('v2.42 toolbar cannot supply mainContentBody, and a bare composer is a frag
   assert.equal(old.overallStatus, 'FALLBACK_ONLY');
 });
 
+test('Composer structural fallback counts only buttons under the final div child', () => {
+  const probe = tail => row(probeBoth(`<div data-testid="agent-input-box">
+    <div><button>Earlier</button></div>
+    <div><button>Model</button><button>Usage</button></div>${tail}
+  </div>`), 'composerFooter');
+  const footer = probe('');
+  assert.equal(footer.matchedLayer, 'structural');
+  assert.equal(footer.count, 2);
+  assert.equal(probe('<span></span>').count, 0);
+});
+
 test('v2.42 hover popup, menu trigger and plan chip resolve independently of thinking blocks', () => {
   const html = buildFullPrimarySnapshotHtml()
     .replace('data-testid="step-plan"', 'data-testid="step-plan-chip"')

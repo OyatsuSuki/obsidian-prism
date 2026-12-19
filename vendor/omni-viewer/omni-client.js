@@ -687,7 +687,6 @@
     };
     let destroyed = false;
 
-    W.__agPrismOmniSeq ||= 0;
     let tabSeq = 0;
     const pendingRpc = new Map();
     const processedTextNodes = new WeakSet();
@@ -832,7 +831,7 @@
         }
         if (typeof W.__agPrismOmniCall === 'function') {
           installRpcResolver();
-          const id = ++W.__agPrismOmniSeq;
+          const id = W.__agPrismOmniSeq = ((W.__agPrismOmniSeq || 0) + 1) & 0x3fffffff || 1;
           return new Promise((resolve) => {
             const timer = setTimeout(() => { pendingRpc.delete(id); resolve({ ok: false, timeout: true }); }, timeoutMs);
             pendingRpc.set(id, { resolve, timer });
@@ -901,7 +900,7 @@
     }
 
     function findFocusedCascadeIdFromLayout(layoutState) {
-      if (!layoutState?.rootNode) return '';
+      if (!layoutState?.rootNode || !layoutState.focusedPaneId) return '';
       const panes = [];
       const walk = (node) => {
         if (!node) return;
@@ -909,7 +908,7 @@
         else if (Array.isArray(node.children)) node.children.forEach(walk);
       };
       walk(layoutState.rootNode);
-      const hit = panes.find((p) => p.id === layoutState.focusedPaneId || p.cascadeId === layoutState.focusedPaneId) || panes[0];
+      const hit = panes.find((p) => p.id === layoutState.focusedPaneId || p.cascadeId === layoutState.focusedPaneId);
       return typeof hit?.cascadeId === 'string' ? hit.cascadeId : '';
     }
 
@@ -934,8 +933,16 @@
           if (projId) return { kind: 'newConversation', projectId: projId };
         } catch (_) {}
       }
-      const domCid = D?.querySelector?.('[data-cascade-id]')?.getAttribute?.('data-cascade-id') || '';
-      if (domCid && GUID_RE.test(domCid)) return { kind: 'cascadeId', cascadeId: domCid };
+      const selector = '[data-testid="conversation-view"]';
+      const focused = D?.activeElement?.closest?.(selector);
+      const view = focused?.isConnected ? focused : D?.querySelector?.(selector);
+      const cascadeId = view?.getAttribute?.('data-cascade-id');
+      if (GUID_RE.test(cascadeId)) return { kind: 'cascadeId', cascadeId };
+      for (const el of view?.querySelectorAll?.('[data-cascade-id]') || []) {
+        if (el.closest?.('[data-testid="conversation-row-sidebar"]')) continue;
+        const id = el.getAttribute('data-cascade-id');
+        if (GUID_RE.test(id)) return { kind: 'cascadeId', cascadeId: id };
+      }
       return { kind: 'home' };
     }
 
@@ -1284,10 +1291,12 @@
       if (finalPath && !isInlineMermaid && !/^[A-Za-z]:[\\/]/.test(finalPath) && !finalPath.startsWith('/')) {
         const wsHint = discoverWorkspaceRoot();
         const res = await callOmniRpc('resolvePath', { rawPath: finalPath, workspaceHint: wsHint });
+        if (destroyed || !enabled) return false;
         if (res?.ok && res.absPath) finalPath = res.absPath;
         else if (wsHint) finalPath = normalizeSlashes(wsHint).replace(/\/$/, '') + '/' + finalPath.replace(/^\.\//, '');
       }
       const meta = await ensureServerMeta();
+      if (destroyed || !enabled) return false;
       if (!meta) return finalPath ? openExternalTarget(finalPath) : false;
 
       const resolvedKind = isInlineMermaid ? 'mermaid' : detectPreviewKind(finalPath, opts.kind);
