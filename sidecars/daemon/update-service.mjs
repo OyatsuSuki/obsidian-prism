@@ -10,7 +10,6 @@ import { stageAndSpawnLinuxUpgrade } from '../../src/daemon/linux-release-update
 import { createProxyFetch, redactProxySecrets } from './proxy-fetch.mjs';
 
 export const GITHUB_REPO = 'OyatsuSuki/obsidian-prism';
-export const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 export const RELEASES_LIST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=15`;
 export const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
 const canSilentInstall = (p) => p === 'win32' || p === 'linux';

@@ -234,9 +234,6 @@ export class PidLockManager {
     getCdp = () => null,
     loadedCdpVerifier = null,
     daemonPidVerifier = null,
-    sceneLedgerPath = '',
-    sidecarDataDir = '',
-    execFileSyncImpl = null,
   } = {}) {
     this.pidFile = pidFile;
     this.ownerToken = ownerToken;
@@ -244,7 +241,6 @@ export class PidLockManager {
     this._loadedCdpVerifier = typeof loadedCdpVerifier === 'function' ? loadedCdpVerifier : null;
     this._daemonPidVerifier = typeof daemonPidVerifier === 'function' ? daemonPidVerifier : null;
     this._ownerFileCache = null;
-    this._sceneLedgerOptions = { sceneLedgerPath, sidecarDataDir, execFileSyncImpl };
   }
 
   setLoadedCdpVerifier(fn) {
@@ -257,9 +253,6 @@ export class PidLockManager {
     inspectProcess = null,
     queryTasklist = null,
       killProcess = null,
-      sceneLedgerPath = this._sceneLedgerOptions.sceneLedgerPath,
-      sidecarDataDir = this._sceneLedgerOptions.sidecarDataDir,
-      execFileSyncImpl = this._sceneLedgerOptions.execFileSyncImpl,
   } = {}) {
     try {
       if (!this.pidFile) return false;

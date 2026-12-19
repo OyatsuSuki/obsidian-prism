@@ -3,7 +3,6 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import _fa from '../../src/utils/fs-atomic.cjs';
@@ -45,16 +44,9 @@ import {
   spawnDetachedArchiveTask,
 } from './archive-host-control.mjs';
 import {
-  WIN_HOST_PROCESS_RE,
-  WIN_LS_ONLY_PROCESS_RE,
-  WIN_AGY_ONLY_PROCESS_RE,
   WIN_ANTIGRAVITY_EXE_RE,
-  POSIX_LS_RE,
-  POSIX_ANTIGRAVITY_APP_RE,
   POSIX_DESKTOP_MAIN_APP_RE,
-  POSIX_HOST_ARGV0_RE,
   POSIX_ELECTRON_APP_RE,
-  POSIX_SELF_SCRIPT_RE,
   isIsolatedExternalAgyCommandLine,
   isPosixPluginSidecarCommandLine,
   parseCsvFields,
@@ -83,7 +75,6 @@ import {
   getDefaultBrainDir,
   scanBrainStorageSync,
   scanBrainStorageAsync,
-  clearBrainScanCache,
   archiveBrainForItems,
   restoreBrainForItem,
   hasBrainRestoreConflictSync,

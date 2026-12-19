@@ -11,7 +11,6 @@ import {
   resetAllChannelCircuits,
   recordChannelSuccess,
   recordChannelSkipped,
-  recordChannelFailure,
 } from './session-fsm.mjs';
 import {
   CHANNEL_STATIC_SPECS,

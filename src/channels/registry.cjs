@@ -4,18 +4,6 @@
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { CHANNEL_TEARDOWN_MAP } = require('./channel-teardowns.cjs');
 
-function resolveChannelLocaleSig(cfg) {
-  const raw = cfg && typeof cfg === 'object' ? (cfg.language !== undefined ? cfg.language : cfg.lang) : undefined;
-  if (raw === undefined || raw === null) return '';
-  const s = String(raw).trim();
-  if (!s) return '';
-  const lo = s.toLowerCase().replace(/_/g, '-');
-  if (lo === 'auto') return '';
-  if (lo === 'zh' || lo.startsWith('zh-') || lo === 'yue' || lo.startsWith('yue-')) return 'zh-CN';
-  if (lo.startsWith('ja')) return 'ja';
-  if (lo.startsWith('de')) return 'de';
-  return 'en';
-}
 
 function cap(id) {
   return id.charAt(0).toUpperCase() + id.slice(1);

@@ -492,9 +492,6 @@ export function probeLoopbackPortStatusAsync(port, { timeoutMs = 450, host = '12
   });
 }
 
-export function probeLoopbackPortUnreachableAsync(port, opts = {}) {
-  return probeLoopbackPortStatusAsync(port, opts).then((r) => r.unreachable);
-}
 
 export function probeWindowsLockfileReleasedSync(lockfilePath, fsImpl = fs) {
   const target = String(lockfilePath || '').trim();

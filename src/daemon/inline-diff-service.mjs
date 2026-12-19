@@ -499,7 +499,7 @@ async function runWithInlineDiffSemaphore(taskFn) {
   }
 }
 
-function projectInlineDiffEntry(rawEntry, { maxDiffLines, maxSnapshotLines, maxLineChars, hintAdd, hintDel, hintIsCreated, expand = false }) {
+function projectInlineDiffEntry(rawEntry, { maxDiffLines, maxSnapshotLines, maxLineChars, hintAdd, hintDel, hintIsCreated }) {
   if (!rawEntry || !rawEntry.ok) {
     return rawEntry || { ok: false, error: 'read_failed' };
   }
@@ -511,7 +511,6 @@ function projectInlineDiffEntry(rawEntry, { maxDiffLines, maxSnapshotLines, maxL
       maxLines: maxDiffLines,
       maxLineChars,
       hints: hintAdd > 0 || hintDel > 0 ? { additions: hintAdd, deletions: hintDel } : null,
-      expand: Boolean(expand),
     });
     if (parsed.ok === false || parsed.blocked) {
       return { ok: false, reason: 'blocked', error: 'blocked' };
@@ -651,7 +650,7 @@ export async function readSafeInlineDiff(rawUri, opts = {}) {
   const skipGitSubprocess = isNonGit || hasUnsafeGitConfig(realGitDir, realCommonGitDir, { noCache: Boolean(opts?.noCache) });
   const wantCommitFallback = !isNonGit && (hintAdd > 0 || hintDel > 0) && !hintIsCreated ? 1 : 0;
   const rawCacheKey = `${realPath}|${st.mtimeMs}|${st.size}|${isNonGit ? 'nogit' : gitIndexMtimeMs}|${skipGitSubprocess ? 1 : 0}|${wantCommitFallback}|${maxReadBytes}|${gitMaxBuffer}`;
-  const projectionOpts = { maxDiffLines, maxSnapshotLines, maxLineChars, hintAdd, hintDel, hintIsCreated, expand };
+  const projectionOpts = { maxDiffLines, maxSnapshotLines, maxLineChars, hintAdd, hintDel, hintIsCreated };
 
   if (!opts?.noCache) {
     const cachedRaw = getInlineDiffCached(rawCacheKey);

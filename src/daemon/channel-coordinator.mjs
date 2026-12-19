@@ -12,12 +12,6 @@ export const CDP_WATCHED_SRC_DIRS = Object.freeze(['utils', 'config', 'platform'
 
 const STATIC_SPEC_BY_ID = new Map(CHANNEL_STATIC_SPECS.map((s) => [s.id, s]));
 
-export function getCanonicalChannelSpecs(cdpMod = null) {
-  if (Array.isArray(cdpMod?.CHANNEL_REGISTRY) && cdpMod.CHANNEL_REGISTRY.length > 0) {
-    return cdpMod.CHANNEL_REGISTRY;
-  }
-  return CHANNEL_STATIC_SPECS;
-}
 
 export function lookupRegistryChannel(cdpMod, id) {
   if (!id) return null;

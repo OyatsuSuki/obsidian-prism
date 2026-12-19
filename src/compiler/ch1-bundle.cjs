@@ -11,7 +11,6 @@ const {
   serializeTokens,
   packTextJsExpr,
   compactStaticStringArrayMap,
-  minifyEmbeddedCssTemplate,
 } = require('./js-serializer.cjs');
 const {
   scanModulePoolCandidates,
@@ -94,11 +93,7 @@ function createCh1Compiler({
 
     for (const partName of partNames) {
       const fullPath = path.join(rootDir, partName);
-      let sig = getFileSig(fullPath);
-      if (partName === 'vendor/effort-slider/slider-coexist.js') {
-        const upPath = path.join(rootDir, 'vendor', 'effort-slider', 'upstream-client.js');
-        if (fs.existsSync(upPath)) sig += '|' + getFileSig(upPath);
-      }
+      const sig = getFileSig(fullPath);
       sigParts.push(`${partName}:${sig}`);
       partMeta.push({ partName, fullPath, sig });
     }

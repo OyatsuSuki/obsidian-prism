@@ -1,9 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 
 const WORKBENCH_DIR = __dirname;
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -439,7 +437,6 @@ function createWorkbenchServer(options = {}) {
   let studioSandboxRoot = null;
   let studioService = null;
   let studioServicePromise = null;
-  let closing = false;
 
   const ensureStudioService = () =>
     Promise.reject(Object.assign(new Error('Studio sandbox unavailable'), { statusCode: 503 }));
@@ -808,7 +805,6 @@ function createWorkbenchServer(options = {}) {
 
   const origClose = server.close.bind(server);
   server.close = (cb) => {
-    closing = true;
     clearTimeout(reloadTimer);
     if (watcher) {
       try {

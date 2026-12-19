@@ -4,7 +4,6 @@ import {
   isChannelInCooldown,
   recordChannelSuccess,
   recordChannelSkipped,
-  recordChannelOff,
 } from './session-fsm.mjs';
 import { evalChannelExpressionSafe, recordChannelEvalFailure } from './channel-sync-engine.mjs';
 import { CHANNEL_STATIC_SPECS, extractTargetCodeHash } from './channel-coordinator.mjs';
@@ -165,7 +164,6 @@ export async function healSecondaryChannels(orch, entry, cfg, probe, plan, { aft
   for (const item of plan.items || []) {
     const { spec } = item;
     const id = spec.id;
-    const f = spec.fields;
 
     // 1) On-demand RPC 通道（Ch9 settings）
     if (spec.injectMode === 'on-demand-rpc') {

@@ -4,7 +4,6 @@ const cdpMod = require('./cdp');
 const {
   PORT_FILE,
   PID_FILE,
-  CONFIG_FILE,
   SETTING_BINDING,
   LEGACY_SETTING_BINDING,
   OMNI_BINDING,

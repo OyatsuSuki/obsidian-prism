@@ -23,9 +23,6 @@ const CONV_DB_FILE_RE = /\.(?:db|db-wal|db-shm)$/i;
 
 const _verifiedRefusedHubCache = new Map();
 
-export function clearVerifiedRefusedHubCache() {
-  _verifiedRefusedHubCache.clear();
-}
 
 function pruneExpiredRefusedHubCache(now) {
   for (const [key, cachedAt] of _verifiedRefusedHubCache.entries()) {

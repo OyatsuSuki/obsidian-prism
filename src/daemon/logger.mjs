@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import { sanitizeSecretText, sanitizeLogLine } from '../../sidecars/daemon/redact.mjs';
 
 export const DAEMON_LOG_MAX_BYTES = 512 * 1024;
-const LOG_BURST_WINDOW_MS = 50;
 const LOG_FLUSH_DELAY_MS = 120;
 const LOG_BUFFER_MAX_BYTES = 4096;
 

@@ -6,7 +6,6 @@
 import {
   parseView,
   PERMISSION_PROFILES,
-  formatGreeting,
   formatHeroGreeting,
   normalizeGreetingLang,
 } from '/shared/sidebar-state-machine.mjs';

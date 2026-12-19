@@ -367,7 +367,7 @@ export function isCumulativeDiff(additions, deletions, hints) {
 
 export function parseInlineUnifiedDiff(
   rawDiff,
-  { maxLines = INLINE_DIFF_MAX_DIFF_LINES, maxLineChars = INLINE_DIFF_MAX_LINE_CHARS, hints = null, expand = false } = {}
+  { maxLines = INLINE_DIFF_MAX_DIFF_LINES, maxLineChars = INLINE_DIFF_MAX_LINE_CHARS, hints = null } = {}
 ) {
   const normalized = String(rawDiff || '').replace(/\r\n/g, '\n');
   const rawLines = normalized.split('\n');

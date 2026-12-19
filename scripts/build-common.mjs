@@ -163,10 +163,6 @@ function renderPrismIconPng(size) {
   return encodePngRgba(size, size, rgba);
 }
 
-function collectOptionalThoughtTopEntries() { return collectRegistryChannelFiles('thought'); }
-function collectOptionalInlineDiffTopEntries() { return collectRegistryChannelFiles('inlineDiff'); }
-function collectOptionalWallpaperTopEntries() { return collectRegistryChannelFiles('wallpaper'); }
-function collectOptionalSuggesterTopEntries() { return collectRegistryChannelFiles('suggester'); }
 
 // 打包期复用 cdp.CHANNEL_REGISTRY 静态预编译 Ch13-Ch15 兜底表达式至顶层 runtime-channels/<id>.js，
 // 供无 Node 原生 Watcher 按 config.json 开关条件直接读取注入（零 C#/Swift 手拼 JS 模板）。
@@ -177,7 +173,6 @@ function collectStaticRuntimeChannelEntries() {
     effortSliderModule: 'on',
     workbenchEnhancer: 'on',
     sidebarRestyle: true,
-    sidebarNavFold: true,
     scrollBottomMotion: 'on',
     motionLevel: 'ultra',
   };
@@ -445,10 +440,6 @@ export {
   createManifest,
   resolveActiveConfigFile,
   collectOptionalOmniTopEntries,
-  collectOptionalThoughtTopEntries,
-  collectOptionalInlineDiffTopEntries,
-  collectOptionalWallpaperTopEntries,
-  collectOptionalSuggesterTopEntries,
   STATIC_RUNTIME_CHANNEL_IDS,
   collectStaticRuntimeChannelEntries,
   collectNativePluginEntries,

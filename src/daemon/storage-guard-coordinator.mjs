@@ -19,7 +19,6 @@ import {
   flushCatalogIndexFromMemory,
   checkActiveHostIdleState,
   resolveCdpQuitTarget,
-  scheduleOfflineArchiveTask,
   scheduleOfflineArchiveTaskAndAwaitClaim,
   tryClaimArchiveInFlight,
   resolveValidatedArchiveBatch,

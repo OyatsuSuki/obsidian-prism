@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import _fa from '../../src/utils/fs-atomic.cjs';
-import { isPidAlive, probeWindowsProcessImageNameSync, queryWindowsProcessImageNameSync } from '../../src/daemon/pid-lock.mjs';
+import { isPidAlive, probeWindowsProcessImageNameSync } from '../../src/daemon/pid-lock.mjs';
 import { acquireProcessFileLock } from '../../src/utils/process-file-lock.cjs';
 
 const { assertPathChainNoSymlinks, ensureSafeDir, atomicWriteJsonSync } = _fa;
