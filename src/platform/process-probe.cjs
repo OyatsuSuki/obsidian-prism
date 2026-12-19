@@ -102,7 +102,7 @@ function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = {}) 
   if (!img || /--type=/.test(cmd) || isProvenPidReuse(startedAt, start) ||
       (start > 0 && startedAt - start > 120000)) return false;
   if (/^(?:obsidian-prism(?:-watcher)?|agy-claude-style)(?:\.exe)?$/.test(img)) return true;
-  if (!/^(?:node(?:-mainthread)?|nodejs|antigravity|electron|agy)(?:\.exe)?$/.test(img)) return false;
+  if (!/^(?:node(?:-mainthread)?|nodejs|antigravity(?:-app)?|electron|agy)(?:\.exe)?$/.test(img)) return false;
 
   // Only the script argument counts. A path mentioned by an unrelated build
   // script (or by node -e) cannot identify that process as a Prism owner.

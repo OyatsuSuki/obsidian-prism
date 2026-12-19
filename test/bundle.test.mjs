@@ -3592,6 +3592,31 @@ test('v1.0.1 compiler safety fixes, unified shared string pool (< 690 KiB CI bud
   );
   assert.equal(
     cdp.matchesExpectedDaemonSignature(
+      'antigravity-app',
+      '/opt/Antigravity/antigravity-app --import=file:///home/u/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js main.mjs',
+      {
+        argv: ['/opt/Antigravity/antigravity-app', '--import=file:///home/u/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js', 'main.mjs', ''],
+        cwd: '/home/u/.gemini/config/plugins/obsidian-prism/sidecars/daemon',
+        lockFile: '/home/u/.gemini/config/plugins/obsidian-prism/.daemon.pid',
+        matchedLockPid: true,
+        lockStartedAt: 1797698785164,
+        processStartMs: 1797698784070,
+      }
+    ),
+    true,
+    'Linux Antigravity v2.42 native sidecar (antigravity-app) must be recognized as Prism daemon'
+  );
+  assert.equal(
+    cdp.matchesExpectedDaemonSignature(
+      'antigravity-app',
+      '/opt/Antigravity/antigravity-app --type=renderer main.mjs',
+      { matchedLockPid: true, lockStartedAt: 1797698785164, processStartMs: 1797698784070 }
+    ),
+    false,
+    'Linux antigravity-app renderer process must NEVER be treated as Prism daemon'
+  );
+  assert.equal(
+    cdp.matchesExpectedDaemonSignature(
       'Antigravity',
       '"Antigravity.exe" --import=file:///lib/sidecar_sdk/register_loader.js main.mjs',
       { matchedLockPid: true, lockStartedAt: 1794900000000, processStartMs: 1794981119683 }
