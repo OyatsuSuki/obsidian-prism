@@ -22,6 +22,7 @@ import {
   parseIpv6Hextets,
   isExplicitLoopbackHost,
   isBlockedSsrfHost,
+  isLanModelEndpoint,
   isPrivateOrReservedIp,
   verifyOutboundUrlSafety,
   atomicWriteFileExclusiveSync,
@@ -206,11 +207,11 @@ export function validateOpenAiBaseUrl(rawUrl, opts = {}) {
       return { ok: false, reason: 'blocked-port', error: `Blocked Base URL port: ${parsed.port}` };
     }
     const insecureHttp = Boolean(parsed.protocol === 'http:' && !isExplicitLoopbackHost(cleanHost));
-    if (insecureHttp && opts?.allowInsecureHttp === false) {
+    if (insecureHttp && !isLanModelEndpoint(parsed, opts?.allowInsecureHttp)) {
       return {
         ok: false,
         reason: 'insecure-http',
-        error: 'Plaintext http:// is blocked for non-loopback endpoints (use https:// or set allowInsecureHttp: true)',
+        error: 'Plaintext http:// is blocked. Use https:// or enable allowInsecureHttp on a private IPv4 model profile.',
       };
     }
     parsed.username = '';
@@ -233,6 +234,18 @@ export function validateOpenAiBaseUrl(rawUrl, opts = {}) {
 export function normalizeOpenAiBaseUrl(rawUrl, opts = {}) {
   const checked = validateOpenAiBaseUrl(rawUrl, opts);
   return checked.ok ? checked.url : 'https://api.openai.com/v1';
+}
+
+function profileAllowsHttp(input, saved) {
+  if (input?.allowInsecureHttp !== undefined) return input.allowInsecureHttp === true;
+  // Editing the endpoint must not silently transfer an old opt-in to a new host.
+  if (saved?.allowInsecureHttp !== true) return false;
+  return !input?.baseUrl || validateOpenAiBaseUrl(input.baseUrl, saved).url === saved.baseUrl;
+}
+
+function sameProfileOrigin(saved, baseUrl) {
+  if (!saved?.baseUrl || !baseUrl) return false;
+  return new URL(saved.baseUrl).origin === new URL(baseUrl).origin;
 }
 
 export const MAX_CONCURRENCY = 3;
@@ -626,14 +639,22 @@ const CONNECT_HANDSHAKE_TIMEOUT_MS = 15_000;
 const SOCKS5_DNS_LOOKUP_TIMEOUT_MS = 3_000;
 const ALLOWED_PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
 
+function hasAsciiControl(text, allowTab = false) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 127 || (code < 32 && !(allowTab && code === 9))) return true;
+  }
+  return false;
+}
+
 export function validateProxyUrl(rawProxy) {
   const rawStr = String(rawProxy || '');
-  if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(rawStr)) {
+  if (hasAsciiControl(rawStr, true)) {
     return { ok: false, reason: 'control-chars', error: 'Invalid proxy URL (control characters or newlines are not allowed)' };
   }
   const s = rawStr.trim();
   if (!s) return { ok: true, proxy: null };
-  if (/[\u0000-\u001f\u007f]/.test(s)) {
+  if (hasAsciiControl(s)) {
     return { ok: false, reason: 'control-chars', error: 'Invalid proxy URL (control characters or newlines are not allowed)' };
   }
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
@@ -651,7 +672,7 @@ export function validateProxyUrl(rawProxy) {
       return { ok: false, reason: 'unsupported-protocol', error: `Unsupported proxy protocol: ${u.protocol}` };
     }
     const hostname = u.hostname.replace(/^\[|\]$/g, '');
-    if (!hostname || /[\u0000-\u001f\u007f\s=@/?#]/.test(hostname)) {
+    if (!hostname || hasAsciiControl(hostname) || /[\s=@/?#]/.test(hostname)) {
       return { ok: false, reason: 'invalid-host', error: 'Invalid proxy host' };
     }
     if (isBlockedSsrfHost(hostname)) {
@@ -678,7 +699,7 @@ export function validateProxyUrl(rawProxy) {
     } catch {
       password = u.password || '';
     }
-    if (/[\u0000-\u001f\u007f]/.test(username) || /[\u0000-\u001f\u007f]/.test(password)) {
+    if (hasAsciiControl(username) || hasAsciiControl(password)) {
       return { ok: false, reason: 'control-chars', error: 'Invalid proxy credentials (control characters are not allowed)' };
     }
     if (
@@ -1085,7 +1106,7 @@ function normalizeProxyRequestHeaders(rawHeaders) {
     typeof rawHeaders.forEach === 'function'
       ? (() => {
           const arr = [];
-          rawHeaders.forEach((v, k) => arr.push([k, v]));
+          rawHeaders.forEach((v, k) => { arr.push([k, v]); });
           return arr;
         })()
       : Array.isArray(rawHeaders)
@@ -1152,7 +1173,6 @@ export class ThoughtTranslatorService {
     this._proxyExecFileAsync = typeof opts.proxyExecFileAsync === 'function' ? opts.proxyExecFileAsync : null;
     this._proxyTlsOptions = opts.proxyTlsOptions || null;
     this._dnsLookup = typeof opts.dnsLookup === 'function' ? opts.dnsLookup : null;
-    this._allowInsecureHttp = opts.allowInsecureHttp !== false;
     this._allowPrivateIp = opts.allowPrivateIp !== false;
     this._socks5HandshakeTimeoutMs = Number(opts.socks5HandshakeTimeoutMs) || 0;
     this._connectHandshakeTimeoutMs = Number(opts.connectHandshakeTimeoutMs) || 0;
@@ -1292,13 +1312,7 @@ export class ThoughtTranslatorService {
       if (seen.has(id)) continue;
       seen.add(id);
       const rawBaseUrl = typeof item.baseUrl === 'string' ? item.baseUrl.trim() : '';
-      const allowHttp =
-        item.allowInsecureHttp !== undefined
-          ? Boolean(item.allowInsecureHttp)
-          : raw.allowInsecureHttp !== undefined
-          ? Boolean(raw.allowInsecureHttp)
-          : this._allowInsecureHttp;
-      const checkedUrl = validateOpenAiBaseUrl(rawBaseUrl, { allowInsecureHttp: allowHttp });
+      const checkedUrl = validateOpenAiBaseUrl(rawBaseUrl, item);
       const preservedError = !rawBaseUrl && typeof item.baseUrlError === 'string' ? item.baseUrlError.trim() : '';
       const fallbackName = this._msg('profileFallbackName', null, { n: profiles.length + 1 });
       const profileRec = {
@@ -1330,7 +1344,6 @@ export class ThoughtTranslatorService {
       translateTitles,
       activeProfileId,
       profiles,
-      ...(typeof raw.allowInsecureHttp === 'boolean' ? { allowInsecureHttp: raw.allowInsecureHttp } : {}),
     };
   }
 
@@ -1364,6 +1377,7 @@ export class ThoughtTranslatorService {
         name: p.name,
         baseUrl: p.baseUrl,
         ...(p.baseUrlError ? { baseUrlError: p.baseUrlError } : {}),
+        ...(p.allowInsecureHttp === true ? { allowInsecureHttp: true } : {}),
         model: p.model,
         hasApiKey: Boolean(p.apiKey),
         keylessAllowed: isKeylessAllowedEndpoint(p.baseUrl),
@@ -1384,7 +1398,7 @@ export class ThoughtTranslatorService {
     let nextCustomProxyUrl = prev.customProxyUrl || '';
     if (input.customProxyUrl !== undefined) {
       const rawInputProxy = typeof input.customProxyUrl === 'string' ? input.customProxyUrl : '';
-      if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(rawInputProxy)) {
+      if (hasAsciiControl(rawInputProxy, true)) {
         return { ...this.getSanitizedConfig(), ok: false, error: 'Invalid proxy URL (control characters or newlines are not allowed)' };
       }
       const rawProxy = rawInputProxy.trim();
@@ -1441,25 +1455,22 @@ export class ThoughtTranslatorService {
             const rawKey = typeof p?.apiKey === 'string' ? p.apiKey.trim() : '';
             const isMaskedUnchanged = !rawKey && p?.keepExistingKey !== false && old;
             const looksLikeMask = rawKey.includes('••••');
+            const allowInsecureHttp = profileAllowsHttp(p, old);
+            let apiKey = rawKey;
+            if (looksLikeMask || isMaskedUnchanged) {
+              const checked = validateOpenAiBaseUrl(p?.baseUrl, { allowInsecureHttp });
+              apiKey = sameProfileOrigin(old, checked.url) ? old.apiKey : '';
+            }
             return {
               id: p?.id,
               name: p?.name,
               baseUrl: p?.baseUrl,
               model: p?.model,
-              apiKey: looksLikeMask || isMaskedUnchanged ? (old ? old.apiKey : '') : rawKey,
-              ...(p?.allowInsecureHttp !== undefined
-                ? { allowInsecureHttp: Boolean(p.allowInsecureHttp) }
-                : typeof old?.allowInsecureHttp === 'boolean'
-                ? { allowInsecureHttp: old.allowInsecureHttp }
-                : {}),
+              apiKey,
+              ...(allowInsecureHttp ? { allowInsecureHttp } : {}),
             };
           })
         : prev.profiles,
-      ...(input.allowInsecureHttp !== undefined
-        ? { allowInsecureHttp: Boolean(input.allowInsecureHttp) }
-        : typeof prev.allowInsecureHttp === 'boolean'
-        ? { allowInsecureHttp: prev.allowInsecureHttp }
-        : {}),
     };
 
     this._config = this._normalizeStore(nextRaw);
@@ -1485,57 +1496,17 @@ export class ThoughtTranslatorService {
   _resolveEffectiveCredentials(input = {}) {
     const store = this.loadStore();
     const targetId = input.profileId || store.activeProfileId;
-    const saved = store.profiles.find((p) => p.id === targetId) || store.profiles[0];
+    const saved = store.profiles.find((p) => p.id === targetId);
     const hasInputUrl = typeof input.baseUrl === 'string' && input.baseUrl.trim() !== '';
-    let baseUrl = 'https://api.openai.com/v1';
-    let baseUrlError = '';
-    const allowHttp =
-      input.allowInsecureHttp !== undefined
-        ? Boolean(input.allowInsecureHttp)
-        : saved?.allowInsecureHttp !== undefined
-        ? Boolean(saved.allowInsecureHttp)
-        : store.allowInsecureHttp !== undefined
-        ? Boolean(store.allowInsecureHttp)
-        : this._allowInsecureHttp;
-    if (hasInputUrl) {
-      const checked = validateOpenAiBaseUrl(input.baseUrl, { allowInsecureHttp: allowHttp });
-      if (checked.ok) {
-        baseUrl = checked.url;
-      } else {
-        baseUrl = '';
-        baseUrlError = checked.error || 'Blocked Base URL';
-      }
-    } else if (saved?.baseUrlError) {
-      baseUrl = '';
-      baseUrlError = saved.baseUrlError;
-    } else {
-      const checked = validateOpenAiBaseUrl(saved?.baseUrl || '', { allowInsecureHttp: allowHttp });
-      if (checked.ok) {
-        baseUrl = checked.url;
-      } else {
-        baseUrl = '';
-        baseUrlError = checked.error || 'Blocked Base URL';
-      }
-    }
+    const allowInsecureHttp = profileAllowsHttp(input, saved);
+    const checked = validateOpenAiBaseUrl(hasInputUrl ? input.baseUrl : saved?.baseUrl, { allowInsecureHttp });
+    const baseUrlError = (!hasInputUrl && saved?.baseUrlError) || checked.error || '';
+    const baseUrl = baseUrlError ? '' : checked.url;
     const rawKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
-    let canReuseSavedKey = Boolean(saved?.apiKey);
-    if (hasInputUrl && canReuseSavedKey) {
-      if (!baseUrl) {
-        canReuseSavedKey = false;
-      } else {
-        try {
-          const savedChecked = validateOpenAiBaseUrl(saved?.baseUrl || '', { allowInsecureHttp: allowHttp });
-          if (!savedChecked.ok || new URL(baseUrl).origin !== new URL(savedChecked.url).origin) {
-            canReuseSavedKey = false;
-          }
-        } catch {
-          canReuseSavedKey = false;
-        }
-      }
-    }
+    const canReuseSavedKey = saved?.apiKey && sameProfileOrigin(saved, baseUrl);
     const apiKey = rawKey && !rawKey.includes('••••') ? rawKey : canReuseSavedKey ? saved.apiKey : '';
     const model = String(input.model || saved?.model || '').trim();
-    return { baseUrl, baseUrlError, apiKey, model, store };
+    return { baseUrl, baseUrlError, apiKey, model, store, allowInsecureHttp };
   }
 
   async _readResponseTextBounded(res, maxBytes = 4 * 1024 * 1024) {
@@ -1796,7 +1767,7 @@ export class ThoughtTranslatorService {
         reject(new Error('Request aborted'));
         return;
       }
-      if (!targetHost || /[\u0000-\u001f\u007f\s]/.test(targetHost) || !Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+      if (!targetHost || hasAsciiControl(targetHost) || /\s/.test(targetHost) || !Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
         reject(new Error('Invalid SOCKS5 target host or port'));
         return;
       }
@@ -2149,7 +2120,11 @@ export class ThoughtTranslatorService {
     });
   }
 
-  async _fetchViaProxy(urlStr, init = {}, proxyInfo) {
+  _fetchViaProxy(url, init, proxyInfo) {
+    return this._fetchNode(url, init, proxyInfo);
+  }
+
+  async _fetchNode(urlStr, init = {}, proxyInfo, allowInsecureHttp = false) {
     let target;
     try {
       target = new URL(String(urlStr || ''));
@@ -2214,9 +2189,10 @@ export class ThoughtTranslatorService {
       }
     }
 
-    const isSocks5 = proxyInfo.protocol === 'socks5:' || proxyInfo.protocol === 'socks5h:';
+    if (!proxyInfo && !isLanModelEndpoint(target, allowInsecureHttp)) throw new Error('Blocked direct HTTP endpoint');
+    const isSocks5 = proxyInfo?.protocol === 'socks5:' || proxyInfo?.protocol === 'socks5h:';
     const proxyAuthHeader =
-      !isSocks5 && (proxyInfo.username || proxyInfo.password)
+      !isSocks5 && (proxyInfo?.username || proxyInfo?.password)
         ? `Basic ${Buffer.from(`${proxyInfo.username}:${proxyInfo.password}`, 'utf8').toString('base64')}`
         : '';
 
@@ -2438,7 +2414,13 @@ export class ThoughtTranslatorService {
       };
 
       try {
-        if (isHttpsTarget) {
+        if (!proxyInfo) {
+          // An opted-in IPv4 literal must not inherit an environment proxy from global fetch.
+          activeReq = http.request({
+            host: targetHost, port: targetPort, method, path: target.pathname + target.search,
+            headers: reqHeaders, agent: false,
+          }, onResponse);
+        } else if (isHttpsTarget) {
           // 注意：不得传 agent: false，否则 Node ClientRequest 会创建默认 Agent 并忽略 createConnection！
           activeReq = http.request(
             {
@@ -2550,16 +2532,21 @@ export class ThoughtTranslatorService {
     return this.fetchImpl(url, safeInit);
   }
 
-  async _request(url, init = {}, proxyOverride = null) {
+  async _request(url, init = {}, proxyOverride = null, reqOpts = null) {
     const safeInit = { ...(init && typeof init === 'object' ? init : {}), redirect: 'error' };
-    const proxy = !this._hasCustomFetch ? await this._resolveProxyForUrlAsync(url, proxyOverride) : null;
+    const target = new URL(url);
+    const lan = isLanModelEndpoint(target, reqOpts?.allowInsecureHttp);
+    const proxy = target.protocol === 'https:' && !this._hasCustomFetch
+      ? await this._resolveProxyForUrlAsync(url, proxyOverride) : null;
     const isSocks5 = Boolean(proxy && (proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:'));
     await verifyOutboundUrlSafety(url, {
       dnsLookup: this._dnsLookup,
       skipDnsLookup: isSocks5 || (this._hasCustomFetch && !this._dnsLookup),
       allowUnresolvedForProxy: Boolean(proxy),
+      allowInsecureHttp: lan,
       allowPrivateIp: this._allowPrivateIp,
     });
+    if (lan && !this._hasCustomFetch) return this._fetchNode(target, safeInit, null, lan);
     if (proxy) {
       return this._fetchViaProxy(url, safeInit, proxy);
     }
@@ -2603,7 +2590,7 @@ export class ThoughtTranslatorService {
         ? input.proxyMode
         : undefined;
     const rawInputProxy = typeof input.customProxyUrl === 'string' ? input.customProxyUrl : '';
-    if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(rawInputProxy)) {
+    if (hasAsciiControl(rawInputProxy, true)) {
       return { ok: false, error: 'Invalid proxy URL (control characters or newlines are not allowed)' };
     }
     const rawProxy = rawInputProxy.trim();
@@ -2631,7 +2618,7 @@ export class ThoughtTranslatorService {
   }
 
   async fetchModels(input = {}) {
-    const { baseUrl, baseUrlError, apiKey } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, allowInsecureHttp } = this._resolveEffectiveCredentials(input);
     if (baseUrlError) return { ok: false, error: baseUrlError };
     const proxyCheck = this._extractProxyOverride(input);
     if (!proxyCheck.ok) return { ok: false, error: proxyCheck.error };
@@ -2650,7 +2637,7 @@ export class ThoughtTranslatorService {
           redirect: 'error',
           signal: reqTimeout.signal,
         },
-        proxyCheck.override
+        proxyCheck.override, { allowInsecureHttp }
       );
       let latencyMs = Date.now() - t0;
       let text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
@@ -2661,7 +2648,7 @@ export class ThoughtTranslatorService {
         const fbRes = await this._request(
           `${baseUrl}/v1/models`,
           { method: 'GET', headers, redirect: 'error', signal: reqTimeout.signal },
-          proxyCheck.override
+          proxyCheck.override, { allowInsecureHttp }
         ).catch(() => null);
         if (fbRes) {
           const fbText = await this._readResponseTextBounded(fbRes, 4 * 1024 * 1024).catch(() => '');
@@ -2716,7 +2703,7 @@ export class ThoughtTranslatorService {
 
   async testConnection(input = {}) {
     const lang = this._resolveServiceLang(input);
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, model, allowInsecureHttp } = this._resolveEffectiveCredentials(input);
     if (baseUrlError) return { ok: false, model, error: baseUrlError };
     const proxyCheck = this._extractProxyOverride(input);
     if (!proxyCheck.ok) return { ok: false, model, error: proxyCheck.error };
@@ -2755,7 +2742,7 @@ export class ThoughtTranslatorService {
           body: JSON.stringify(payload),
           signal: reqTimeout.signal,
         },
-        proxyCheck.override
+        proxyCheck.override, { allowInsecureHttp }
       );
     };
 
@@ -2806,7 +2793,7 @@ export class ThoughtTranslatorService {
 
   async diagnose(input = {}) {
     const store = this.loadStore();
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, model, allowInsecureHttp } = this._resolveEffectiveCredentials(input);
     const targetId = input.profileId || store.activeProfileId;
     const activeProf = store.profiles.find((p) => p.id === targetId) || store.profiles[0] || null;
 
@@ -2956,8 +2943,9 @@ export class ThoughtTranslatorService {
     const gtxProbeUrl = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=ok';
     const probeTargetUrl = mode === 'ai' && baseUrl && !baseUrlError ? `${baseUrl}/models` : gtxProbeUrl;
 
+    const lan = isLanModelEndpoint(probeTargetUrl, allowInsecureHttp);
     let osProxyDetected = '';
-    try {
+    if (!lan) try {
       if (this._customResolveSystemProxy) {
         const customOs = await this._customResolveSystemProxy(probeTargetUrl);
         if (customOs) osProxyDetected = maskParsedProxy(customOs);
@@ -2976,8 +2964,8 @@ export class ThoughtTranslatorService {
     } catch {}
 
     let effectiveProxy = '';
-    let proxySource = effectiveProxyMode === 'direct' ? 'direct' : 'none';
-    if (proxyCheck.ok) {
+    let proxySource = lan || effectiveProxyMode === 'direct' ? 'direct' : 'none';
+    if (!lan && proxyCheck.ok) {
       try {
         const resolved = await this._resolveProxyForUrlAsync(probeTargetUrl, proxyOverride);
         if (resolved) {
@@ -3042,7 +3030,7 @@ export class ThoughtTranslatorService {
               redirect: 'error',
               signal: reqTimeout.signal,
             },
-            proxyOverride
+            proxyOverride, { allowInsecureHttp }
           );
           const latencyMs = Date.now() - t0;
           if (res.ok) {
@@ -3560,8 +3548,7 @@ export class ThoughtTranslatorService {
     const segments = [];
     const fenceRe = /(```[\s\S]*?```)/g;
     let lastIdx = 0;
-    let m;
-    while ((m = fenceRe.exec(text)) !== null) {
+    for (const m of text.matchAll(fenceRe)) {
       if (m.index > lastIdx) {
         const proseSlice = text.slice(lastIdx, m.index);
         for (const p of proseSlice.split(/\n{2,}/)) {
@@ -3606,7 +3593,7 @@ export class ThoughtTranslatorService {
   async translateAiStream(rawText, onPartial, abortSignal = null, targetLang = 'zh-CN') {
     const tl = normalizeTargetLang(targetLang);
     const store = this.loadStore();
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials({});
+    const { baseUrl, baseUrlError, apiKey, model, allowInsecureHttp } = this._resolveEffectiveCredentials({});
     if (baseUrlError) {
       throw new Error(baseUrlError);
     }
@@ -3669,7 +3656,7 @@ export class ThoughtTranslatorService {
         redirect: 'error',
         body: JSON.stringify(payload),
         signal: activeAbort.signal,
-      });
+      }, null, { allowInsecureHttp });
     };
 
     const noThinkKey = noThinkParams ? `${baseUrl}|${model}` : '';
@@ -3846,7 +3833,7 @@ export class ThoughtTranslatorService {
     }
 
     await this._ensureCacheLoadedAsync();
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials({});
+    const { baseUrl, baseUrlError, apiKey, model, allowInsecureHttp } = this._resolveEffectiveCredentials({});
     const resolvedMode = mode === 'machine' ? 'machine' : 'ai';
     const allowEmptyKey = !baseUrlError && isKeylessAllowedEndpoint(baseUrl);
     const willFallbackMachine = resolvedMode === 'ai' && (Boolean(baseUrlError) || (!apiKey && !allowEmptyKey) || !model);
@@ -4001,7 +3988,7 @@ export class ThoughtTranslatorService {
               redirect: 'error',
               body: JSON.stringify(payload),
               signal: batchAbort.signal,
-            });
+            }, null, { allowInsecureHttp });
           };
 
           try {

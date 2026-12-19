@@ -48,6 +48,7 @@ import {
   detectOsSystemProxyAsync,
   resolveSystemProxy,
 } from '../vendor/thought-translator/translator-service.mjs';
+import { PromptSuggesterService } from '../vendor/prompt-suggester/suggester-service.mjs';
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -3311,6 +3312,87 @@ test('Issue #14 system proxy detection: Windows reg query, macOS scutil, env pri
   }
 });
 
+test('#437 translator and suggester share only the selected LAN profile opt-in and never forward it to a proxy', async (t) => {
+  const configDir = mkRealTempDir('prism-lan-models-');
+  const profile = { id: 'lan', baseUrl: 'http://192.168.1.20:80', model: 'local-model', apiKey: 'local-only-key' };
+  const first = new ThoughtTranslatorService({ configDir, allowInsecureHttp: true });
+  t.after(() => { first.dispose(); fs.rmSync(configDir, { recursive: true, force: true }); });
+  assert.equal(first.saveConfig({ allowInsecureHttp: true, profiles: [profile] }).ok, false);
+  assert.equal(first._normalizeStore({ allowInsecureHttp: true, profiles: [profile] }).profiles[0].baseUrl, '');
+  for (const flag of [undefined, false, 'true', 1]) {
+    await assert.rejects(first._request(profile.baseUrl, {}, null, { allowInsecureHttp: flag }), /Blocked/);
+  }
+  const sg = new PromptSuggesterService({ configDir, translatorService: first });
+  const saved = await sg.saveWorkbenchConfig({
+    enabled: true, activeProfileId: profile.id, profiles: [{ ...profile, allowInsecureHttp: true }],
+  });
+  assert.equal(saved.backend.aiReady, true);
+  const svc = new ThoughtTranslatorService({ configDir, allowPrivateIp: false });
+  t.after(() => svc.dispose());
+  assert.equal(svc.getSanitizedConfig().profiles[0].allowInsecureHttp, true);
+  let proxyLookups = 0;
+  const calls = [];
+  svc._resolveProxyForUrlAsync = async () => { proxyLookups++; throw new Error('Unexpected proxy resolution'); };
+  svc._fetchNode = async (target, init, proxyInfo, allowHttp) => {
+    assert.equal(proxyInfo, null);
+    assert.equal(allowHttp, true);
+    const url = String(target);
+    assert.equal(init.redirect, 'error');
+    assert.equal(new URL(url).origin, 'http://192.168.1.20');
+    calls.push(new URL(url).pathname);
+    if (url.endsWith('/v1/models')) return Response.json({ data: [{ id: 'local-model' }] });
+    if (url.endsWith('/models')) return new Response('', { status: 404 });
+    if (JSON.parse(init.body).stream) {
+      return new Response('data: {"choices":[{"delta":{"content":"translated"}}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return Response.json({ choices: [{ message: { content: 'Run the project tests' } }] });
+  };
+  const proxy = { proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:7890' };
+  const other = { baseUrl: 'http://10.0.0.8:11434/v1' };
+  assert.equal((await svc.fetchModels({ ...other, ...proxy })).ok, false);
+  assert.equal((await svc.fetchModels({ profileId: 'unknown', baseUrl: profile.baseUrl })).ok, false);
+  assert.equal(svc._resolveEffectiveCredentials({ ...other, allowInsecureHttp: true }).apiKey, '');
+  assert.equal((await svc.fetchModels({ allowInsecureHttp: false })).ok, false);
+  for (const baseUrl of ['http://8.8.8.8', 'http://model.local', 'http://169.254.169.254']) {
+    assert.equal((await svc.testConnection({ ...proxy, baseUrl, allowInsecureHttp: true })).ok, false);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await svc.fetchModels({ ...proxy, baseUrl: profile.baseUrl })).models, ['local-model']);
+  assert.deepEqual(calls, ['/models', '/v1/models']);
+  assert.equal((await svc.testConnection(proxy)).ok, true);
+  assert.equal((await svc.translateAiStream('test LAN streaming', () => {})).text, 'translated');
+  const suggester = new PromptSuggesterService({ configDir, translatorService: svc });
+  const result = await suggester.suggest({ turns: [{ role: 'user', text: 'Verify this change.' }], forceRefresh: true });
+  assert.equal(result.suggestion, 'Run the project tests');
+  const diagnosis = await svc.diagnose({ mode: 'ai', ...proxy });
+  assert.equal(diagnosis.proxySource, 'direct');
+  assert.equal(diagnosis.effectiveProxy, '');
+  assert.equal(proxyLookups, 0);
+  const edited = { ...profile, ...other, apiKey: '', keepExistingKey: true };
+  assert.equal(svc.saveConfig({ profiles: [{ ...edited, allowInsecureHttp: true }] }).profiles[0].hasApiKey, false);
+  assert.equal(svc.saveConfig({ profiles: [profile] }).ok, false);
+
+  const requests = [];
+  t.mock.method(http, 'request', options => { requests.push(options); throw new Error('offline fixture'); });
+  for (const port of [80, 11434]) {
+    const url = `http://10.0.0.1:${port}/v1/models`;
+    await assert.rejects(first._request(url, {}, proxy, { allowInsecureHttp: true }), /offline fixture/);
+    const request = requests.at(-1);
+    assert.equal(request.host, '10.0.0.1');
+    assert.equal(request.port, port);
+    assert.equal(request.agent, false);
+    assert.equal(request.path, '/v1/models');
+  }
+});
+
+// Exercise the forwarding transport directly. Public plaintext hosts are invalid model profiles.
+async function forwardHttpFixture(svc, url, init) {
+  const proxy = await svc._resolveProxyForUrlAsync(url);
+  assert.ok(proxy);
+  return svc._fetchViaProxy(url, init, proxy);
+}
+
 test('Issue #14 end-to-end local proxy transport: HTTP forwarding, SSE streaming, CONNECT handshake, AbortSignal cancel & redirect:error enforcement', async () => {
   const tmpDir = mkRealTempDir('prism-thought-proxy-e2e-');
   const activeSockets = new Set();
@@ -3443,34 +3525,38 @@ test('Issue #14 end-to-end local proxy transport: HTTP forwarding, SSE streaming
     const svc = new ThoughtTranslatorService({
       configDir: tmpDir,
       proxyEnv: {},
-      allowInsecureHttp: true,
       resolveSystemProxy: () => proxyUrlWithAuth,
     });
 
-    // A) External host HTTP request goes through local proxy (with Proxy-Authorization) & parses JSON
-    svc.saveConfig({
+    // A) Explicitly forward the loopback fixture to test Proxy-Authorization and JSON parsing.
+    const fixture = new ThoughtTranslatorService({
+      configDir: tmpDir,
+      fetchImpl: (url, init) => svc._fetchViaProxy(url, init, parseProxyUrl(proxyUrlWithAuth)),
+    });
+    const fixtureBase = `http://127.0.0.1:${targetPort}/v1`;
+    fixture.saveConfig({
       activeProfileId: 'proxied',
       profiles: [
         {
           id: 'proxied',
           name: 'Proxied AI',
-          baseUrl: 'http://mock-upstream.example/v1',
+          baseUrl: fixtureBase,
           apiKey: 'sk-proxy-e2e-test-key',
           model: 'proxy-routed-model',
         },
       ],
     });
 
-    const modelsRes = await svc.fetchModels({});
+    const modelsRes = await fixture.fetchModels({});
     assert.equal(modelsRes.ok, true, `Expected proxied fetchModels ok, got: ${modelsRes.error}`);
     assert.deepEqual(modelsRes.models, ['proxy-routed-model']);
     assert.equal(proxiedTargetHits, 1);
-    assert.equal(seenHttpProxyUrls[0].url, 'http://mock-upstream.example/v1/models');
+    assert.equal(seenHttpProxyUrls[0].url, `${fixtureBase}/models`);
     assert.equal(seenHttpProxyUrls[0].auth, expectedAuth);
 
     // B) SSE streaming via Readable.toWeb works smoothly through proxy
     const partials = [];
-    const streamRes = await svc.translateThought({
+    const streamRes = await fixture.translateThought({
       text: 'Verifying SSE streaming output over the built-in zero-dependency HTTP proxy transport.',
       mode: 'ai',
       onPartial: (p) => partials.push(p),
@@ -3478,20 +3564,21 @@ test('Issue #14 end-to-end local proxy transport: HTTP forwarding, SSE streaming
     assert.equal(streamRes.ok, true, `Expected proxied SSE stream ok, got: ${streamRes.error}`);
     assert.equal(streamRes.text, '代理流式 翻译成功。');
     assert.ok(partials.length >= 1);
+    fixture.dispose();
 
     // C) Proxy returning 302 or target returning 302 MUST be rejected (redirect: 'error')
     await assert.rejects(
-      () => svc._request('http://mock-upstream.example/proxy-302', { method: 'GET', redirect: 'error' }),
+      () => forwardHttpFixture(svc, 'http://mock-upstream.example/proxy-302', { method: 'GET', redirect: 'error' }),
       /Redirect blocked \(HTTP 302\)/
     );
     await assert.rejects(
-      () => svc._request('http://mock-upstream.example/redirect-me', { method: 'GET', redirect: 'error' }),
+      () => forwardHttpFixture(svc, 'http://mock-upstream.example/redirect-me', { method: 'GET', redirect: 'error' }),
       /Redirect blocked \(HTTP 302\)/
     );
 
     // D) AbortSignal cancels in-flight proxied HTTP request promptly
     const abortCtl = new AbortController();
-    const slowProm = svc._request('http://mock-upstream.example/slow-endpoint', {
+    const slowProm = forwardHttpFixture(svc, 'http://mock-upstream.example/slow-endpoint', {
       method: 'GET',
       redirect: 'error',
       signal: abortCtl.signal,
@@ -3703,7 +3790,7 @@ test('Red-team security hardening: HTTPS proxy SNI servername, microtask queue c
           proxyTlsOptions: { lookup: localLookup, ...(testCaPem ? { ca: testCaPem } : {}), rejectUnauthorized: true },
         });
         await assert.rejects(() =>
-          domainProxySvc._request('http://target.upstream.test/v1/models', { method: 'GET', redirect: 'error' })
+          forwardHttpFixture(domainProxySvc, 'http://target.upstream.test/v1/models', { method: 'GET', redirect: 'error' })
         );
         domainProxySvc.dispose();
 
@@ -3728,7 +3815,7 @@ test('Red-team security hardening: HTTPS proxy SNI servername, microtask queue c
           proxyTlsOptions: { ...(testCaPem ? { ca: testCaPem } : {}), rejectUnauthorized: true },
         });
         await assert.rejects(() =>
-          ipProxySvc._request('http://target.upstream.test/v1/models', { method: 'GET', redirect: 'error' })
+          forwardHttpFixture(ipProxySvc, 'http://target.upstream.test/v1/models', { method: 'GET', redirect: 'error' })
         );
         ipProxySvc.dispose();
 
@@ -3927,7 +4014,7 @@ test('Red-team security hardening: HTTPS proxy SNI servername, microtask queue c
           resolveSystemProxy: () => `http://127.0.0.1:${gzPort}`,
         });
         for (const enc of ['gzip', 'deflate', 'br']) {
-          const bombResp = await gzSvc._request(`http://bomb-upstream.example/bomb-${enc}`, {
+          const bombResp = await forwardHttpFixture(gzSvc, `http://bomb-upstream.example/bomb-${enc}`, {
             method: 'GET',
             redirect: 'error',
           });

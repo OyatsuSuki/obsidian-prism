@@ -557,6 +557,7 @@ export class PromptSuggesterService {
         model: chosen.model,
         profiles: suggesterProfiles,
         baseUrl: String(chosen.creds?.baseUrl || '').trim(),
+        allowInsecureHttp: chosen.creds?.allowInsecureHttp === true,
         apiKey: String(chosen.creds?.apiKey || '').trim(),
         allApiKeys,
       };
@@ -635,6 +636,7 @@ export class PromptSuggesterService {
           id: pid,
           name: p?.name,
           baseUrl: p?.baseUrl,
+          allowInsecureHttp: p?.allowInsecureHttp,
           model: preservedThoughtModel,
           apiKey: rawKey || inheritedKey,
           keepExistingKey: Boolean(p?.keepExistingKey !== false && !inheritedKey),
@@ -680,6 +682,7 @@ export class PromptSuggesterService {
     const res = await ai.tr.fetchModels({
       profileId: lookupProfileId,
       baseUrl: payload?.baseUrl,
+      allowInsecureHttp: payload?.allowInsecureHttp,
       apiKey: payload?.apiKey,
     });
     if (!res || !res.ok || !Array.isArray(res.models)) return res;
@@ -707,6 +710,7 @@ export class PromptSuggesterService {
     return ai.tr.testConnection({
       profileId: lookupProfileId,
       baseUrl: payload?.baseUrl,
+      allowInsecureHttp: payload?.allowInsecureHttp,
       model: payload?.model || ai.model,
       apiKey: payload?.apiKey,
     });
@@ -856,7 +860,7 @@ export class PromptSuggesterService {
           redirect: 'error',
           body: JSON.stringify(payload),
           signal: abortCtl.signal,
-        });
+        }, null, { allowInsecureHttp: ai.allowInsecureHttp });
       };
 
       let res = await sendOnce(Boolean(lowEffort));

@@ -34,7 +34,7 @@ import {
   sanitizeSecretText,
 } from '../sidecars/daemon/redact.mjs';
 import { QuotaForceRefreshGuard, MIN_QUOTA_FORCE_REFRESH_COOLDOWN_MS } from '../src/daemon/quota-guard.mjs';
-import { isPrivateOrLoopbackIpv4, isBlockedCloudOrUnspecifiedIpv4 } from '../src/security/net-guard.mjs';
+import { isPrivateOrLoopbackIpv4, isBlockedCloudOrUnspecifiedIpv4, isLanModelEndpoint, verifyOutboundUrlSafety } from '../src/security/net-guard.mjs';
 import { UpdateService, RELEASES_LIST_API } from '../sidecars/daemon/update-service.mjs';
 import { collectNativePluginEntries } from '../scripts/build-common.mjs';
 import { OmniServer, isBlockedUncPath, isSensitiveFilePath } from '../vendor/omni-viewer/omni-server.mjs';
@@ -1864,6 +1864,44 @@ test('Sidecar Security 4: inject.js isolates injectOnce errors, preserves Channe
 // Section 3: Vendor Security (Translator SSRF/DNS-Rebinding/Symlinks, Pulse, Omni Origin, Effort Slider)
 // ============================================================================
 
+test('#437 plaintext model endpoints require an explicit opt-in and a private IPv4 literal on an allowed port', async () => {
+  const opts = { allowInsecureHttp: true, allowPrivateIp: false };
+  for (const url of [
+    'http://10.1.2.3', 'http://192.168.1.2:80/v1', 'http://172.16.0.1:1024',
+    'http://172.31.255.1:65535', 'http://100.64.0.1:11434', 'http://100.127.0.1:8000',
+  ]) {
+    assert.equal(isLanModelEndpoint(new URL(url), true), true, url);
+    assert.equal(validateOpenAiBaseUrl(url, opts).ok, true, url);
+    assert.deepEqual((await verifyOutboundUrlSafety(url, opts)).resolvedAddresses, [new URL(url).hostname]);
+    for (const flag of [undefined, false, 'true', 1, null]) {
+      const denied = { allowInsecureHttp: flag, allowPrivateIp: true };
+      assert.equal(isLanModelEndpoint(url, flag), false);
+      assert.equal(validateOpenAiBaseUrl(url, denied).ok, false);
+      await assert.rejects(verifyOutboundUrlSafety(url, denied), /Blocked/);
+    }
+  }
+  let lookups = 0;
+  const dnsLookup = async () => { lookups++; return [{ address: '192.168.1.20', family: 4 }]; };
+  for (const authority of [
+    '192.168.1.1:0', '10.0.0.1:443', '10.0.0.1:1023', '10.0.0.1:6379', 'user:secret@10.0.0.1',
+    '8.8.8.8', '172.32.0.1', '100.128.0.1', '169.254.169.254', '100.100.100.200', '198.18.1.2',
+    '[fd00::1]', '[::ffff:10.0.0.1]', 'model.local', '192.168.1.2.example.com',
+  ]) {
+    const url = 'http://' + authority + '/v1';
+    assert.equal(isLanModelEndpoint(url, true), false, url);
+    assert.equal(validateOpenAiBaseUrl(url, opts).ok, false, url);
+    for (const skipDnsLookup of [false, true]) {
+      await assert.rejects(verifyOutboundUrlSafety(url, {
+        ...opts, allowPrivateIp: true, allowUnresolvedForProxy: true, dnsLookup, skipDnsLookup,
+      }), /Blocked/);
+    }
+  }
+  assert.equal(lookups, 0);
+  for (const url of ['https://10.1.2.3', 'http://localhost', 'http://127.0.0.1', 'invalid']) {
+    assert.equal(isLanModelEndpoint(url, true), false);
+  }
+});
+
 test('Vendor Security 1: ThoughtTranslatorService blocks IPv6/multicast/DNS-rebinding SSRF, forces redirect=error, rejects symlinks & never leaks keys to api.openai.com', async () => {
   const blockedUrls = [
     'http://169.254.169.254/latest/meta-data/', 'http://100.100.100.200/latest/meta-data/', 'http://0.0.0.0:11434/v1',
@@ -1897,14 +1935,15 @@ test('Vendor Security 1: ThoughtTranslatorService blocks IPv6/multicast/DNS-rebi
     'http://[fd12:3456::1]:11434/v1', 'http://[fc00::1]:11434/v1',
   ];
   for (const url of nonLoopbackHttpUrls) {
-    assert.equal(validateOpenAiBaseUrl(url).insecureHttp, true);
+    assert.equal(validateOpenAiBaseUrl(url).reason, 'insecure-http');
     assert.equal(validateOpenAiBaseUrl(url, { allowInsecureHttp: false }).reason, 'insecure-http');
   }
   for (const url of nonLoopbackHttpUrls.slice(2)) assert.equal(isKeylessAllowedEndpoint(url), true);
   assert.equal(validateOpenAiBaseUrl('api.example.com/v1').url, 'https://api.example.com/v1');
   assert.equal(validateOpenAiBaseUrl('localhost.evil.com/v1').url, 'https://localhost.evil.com/v1');
   assert.equal(validateOpenAiBaseUrl('10.evil.com/v1').url, 'https://10.evil.com/v1');
-  assert.equal(validateOpenAiBaseUrl('192.168.1.20:11434/v1').url, 'http://192.168.1.20:11434/v1');
+  assert.equal(validateOpenAiBaseUrl('192.168.1.20:11434/v1').ok, false);
+  assert.equal(validateOpenAiBaseUrl('192.168.1.20:11434/v1', { allowInsecureHttp: true }).url, 'http://192.168.1.20:11434/v1');
   assert.equal(validateOpenAiBaseUrl('localhost:11434/v1').url, 'http://localhost:11434/v1');
   for (const badKeyless of ['https://fc2.com/v1', 'https://fd-evil.com/v1', 'https://fc00.example.com/v1', 'https://fd99.example.org/v1']) {
     assert.equal(isKeylessAllowedEndpoint(badKeyless), false);
@@ -1920,16 +1959,16 @@ test('Vendor Security 1: ThoughtTranslatorService blocks IPv6/multicast/DNS-rebi
     const svc = new ThoughtTranslatorService({ configDir: tmpDir, fetchImpl: spyFetch });
     const thirdPartyKey = 'sk-thirdparty-secret-99887766';
     const savedCompat = svc.saveConfig({
-      activeProfileId: 'relay-http',
+      activeProfileId: 'relay-https',
       profiles: [
-        { id: 'relay-http', name: 'Public HTTP Relay', baseUrl: 'http://216.36.109.246/v1', apiKey: thirdPartyKey, model: 'qwen-local' },
-        { id: 'lan-ollama', name: 'LAN Ollama', baseUrl: 'http://192.168.1.20:11434/v1', apiKey: '', model: 'qwen2.5:7b' },
+        { id: 'relay-https', name: 'Public HTTPS Relay', baseUrl: 'https://216.36.109.246/v1', apiKey: thirdPartyKey, model: 'qwen-local' },
+        { id: 'lan-ollama', name: 'LAN Ollama', baseUrl: 'http://192.168.1.20:11434/v1', allowInsecureHttp: true, apiKey: '', model: 'qwen2.5:7b' },
       ],
     });
     assert.equal(savedCompat.ok, true);
     const svcReload = new ThoughtTranslatorService({ configDir: tmpDir, fetchImpl: spyFetch });
-    assert.equal((await svcReload.fetchModels({ profileId: 'relay-http' })).ok, true);
-    assert.equal(fetchCalls[0].url, 'http://216.36.109.246/v1/models');
+    assert.equal((await svcReload.fetchModels({ profileId: 'relay-https' })).ok, true);
+    assert.equal(fetchCalls[0].url, 'https://216.36.109.246/v1/models');
     assert.equal((await svcReload.fetchModels({ profileId: 'lan-ollama' })).ok, true);
 
     const sgSvc = new PromptSuggesterService({ configDir: tmpDir, translatorService: svcReload });
@@ -1982,8 +2021,8 @@ test('Vendor Security 1: ThoughtTranslatorService blocks IPv6/multicast/DNS-rebi
       dnsLookup: async (h) => (h === 'api.public.example' ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }]),
       fetchImpl: async (url, init) => { captured.push({ url, init }); return { ok: true, status: 200, text: async () => '{"data":[]}' }; },
     });
-    for (const u of ['http://127.0.0.1:11434/v1/models', 'http://localhost:1234/v1/models', 'http://192.168.1.20:11434/v1/models', 'http://216.36.109.246/v1/models', 'https://api.public.example/v1/models']) {
-      await okSvc._request(u, { method: 'GET', redirect: 'follow' });
+    for (const u of ['http://127.0.0.1:11434/v1/models', 'http://localhost:1234/v1/models', 'http://192.168.1.20:11434/v1/models', 'https://216.36.109.246/v1/models', 'https://api.public.example/v1/models']) {
+      await okSvc._request(u, { method: 'GET', redirect: 'follow' }, null, { allowInsecureHttp: true });
     }
     assert.equal(captured.length, 5);
     for (const item of captured) assert.equal(item.init.redirect, 'error');
@@ -2158,7 +2197,13 @@ test('Vendor Security 2: pulse-dashboard bounded caches & OOM diagnostics, OmniS
     uListeners.get(urlInput).get('input')({});
     uListeners.get(saveBtn).get('click')({});
     await flushAsync(20);
-    assert.equal(urlInput.value, 'http://216.36.109.246/v1');
+    assert.equal(statusEl.getAttribute('data-state'), 'err');
+    assert.match(statusEl.textContent, /Plaintext http:\/\/ is blocked/);
+    urlInput.value = 'https://216.36.109.246/v1';
+    uListeners.get(urlInput).get('input')({});
+    uListeners.get(saveBtn).get('click')({});
+    await flushAsync(20);
+    assert.equal(urlInput.value, 'https://216.36.109.246/v1');
     assert.equal(statusEl.getAttribute('data-state'), 'ok');
 
     urlInput.value = 'http://169.254.169.254/latest/meta-data/';

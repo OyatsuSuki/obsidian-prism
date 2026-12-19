@@ -32,16 +32,26 @@ export function isBlockedCloudOrUnspecifiedIpv4(a, b, c, d) {
   return false;
 }
 
+function isLanRange(a, b) {
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
 export function isPrivateOrLoopbackIpv4(a, b, c, d) {
-  if (isBlockedCloudOrUnspecifiedIpv4(a, b, c, d)) return true;
-  if (a === 127) return true; // 127.0.0.0/8 回环
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 基准测试/Clash fake-ip 段
-  if (a >= 224) return true; // 组播与保留地址段
-  return false;
+  return isBlockedCloudOrUnspecifiedIpv4(a, b, c, d) || a === 127 || isLanRange(a, b) ||
+    (a === 198 && (b === 18 || b === 19));
+}
+
+// #437 Only a model profile can grant this exception, and only for an IP literal.
+export function isLanModelEndpoint(url, allowInsecureHttp) {
+  if (allowInsecureHttp !== true) return false;
+  let target;
+  try { target = url instanceof URL ? url : new URL(url); } catch { return false; }
+  if (target.protocol !== 'http:' || target.username || target.password) return false;
+  const port = Number(target.port || 80);
+  if ((port !== 80 && port < 1024) || BLOCKED_AI_PORTS.has(port)) return false;
+  const ip = parseIpv4Octets(target.hostname);
+  return Boolean(ip && isLanRange(...ip) && !isBlockedCloudOrUnspecifiedIpv4(...ip));
 }
 
 export function isClashFakeIp(rawIp) {
@@ -316,6 +326,11 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
   // 用户显式填写的合法回环端点（如 http://127.0.0.1:11434 / http://localhost:1234 / http://[::1]:8000）放行
   if (isExplicitLoopbackHost(host)) {
     return { ok: true, host, loopback: true };
+  }
+
+  if (target.protocol === 'http:') {
+    if (!isLanModelEndpoint(target, opts.allowInsecureHttp)) throw new Error('Blocked plaintext HTTP endpoint');
+    return { ok: true, host, resolvedAddresses: [host] };
   }
 
   // 非回环 IP 字面量：永远拦截 198.18.0.0/15 字面 IP；其余私有/保留地址段拒绝（除非显式配置 allowPrivateIp）
