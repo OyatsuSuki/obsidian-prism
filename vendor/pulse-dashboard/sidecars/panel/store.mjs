@@ -188,6 +188,7 @@ export class MetricsStore {
   storageScope(identity = this.identity) { return identity || LOCAL_SCOPE; }
   quota = null;
   quotaAt = 0;
+  quotaSource = null;
   quotaDegraded = false;
   quotaDegradedCount = 0;
   quotaDegradedRetryAfter = 0;
@@ -335,31 +336,10 @@ export class MetricsStore {
       const identity = quotaAccountHash(user.userStatus?.email);
       if (identity !== this.identity) {
         epoch = ++this.epoch;
-        this.background?.reset();
-        this.delegated.reset();
-        this.transcripts?.reset();
-        this.client.resetTrajectories?.();
-        this.quota = null;
-        this.quotaAt = 0;
-        this.quotaDegraded = false;
-        this.quotaDegradedCount = 0;
-        this.quotaDegradedRetryAfter = 0;
-        this.quotaStaleReason = null;
-        this.lastResetRefreshAttemptAt = 0;
-        this.quotaFailureCount = 0;
-        this.quotaRetryAfter = 0;
-        this.quotaLastError = null;
-        this.quotaPrimaryFailureCount = 0;
-        this.quotaPrimaryRetryAfter = 0;
-        this.quotaPrimaryLastError = null;
-        this.sessions.clear();
-        this.summaries = [];
-        this.summariesAt = 0;
-        this.summariesPending = null;
-        this.clearUsagePersistenceErrors();
+        this.resetScope();
       }
       this.identity = identity;
-      let fetchedAt;
+      let fetchedAt, source, degraded, reason;
       let primaryQuota = null;
       let quotaErr = null;
       try {
@@ -369,7 +349,10 @@ export class MetricsStore {
           () => this.client.call('RetrieveUserQuotaSummary', forceUpstreamQuota ? { forceRefresh: true } : {})
         );
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
-        fetchedAt = response?.fetchedAt ?? Date.now();
+        source = response?.quotaSource ?? 'api';
+        degraded = response?.quotaReadFailed === true || response?.refreshCapable === false;
+        reason = response?.quotaReadFailed ? 'quota_read_failed' : degraded ? 'quota_cached' : null;
+        fetchedAt = [response?.sourceUpdatedAt, response?.fetchedAt].find(Number.isFinite) ?? Date.now();
         primaryQuota = quotaMetrics(response);
       } catch (err) {
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
@@ -382,6 +365,7 @@ export class MetricsStore {
         const fallbackQuota = fallbackQuotaFromUserStatus(user);
         if (hasUsablePool(fallbackQuota)) {
           const ts = Date.now();
+          this.quotaSource = 'user-status';
           this.quota = fallbackQuota;
           this.quotaAt = ts;
           this.quotaDegraded = true;
@@ -410,15 +394,16 @@ export class MetricsStore {
         this.quotaStaleReason = 'empty_quota_groups';
         return;
       }
-      this.quotaDegraded = false;
+      this.quotaSource = source;
+      this.quotaDegraded = degraded;
       this.quotaDegradedCount = 0;
-      this.quotaDegradedRetryAfter = 0;
-      this.quotaStaleReason = null;
+      this.quotaDegradedRetryAfter = degraded ? Date.now() + 60000 : 0;
+      this.quotaStaleReason = reason;
       this.quotaPrimaryFailureCount = 0;
       this.quotaPrimaryRetryAfter = 0;
       this.quotaPrimaryLastError = null;
       this.quota = primaryQuota;
-      this.quotaAt = fetchedAt ?? Date.now();
+      this.quotaAt = fetchedAt;
     })().finally(() => { this.quotaPending = null; });
     return this.quotaPending;
   }
@@ -427,18 +412,45 @@ export class MetricsStore {
     return /^(?:ssh|remote|wsl|dev-container):/i.test(String(this.quotaScopeKey || this.client?.server?.scopeKey || ''));
   }
 
+  resetScope() {
+    this.background?.reset();
+    this.delegated.reset();
+    this.transcripts?.reset();
+    this.client.resetTrajectories?.();
+    this.quotaSource = null;
+    this.quota = null;
+    this.quotaAt = 0;
+    this.quotaDegraded = false;
+    this.quotaDegradedCount = 0;
+    this.quotaDegradedRetryAfter = 0;
+    this.quotaStaleReason = null;
+    this.lastResetRefreshAttemptAt = 0;
+    this.quotaFailureCount = 0;
+    this.quotaRetryAfter = 0;
+    this.quotaLastError = null;
+    this.quotaPrimaryFailureCount = 0;
+    this.quotaPrimaryRetryAfter = 0;
+    this.quotaPrimaryLastError = null;
+    this.sessions.clear();
+    this.summaries = [];
+    this.summariesAt = 0;
+    this.summariesPending = null;
+    this.clearUsagePersistenceErrors();
+  }
+
   async listConversations(force = false) {
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
     const isRemote = this._isRemoteScope();
     if (!force && Date.now() - this.summariesAt < (isRemote ? 60000 : 12000)) return this.summaries;
-    if (this.summariesPending) return this.summariesPending;
+    if (!force && this.summariesPending) return this.summariesPending;
     const scope = this.identity, epoch = this.epoch;
     const p = (async () => {
       const response = await this.client.call('GetAllCascadeTrajectories', {
+        ...(force ? { force } : {}),
         excludeSubtrajectories: isRemote,
         ...(isRemote ? { remote: true } : {}),
       });
-      if (!this.owned() || scope !== this.identity || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
+      if (!this.owned() || this.summariesPending !== p || scope !== this.identity || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
       const toEpochMs = (t) => {
         if (t === undefined || t === null || t === '') return 0;
         if (typeof t === 'bigint' || typeof t === 'number') {
@@ -685,28 +697,9 @@ export class MetricsStore {
       if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
       if (server.pid !== this.serverPid) {
         this.epoch++;
-        this.background?.reset();
-        this.delegated.reset();
-        this.transcripts?.reset();
-        this.quota = null;
-        this.quotaAt = 0;
-        this.quotaDegraded = false;
-        this.quotaDegradedCount = 0;
-        this.quotaDegradedRetryAfter = 0;
-        this.quotaStaleReason = null;
-        this.quotaFailureCount = 0;
-        this.quotaRetryAfter = 0;
-        this.quotaLastError = null;
-        this.quotaPrimaryFailureCount = 0;
-        this.quotaPrimaryRetryAfter = 0;
-        this.quotaPrimaryLastError = null;
-        this.sessions.clear();
+        this.resetScope();
         this.identity = null;
-        this.summaries = [];
-        this.summariesAt = 0;
-        this.summariesPending = null;
         this.serverPid = server.pid;
-        this.clearUsagePersistenceErrors();
       }
       if (includeQuota !== false) {
         try {
@@ -761,6 +754,8 @@ export class MetricsStore {
       collection,
       serverTime: new Date().toISOString(),
       quotaContext: quotaContextKey(this.quotaScopeKey || this.client.server?.scopeKey || 'local', this.identity),
+      quotaSource: this.quotaSource,
+      quotaDegraded: this.quotaDegraded,
       quotaUpdatedAt: this.quotaAt ? new Date(this.quotaAt).toISOString() : null,
       groups: this.quota || [],
       speed,
@@ -772,6 +767,8 @@ export class MetricsStore {
 
   dispose() {
     this.disposed = true;
+    this.quota = this.quotaSource = null;
+    this.quotaAt = 0;
     this.quotaDegraded = false;
     this.quotaDegradedCount = 0;
     this.quotaDegradedRetryAfter = 0;

@@ -196,7 +196,14 @@ export function normalizeRendererQuotaSummary(raw) {
     ? root.groups.filter(isObj).map((g) => ({ displayName: strOr(g.displayName), description: strOr(g.description), buckets: Array.isArray(g.buckets) ? g.buckets.filter(isObj).map(normB) : [] }))
     : [];
   const buckets = Array.isArray(root.buckets) ? root.buckets.filter(isObj).map(normB) : [];
-  return { response: buckets.length ? { groups, buckets } : { groups } };
+  const out = { response: buckets.length ? { groups, buckets } : { groups } };
+  const at = [raw?.fulfilledTimeStamp, raw?.sourceUpdatedAt].find(Number.isFinite);
+  if (at != null) out.sourceUpdatedAt = at;
+  if (raw?.quotaSource) out.quotaSource = strOr(raw.quotaSource);
+  if (raw?.scope != null || raw?.quotaScope != null) out.quotaScope = strOr(raw.scope ?? raw.quotaScope);
+  if (raw?.readFailed != null || raw?.quotaReadFailed != null) out.quotaReadFailed = raw.readFailed === true || raw.quotaReadFailed === true;
+  if (typeof raw?.refreshCapable === 'boolean') out.refreshCapable = raw.refreshCapable;
+  return out;
 }
 
 export function normalizeRendererSummaries(raw) {
@@ -459,6 +466,8 @@ function buildRendererRpcParams(method, body = {}) {
     }
   } else if (method === 'RetrieveUserQuotaSummary') {
     safeParams.forceRefresh = body?.forceRefresh === true;
+    const scope = body?.quotaScope ?? body?.scope;
+    if (typeof scope === 'string' && scope.length <= 256) safeParams.scope = scope;
   } else if (method === 'GetAllCascadeTrajectories') {
     const rawMax = Number(body?.maxEntries);
     if (Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 4096) safeParams.maxEntries = rawMax;
@@ -471,17 +480,17 @@ function buildRendererRpcParams(method, body = {}) {
 }
 
 const RENDERER_RPC_DISPATCHER_FN = `async (params) => {
-const g = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null;
+const g = globalThis;
 const guidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isLs = (v) => Boolean(v && typeof v === 'object' && typeof v.getUserStatus === 'function' && typeof v.getCascadeTrajectory === 'function');
 const isAgentMgr = (v) => Boolean(v && typeof v === 'object' && typeof v.peek === 'function' && typeof v.getAgentStates === 'function');
 const readScopeHint = () => {
   try {
     const cleanSeg = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9._:@-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-    const docEl = typeof document !== 'undefined' && document && document.documentElement;
+    const docEl = g.document?.documentElement;
     const attr = docEl && typeof docEl.getAttribute === 'function' ? String(docEl.getAttribute('data-ag-prism-scope') || '').trim() : '';
     if (/^(?:local|ssh:[a-z0-9._:@-]+|remote:[a-z0-9._:@-]+)$/i.test(attr)) return attr.toLowerCase();
-    const href = typeof location !== 'undefined' && location && typeof location.href === 'string' ? location.href : '';
+    const href = typeof g.location?.href === 'string' ? location.href : '';
     if (href) {
       let dec = href;
       try { dec = decodeURIComponent(href); } catch {}
@@ -490,7 +499,7 @@ const readScopeHint = () => {
       const remM = dec.match(/(?:vscode-remote:\\/\\/|remoteAuthority=)([a-z0-9_-]+)\\+([^/&#?\\s]+)/i);
       if (remM && remM[1] && remM[2]) { const id = cleanSeg(remM[1] + '-' + remM[2]); if (id) return 'remote:' + id; }
     }
-    const title = typeof document !== 'undefined' && document && typeof document.title === 'string' ? document.title : '';
+    const title = g.document?.title || '';
     if (title) {
       const tSsh = title.match(/\\[SSH:\\s*([^\\]]+)\\]/i);
       if (tSsh && tSsh[1]) { const h = cleanSeg(tSsh[1]); if (h) return 'ssh:' + h; }
@@ -538,23 +547,26 @@ const findLs = (forceRescan = false) => {
   usedCache = false;
   const root = document.getElementById('root') || document.body;
   if (!root) return null;
+  const ls = findProvider(root, isLs);
+  if (ls) { saveCachedLs(ls); clearCachedRef('__agPrismLsMiss'); return ls; }
+  try { if (g) g.__agPrismLsMiss = Date.now(); } catch {}
+  return null;
+};
+const findProvider = (root, matches) => {
   const fk = Object.keys(root).find((k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
   if (!fk || !root[fk]) return null;
   const q = [root[fk]];
   let qi = 0;
   const seen = new Set();
-  let visited = 0;
-  while (qi < q.length && visited < fiberMax) {
+  while (qi < q.length && seen.size < fiberMax) {
     const f = q[qi++];
     if (!f || seen.has(f)) continue;
     seen.add(f);
-    visited += 1;
-    const v = f.memoizedProps && f.memoizedProps.value;
-    if (isLs(v)) { saveCachedLs(v); clearCachedRef('__agPrismLsMiss'); return v; }
+    const v = f.memoizedProps?.value;
+    if (matches(v)) return v;
     if (f.child) q.push(f.child);
     if (f.sibling) q.push(f.sibling);
   }
-  try { if (g) g.__agPrismLsMiss = Date.now(); } catch {}
   return null;
 };
 const ts = (v) => {
@@ -654,16 +666,12 @@ const findReduxSummaries = () => {
 };
 const findReduxQuota = () => {
   try {
-    const qs = findReduxStore()?.getState()?.modelQuotaApi?.queries;
-    if (!qs || typeof qs !== 'object') return null;
-    let best = null, bestTs = -1;
-    for (const q of Object.values(qs)) {
-      const d = q?.data;
-      if (!d || typeof d !== 'object' || (!Array.isArray(d.groups) && !Array.isArray(d.buckets))) continue;
-      const t = Number(q.fulfilledTimeStamp || q.startedTimeStamp || 0);
-      if (!best || t >= bestTs) { best = d; bestTs = t; }
-    }
-    return best;
+    const scope = params.scope?.replace(/^scope:/, '') || 'all';
+    const key = scope === 'all' ? scope : 'scope:' + scope;
+    const q = findReduxStore()?.getState()?.modelQuotaApi?.queries?.[key];
+    return { response: q?.data, scope, fulfilledTimeStamp: q?.fulfilledTimeStamp,
+      readFailed: !q?.data || q.data.readFailed === true || q.status === 'rejected',
+      quotaSource: 'redux-cache', refreshCapable: false };
   } catch { return null; }
 };
 const findAgentMgr = () => {
@@ -672,10 +680,10 @@ const findAgentMgr = () => {
     if (isAgentMgr(c)) return c;
     if (g && g.__agPrismAgentMgrRef) clearCachedRef('__agPrismAgentMgrRef');
   } catch {}
-  const doc = typeof document !== 'undefined' ? document : null, root = (doc && (doc.getElementById('root') || doc.body)) || null;
-  const route = typeof location !== 'undefined' && location ? (location.pathname || '') + '|' + (location.hash || '') : '';
-  const conv = doc && typeof doc.querySelector === 'function' ? doc.querySelector('[data-testid="conversation-view"], [data-cascade-id]') : null;
-  const cid = (conv && typeof conv.getAttribute === 'function' && conv.getAttribute('data-cascade-id')) || '';
+  const doc = g.document, root = (doc && (doc.getElementById('root') || doc.body)) || null;
+  const route = (g.location?.pathname || '') + '|' + (g.location?.hash || '');
+  const conv = doc?.querySelector?.('[data-testid="conversation-view"]');
+  const cid = conv?.getAttribute?.('data-cascade-id') || '';
   const dr = (r) => (r && typeof r.deref === 'function' ? r.deref() : r), wr = (v) => (v && typeof WeakRef === 'function' ? new WeakRef(v) : v);
   try {
     const m = g && g.__agPrismAgentMgrMiss;
@@ -694,21 +702,8 @@ const findAgentMgr = () => {
         }
       }
     }
-    if (root) {
-      const fk = Object.keys(root).find((k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
-      if (fk && root[fk]) {
-        const q = [root[fk]], seen = new Set();
-        for (let qi = 0, vis = 0; qi < q.length && vis < fiberMax;) {
-          const f = q[qi++];
-          if (!f || seen.has(f)) continue;
-          seen.add(f); vis += 1;
-          const v = f.memoizedProps && f.memoizedProps.value;
-          if (isAgentMgr(v)) return hit(v);
-          if (f.child) q.push(f.child);
-          if (f.sibling) q.push(f.sibling);
-        }
-      }
-    }
+    const mgr = root && findProvider(root, isAgentMgr);
+    if (mgr) return hit(mgr);
   } catch {}
   try { if (g) Object.defineProperty(g, '__agPrismAgentMgrMiss', { value: { at: Date.now(), r: route, c: cid, hc: Boolean(conv), rt: wr(root), cv: wr(conv) }, configurable: true, writable: true, enumerable: false }); } catch {}
   return null;
@@ -802,7 +797,7 @@ if (typeof document !== 'undefined' && document) {
   const busySel = [
     '[data-ag-sub-running="1"]',
     ...sp('thinking,streaming,swarm').map((s) => '.ag-cs-conv-aura-host[data-state="' + s + '"]'),
-    ...sp('running-row,background-task-row').flatMap((r) => [
+    ...sp('running-row,background-task-row,running-items-card').flatMap((r) => [
       ...sp('[data-status="running"],[data-state="running"],[aria-busy="true"]').map((a) => ti(r) + a),
       ...sp('status-loading-spinner,status-task-running').map((c) => ti(r) + ' ' + ti(c)),
       ti(r) + ' .animate-spin',
@@ -869,8 +864,8 @@ const collectVisibleMainIds = () => {
     }
   };
   try {
-    if (typeof location !== 'undefined' && location && typeof location.href === 'string') addFrom(location.href);
-    if (typeof document !== 'undefined' && document && typeof document.querySelectorAll === 'function') {
+    if (typeof g.location?.href === 'string') addFrom(location.href);
+    if (typeof g.document?.querySelectorAll === 'function') {
       // 严格限定仅采集侧栏主对话行，排除子代理子树（避免主对话内子代理卡片 UUID 混入 protectedMainIds 导致永久漏归档）
       const subTreeSel = '[data-testid="subagent-node"], [data-testid="subagent-tab-conversation"], [data-ag-sub-running]';
       const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"], nav [data-cascade-id], aside [data-cascade-id]');
@@ -929,7 +924,7 @@ const collectVisibleSubagentIds = (mainIds) => {
   };
   // 1) 当前对话页内已渲染的子代理卡片/标签节点（零 RPC，绝不唤醒沉睡 .db）
   try {
-    if (typeof document !== 'undefined' && document && typeof document.querySelectorAll === 'function') {
+    if (typeof g.document?.querySelectorAll === 'function') {
       const subRoots = document.querySelectorAll('[data-testid="subagent-node"], [data-testid="subagent-tab-conversation"], [data-ag-sub-running]');
       for (let i = 0; i < subRoots.length && i < 400 && found.size < 512; i += 1) {
         const el = subRoots[i];
@@ -1070,27 +1065,28 @@ const execWithLs = async (activeLs, retry = false) => {
     };
   }
   if (params.method === 'RetrieveUserQuotaSummary') {
-    const r = typeof activeLs.retrieveUserQuotaSummary === 'function'
+    const direct = typeof activeLs.retrieveUserQuotaSummary === 'function';
+    const r = direct
       ? await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {})
       : findReduxQuota();
     const root = (r && r.response) || r || {};
     const mapB = (b) => {
-      const w = typeof (b && b.window) === 'string' ? b.window.trim() : '';
+      const w = typeof b?.window === 'string' ? b.window.trim() : '';
       return {
-        bucketId: b && b.bucketId, displayName: b && b.displayName, description: b && b.description,
-        ...(w ? { window: w } : {}), disabled: Boolean(b && b.disabled),
+        bucketId: b?.bucketId, displayName: b?.displayName, description: b?.description,
+        ...(w ? { window: w } : {}), disabled: Boolean(b?.disabled),
         remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
-        remainingFraction: b && b.remainingFraction,
+        remainingFraction: b?.remainingFraction,
         remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
         resetTime: ts(b && b.resetTime),
       };
     };
     const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
-      displayName: g && g.displayName, description: g && g.description,
-      buckets: Array.isArray(g && g.buckets) ? g.buckets.map(mapB) : [],
+      displayName: g?.displayName, description: g?.description,
+      buckets: Array.isArray(g?.buckets) ? g.buckets.map(mapB) : [],
     })) : [];
     const buckets = Array.isArray(root.buckets) ? root.buckets.map(mapB) : [];
-    return { ok: true, data: { response: buckets.length ? { groups, buckets } : { groups } } };
+    return { ok: true, data: { ...(!direct && r), response: buckets.length ? { groups, buckets } : { groups } } };
   }
   if (params.method === 'GetAllCascadeTrajectories') {
     const maxEntries = Number.isInteger(params.maxEntries) && params.maxEntries >= 1 && params.maxEntries <= 4096 ? params.maxEntries : 1024;
@@ -1384,13 +1380,13 @@ const RENDERER_RPC_VERSION_LITERAL = serializeJsonForEval(RENDERER_RPC_DISPATCHE
 
 export function buildRendererRpcCallExpression(method, body = {}) {
   const argLiteral = serializeJsonForEval(buildRendererRpcParams(method, body));
-  return `((p) => { const g = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null; const fn = g && g.__agPrismRendererRpc; return typeof fn === 'function' && fn.__v === ${RENDERER_RPC_VERSION_LITERAL} ? fn(p) : { ok: false, needInstall: true }; })(${argLiteral})`;
+  return `((p) => { const g = globalThis; const fn = g && g.__agPrismRendererRpc; return typeof fn === 'function' && fn.__v === ${RENDERER_RPC_VERSION_LITERAL} ? fn(p) : { ok: false, needInstall: true }; })(${argLiteral})`;
 }
 
 export function buildRendererRpcExpression(method, body = {}) {
   const argLiteral = serializeJsonForEval(buildRendererRpcParams(method, body));
   return `((p) => {
-  const g = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null;
+  const g = globalThis;
   let fn = g && g.__agPrismRendererRpc;
   if (typeof fn !== 'function' || fn.__v !== ${RENDERER_RPC_VERSION_LITERAL}) {
     fn = ${RENDERER_RPC_DISPATCHER_FN};

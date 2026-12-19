@@ -79,6 +79,12 @@ export function serverFromPorts(logPorts, processes) {
   throw new Error('检测到多个 Antigravity 实例，等待窗口归属解析');
 }
 
+function cacheProxyEntry(map, key, value) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > 32) map.delete(map.keys().next().value);
+}
+
 export class AntigravityClient {
   constructor({ paths = platformPaths, readLog = readFile, logStat = stat, processes = discoverProcesses, now = Date.now, onRpc = null, cdpPort = null, debugPort = null, rendererRpc = null, scopeResolver = null, quotaGuard = null } = {}) {
     this.paths = paths;
@@ -91,6 +97,8 @@ export class AntigravityClient {
     this.rendererRpc = typeof rendererRpc === 'function' ? rendererRpc : null;
     this.scopeResolver = typeof scopeResolver === 'function' ? scopeResolver : null;
     this._scopedDiscovery = new Map();
+    this._proxySumsCache = new Map();
+    this._proxySumsInFlight = new Map();
     this._proxyTrajCache = new Map();
     this._proxyTrajInFlight = new Map();
     this.agent = new HttpAgent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 2, maxFreeSockets: 2, timeout: 25000 });
@@ -467,9 +475,8 @@ export class AntigravityClient {
       const fetchedAt = this.now();
       const ctxSig = this._proxyContextSig(data);
       const lastStepMs = this._proxyLastStepMs(data);
-      this._proxyTrajCache.delete(key);
-      this._proxyTrajCache.set(key, { at: fetchedAt, data, bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
-      while (this._proxyTrajCache.size > 32) this._proxyTrajCache.delete(this._proxyTrajCache.keys().next().value);
+      if (this._proxyTrajInFlight.get(key) !== req) return data;
+      cacheProxyEntry(this._proxyTrajCache, key, { at: fetchedAt, data, bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
       return data;
     })().finally(() => {
       if (this._proxyTrajInFlight.get(key) === req) this._proxyTrajInFlight.delete(key);
@@ -483,36 +490,30 @@ export class AntigravityClient {
       throw new Error('当前版本未提供可用的本地检测凭据');
     }
     if (method === 'GetAllCascadeTrajectories' && /^(?:ssh|remote|wsl|dev-container):/i.test(scope)) {
-      const c = (this._proxySumsCache ||= new Map()), inf = (this._proxySumsInFlight ||= new Map()), reqBody = { ...body, excludeSubtrajectories: true, remote: true };
+      const c = this._proxySumsCache, inf = this._proxySumsInFlight;
+      const reqBody = { ...body, excludeSubtrajectories: true, remote: true };
       const hit = !reqBody.force && c.get(scope);
       if (hit && this.now() - hit.at < 30000) return hit.data;
       if (!reqBody.force && inf.has(scope)) return inf.get(scope);
-      const p = Promise.resolve(this.rendererRpc(method, reqBody)).then((d) => (c.set(scope, { at: this.now(), data: d }), d)).finally(() => { if (inf.get(scope) === p) inf.delete(scope); });
-      inf.set(scope, p);
+      const p = Promise.resolve(this.rendererRpc(method, reqBody)).then((data) => {
+        // Reset, eviction or a forced refresh invalidates this request's ownership.
+        if (inf.get(scope) === p) cacheProxyEntry(c, scope, { at: this.now(), data });
+        return data;
+      }).finally(() => { if (inf.get(scope) === p) inf.delete(scope); });
+      cacheProxyEntry(inf, scope, p);
       return p;
     }
-    if (method === 'GetCascadeTrajectory') {
-      return this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force));
-    }
-    if (method === 'GetCascadeTrajectorySteps') {
-      const offset = Math.max(0, Math.floor(Number(body?.stepOffset || 0)));
-      const full = await this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force));
-      const all = Array.isArray(full?.trajectory?.steps) ? full.trajectory.steps : [];
-      return {
-        steps: offset < all.length ? all.slice(offset) : [],
-        numTotalSteps: full?.numTotalSteps ?? all.length,
-      };
-    }
-    if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
-      const offset = Math.max(0, Math.floor(Number(body?.generatorMetadataOffset || 0)));
-      const full = await this._getProxyTrajectory(body?.cascadeId, false);
-      const all = Array.isArray(full?.trajectory?.generatorMetadata) ? full.trajectory.generatorMetadata : [];
-      const allSteps = Array.isArray(full?.trajectory?.steps) ? full.trajectory.steps : [];
-      return {
-        generatorMetadata: offset < all.length ? all.slice(offset) : [],
-        numTotalGeneratorMetadata: full?.numTotalGeneratorMetadata ?? all.length,
-        numTotalSteps: full?.numTotalSteps ?? allSteps.length,
-      };
+    if (method === 'GetCascadeTrajectory') return this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force), { scopeKey: scope });
+    const meta = method === 'GetCascadeTrajectoryGeneratorMetadata';
+    if (meta || method === 'GetCascadeTrajectorySteps') {
+      const offset = Math.max(0, Math.floor(Number(meta ? body?.generatorMetadataOffset : body?.stepOffset) || 0));
+      const full = await this._getProxyTrajectory(body?.cascadeId, !meta && Boolean(body?.force), { scopeKey: scope });
+      const steps = Array.isArray(full?.trajectory?.steps) ? full.trajectory.steps : [];
+      const metadata = Array.isArray(full?.trajectory?.generatorMetadata) ? full.trajectory.generatorMetadata : [];
+      const numTotalSteps = full?.numTotalSteps ?? steps.length;
+      return meta
+        ? { generatorMetadata: metadata.slice(offset), numTotalGeneratorMetadata: full?.numTotalGeneratorMetadata ?? metadata.length, numTotalSteps }
+        : { steps: steps.slice(offset), numTotalSteps };
     }
     return this.rendererRpc(method, body);
   }
@@ -537,6 +538,11 @@ export class AntigravityClient {
     };
     try {
       if (proxy) return received(await this._callRendererProxy(method, effectiveBody, scope));
+      // force controls the renderer cache and is not part of the LS request.
+      if (method === 'GetAllCascadeTrajectories' && effectiveBody?.force !== undefined) {
+        effectiveBody = { ...effectiveBody };
+        delete effectiveBody.force;
+      }
       const result = await new Promise((resolve, reject) => {
         const reqBody =
           method === 'GetCascadeTrajectoryGeneratorMetadata' && effectiveBody && typeof effectiveBody === 'object' && effectiveBody.includeMessages === undefined
@@ -759,8 +765,10 @@ export class AntigravityClient {
   }
 
   resetTrajectories() {
-    this._proxyTrajCache?.clear?.();
-    this._proxyTrajInFlight?.clear?.();
+    this._proxySumsCache.clear();
+    this._proxySumsInFlight.clear();
+    this._proxyTrajCache.clear();
+    this._proxyTrajInFlight.clear();
     this.reader.reset();
   }
   async trajectory(id, options = {}) {
@@ -784,8 +792,6 @@ export class AntigravityClient {
   dispose() {
     try { this.agent?.destroy?.(); } catch {}
     this._scopedDiscovery?.clear?.();
-    this._proxyTrajCache?.clear?.();
-    this._proxyTrajInFlight?.clear?.();
-    this.reader?.reset?.();
+    this.resetTrajectories();
   }
 }

@@ -2901,3 +2901,217 @@ test('Upstream #443: fallbackQuotaFromUserStatus classifies resetTime >6h as wee
   assert.equal(cla.windows['5h'].available, true, 'reset <=6h must classify as 5h');
   assert.equal(cla.windows.weekly.available, false, 'reset <=6h must not populate weekly');
 });
+
+test('Pulse drains native popover mutations, replaces rows once per change and unbinds off mode', async (t) => {
+  const { doc, makeNode, body, docListeners } = createFusionDom();
+  const trigger = makeNode('button', { attrs: {
+    'data-testid': 'context-usage-indicator', 'aria-controls': 'native', 'aria-expanded': 'true',
+  } });
+  const pop = makeNode('div', { id: 'native' });
+  body.appendChild(trigger);
+  body.appendChild(pop);
+  let onDom, tps = 45, draws = 0, latestBreak = false;
+  const frames = new Map();
+  const win = {
+    location: { href: '/c/' + CID_1 },
+    requestAnimationFrame(fn) { frames.set(fn, fn); return fn; },
+    cancelAnimationFrame(fn) { frames.delete(fn); },
+    __agPrismDomBus: { subscribe(id, fn, opts) {
+      assert.equal(opts.priority, 'low');
+      assert.equal(opts.throttleMs, 250);
+      onDom = fn;
+      return () => { onDom = null; };
+    } },
+    __agPrismMetricsBridge: { getMetrics: () => ({ speed: { latestTps: tps, cache: { latestBreak, latestHitRate: null, hitRate: 0.8 } } }) },
+  };
+  const runFrame = () => {
+    assert.equal(frames.size, 1);
+    const fn = frames.keys().next().value;
+    frames.delete(fn);
+    fn();
+  };
+  const ctl = telemetryBar.createTelemetryController({ win, doc });
+  t.after(() => ctl.destroy());
+  ctl.sync({ telemetryPopoverStyle: 'native', language: 'en' });
+  await ctl.refresh();
+  runFrame();
+  const section = pop.querySelector('[data-ag-prism-native-telemetry]');
+  const initial = section.querySelector('.ag-pt-row');
+  assert.equal(telemetryBar.formatPct(null), '');
+  assert.equal(telemetryBar.formatPct(0), '0%');
+  assert.equal(section.querySelectorAll('.ag-pt-val')[1].textContent, '80%');
+  const append = section.appendChild.bind(section);
+  section.appendChild = (el) => {
+    if (el.className === 'ag-pt-head') draws++;
+    const result = append(el);
+    onDom([{ target: section }]);
+    return result;
+  };
+  onDom([{ target: initial }]);
+  assert.equal(frames.size, 0);
+  onDom([{ target: pop }]);
+  runFrame();
+  assert.equal(section.querySelector('.ag-pt-row'), initial);
+  assert.equal(frames.size, 0);
+  tps = 72;
+  await ctl.refresh();
+  runFrame();
+  assert.match(section.textContent, /72\.0 tok/);
+  assert.equal(draws, 1);
+  assert.equal(frames.size, 0);
+  await ctl.refresh();
+  runFrame();
+  assert.equal(draws, 1, 'identical metric reply leaves the section intact');
+  latestBreak = true;
+  await ctl.refresh();
+  runFrame();
+  assert.equal(draws, 2, 'warning changed without changing the rate');
+  assert.equal(section.querySelectorAll('.ag-pt-row')[1].getAttribute('data-warn'), '1');
+  ctl.sync({ language: 'ja' });
+  assert.equal(draws, 3);
+  assert.match(section.textContent, /キャッシュ率/);
+  assert.equal(frames.size, 0);
+  section.remove();
+  onDom([{ target: pop, removedNodes: [section] }]);
+  runFrame();
+  assert.ok(pop.querySelector('.ag-pt-row'));
+  trigger.click();
+  ctl.sync({ telemetryModule: 'off' });
+  assert.equal(onDom, null);
+  assert.equal(frames.size, 0);
+  assert.equal(docListeners.get('visibilitychange').size, 0);
+  ctl.sync({ telemetryModule: 'auto' });
+  assert.equal(typeof onDom, 'function');
+});
+
+test('Pulse shares one metrics dispatcher and isolates replies across requests, accounts and reinjection', async () => {
+  const { doc } = createFusionDom();
+  const ids = [], prev = [];
+  const win = {
+    location: { href: '/c/' + CID_1 },
+    __agPrismMetricsCall(raw) { ids.push(JSON.parse(raw).id); },
+    __agPrismMetricsResolve(id) { prev.push(id); },
+  };
+  let ctl = telemetryBar.createTelemetryController({ win, doc });
+  const request = () => ctl.refresh({ immediate: true });
+  try {
+    const first = request(), second = request(), dispatch = win.__agPrismMetricsResolve;
+    dispatch(ids[1], { quotaContext: 'A', groups: ['A'], speed: { tps: 42 } });
+    await second;
+    dispatch(ids[0], { quotaContext: 'A', groups: ['old'] });
+    await first;
+    const same = request();
+    dispatch(ids[2], { quotaContext: 'A', groups: [] });
+    assert.deepEqual((await same).groups, ['A']);
+    const changed = request();
+    dispatch(ids[3], { quotaContext: 'B', groups: [] });
+    assert.deepEqual((await changed).groups, []);
+    dispatch(55, {});
+    assert.deepEqual(prev, [55]);
+    const late = request();
+    const hub = win.__agPrismMetricsHub;
+    hub.map.set(800000100, () => prev.push('studio'));
+    ctl.destroy();
+    await late;
+    assert.deepEqual([...hub.map.keys()], [800000100]);
+    ctl = telemetryBar.createTelemetryController({ win, doc });
+    const fresh = request();
+    assert.equal(win.__agPrismMetricsResolve, dispatch);
+    assert.ok(ids[5] > ids[4] && ids[5] <= 0x7fffffff);
+    dispatch(ids[4], { groups: ['late'] });
+    dispatch(800000100, {});
+    dispatch(ids[5], { groups: ['new'] });
+    assert.deepEqual((await fresh).groups, ['new']);
+    assert.equal(prev.at(-1), 'studio');
+    const oldAccount = ctl.refresh({ immediate: true, conversationId: CID_1 });
+    const newAccount = ctl.refresh({ immediate: true, conversationId: CID_2 });
+    dispatch(ids[7], { quotaContext: 'C', groups: ['current'] });
+    await newAccount;
+    dispatch(ids[6], { quotaContext: 'B', groups: ['late'] });
+    assert.deepEqual((await oldAccount).groups, ['current']);
+  } finally { ctl.destroy(); }
+});
+
+test('Pulse remote summaries respect reset, forced refresh and 32-scope limits even when replies arrive late', async (t) => {
+  const pending = [];
+  const client = new AntigravityClient({ rendererRpc: () => new Promise(resolve => pending.push(resolve)) });
+  t.after(() => client.dispose());
+  const read = (scope, force = false) => client._callRendererProxy('GetAllCascadeTrajectories', { force }, scope);
+  const late = read('ssh:one');
+  client.resetTrajectories();
+  const current = read('ssh:one');
+  pending.shift()('old');
+  await late;
+  assert.equal(client._proxySumsCache.size, 0);
+  assert.equal(client._proxySumsInFlight.size, 1);
+  pending.shift()('current');
+  assert.equal(await current, 'current');
+  const calls = Array.from({ length: 40 }, (_, i) => read('ssh:' + i));
+  assert.equal(client._proxySumsInFlight.size, 32);
+  pending.splice(0).forEach(resolve => resolve('done'));
+  await Promise.all(calls);
+  assert.equal(client._proxySumsCache.size, 32);
+  const last = read('ssh:39', true);
+  client.dispose();
+  pending.shift()('disposed');
+  await last;
+  assert.equal(client._proxySumsCache.size + client._proxySumsInFlight.size, 0);
+});
+
+test('2.42 Redux quota keeps exact scope, failure and source time through the store', async (t) => {
+  const { normalizeRendererQuotaSummary } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
+  const stamp = Date.now() - 120000;
+  const quota = name => ({ groups: [{ displayName: name, buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.8 }] }] });
+  const queries = {
+    all: { fulfilledTimeStamp: stamp, data: { ...quota('Gemini'), readFailed: true } },
+    'scope:other': { fulfilledTimeStamp: stamp + 50, data: quota('Other') },
+  };
+  const root = { __reactFiber$1: { memoizedProps: { value: { getUserStatus() {}, getCascadeTrajectory() {} } } } };
+  const storeRef = { getState: () => ({ modelQuotaApi: { queries } }) };
+  const anchor = { __reactFiber$1: { memoizedProps: { store: storeRef } } };
+  const sb = { document: { getElementById: () => root, querySelectorAll: () => [anchor] } };
+  const read = async scope => normalizeRendererQuotaSummary((await vm.runInNewContext(
+    buildRendererRpcExpression('RetrieveUserQuotaSummary', { scope, forceRefresh: true }), sb)).data);
+  assert.equal((await read('other')).response.groups[0].displayName, 'Other');
+  assert.equal((await read('scope:other')).quotaScope, 'other');
+  assert.equal((await read('missing')).response.groups.length, 0);
+  const cached = await read();
+  assert.equal(cached.quotaScope, 'all');
+  assert.equal(cached.sourceUpdatedAt, stamp);
+  assert.equal(cached.quotaReadFailed, true);
+  assert.equal(cached.refreshCapable, false);
+  let forced = false;
+  const client = {
+    discover: async () => ({ pid: 123 }),
+    async call(method, input) {
+      if (method === 'GetUserStatus') return { userStatus: { email: 'tester@example.org' } };
+      if (method === 'RetrieveUserQuotaSummary') return { ...cached, fetchedAt: Date.now() };
+      forced = input.force;
+      return { trajectorySummaries: {} };
+    },
+  };
+  const store = new MetricsStore(client, { background: null, quotaScopeKey: 'ssh:xyz' });
+  t.after(() => store.dispose());
+  const snap = await store.snapshot({ force: true });
+  assert.equal(snap.quotaUpdatedAt, new Date(stamp).toISOString());
+  assert.equal(snap.quotaSource, 'redux-cache');
+  assert.equal(snap.quotaDegraded, true);
+  assert.equal(snap.stale, true);
+  assert.equal(forced, true);
+});
+
+test('2.42 sidebar cannot cache an agent lookup miss across conversation mount and running cards signal activity', async () => {
+  const { doc, body, makeNode } = createFusionDom();
+  const sb = { document: doc };
+  const idle = async () => (await vm.runInNewContext(buildRendererRpcExpression('CheckHostIdleState'), sb)).data;
+  body.appendChild(makeNode('div', { attrs: { 'data-testid': 'conversation-row-sidebar', 'data-cascade-id': CID_1 } }));
+  assert.equal((await idle()).idle, true);
+  const view = makeNode('div', { attrs: { 'data-testid': 'conversation-view', 'data-cascade-id': CID_2 } });
+  view.__reactFiber$1 = { memoizedProps: { value: { peek() {}, getAgentStates: () => [{ status: 'RUNNING' }] } } };
+  body.appendChild(view);
+  assert.equal((await idle()).runningCount, 1);
+  const card = makeNode('div', { attrs: { 'data-testid': 'running-items-card' } });
+  card.appendChild(makeNode('span', { attrs: { 'data-testid': 'status-loading-spinner' } }));
+  body.appendChild(card);
+  assert.equal((await idle()).domBusy, true);
+});
