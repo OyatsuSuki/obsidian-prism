@@ -66,11 +66,11 @@ export function isValidQuotaSuccess(result) {
   if ('response' in result) {
     const res = result.response;
     if (!res || typeof res !== 'object' || Array.isArray(res)) return false;
-    if (Array.isArray(res.groups)) return res.groups.some(hasUsableWindowOrBucket);
+    if (Array.isArray(res.groups) && res.groups.length) return res.groups.some(hasUsableWindowOrBucket);
     if (Array.isArray(res.buckets)) return res.buckets.some(isUsableQuotaBucket);
     return false;
   }
-  if (Array.isArray(result.groups)) {
+  if (Array.isArray(result.groups) && result.groups.length) {
     return result.groups.some(hasUsableWindowOrBucket);
   }
   if (Array.isArray(result.buckets)) {
@@ -117,7 +117,7 @@ export class QuotaForceRefreshGuard {
     const slot = this.entries.get(context);
     const remainingMs = slot ? slot.lastForceRefreshAt + this.cooldownMs - now : 0;
     if (remainingMs > 0) {
-      if (allowReplay && slot.result && now - slot.fetchedAt < this.cooldownMs)
+      if (allowReplay && slot.result && slot.fetchedAt != null && now - slot.fetchedAt < this.cooldownMs)
         return { action: 'cached', result: slot.result, fetchedAt: slot.fetchedAt, remainingMs, downgraded: true };
       return { action: 'forward', body: withoutQuotaForce(body), remainingMs, downgraded: true };
     }
@@ -126,7 +126,10 @@ export class QuotaForceRefreshGuard {
 
   recordSuccess(result, context = '') {
     const now = this.now();
-    const fetchedAt = Number.isFinite(result?.sourceUpdatedAt) ? result.sourceUpdatedAt : now;
+    const stamp = result?.sourceUpdatedAt;
+    const fetchedAt = stamp === undefined && result?.quotaSource !== 'redux-cache'
+      ? now
+      : Number.isFinite(stamp) && Number.isFinite(new Date(stamp).getTime()) ? stamp : null;
     if (isValidQuotaSuccess(result) && result.refreshCapable !== false && result.quotaReadFailed !== true) {
       Object.assign(this.slotFor(context, now), { result, fetchedAt, lastForceRefreshAt: now });
     }

@@ -82,38 +82,58 @@ function readPidFromLockFile(filePath) {
   return null;
 }
 
-// 校验进程映像名、内核启动时间与命令行签名：既精准识别宿主以 Antigravity 二进制拉起的原生 Sidecar，又严防误杀宿主主进程/其他插件
-function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = null) {
-  const img = String(imageName || '').trim().toLowerCase();
-  const cmd = String(commandLine || '').replace(/\\/g, '/').toLowerCase();
-  if (!img) return false;
-  if (cmd && /--type=/.test(cmd)) {
-    return false;
+function isProvenPidReuse(lockStartedAt, processStartMs) {
+  // Kernel start times can have second-level resolution. Keep the same
+  // tolerance for both signal refusal and stale-record retirement.
+  return Number.isFinite(lockStartedAt) && lockStartedAt > 0 &&
+    Number.isFinite(processStartMs) && processStartMs > lockStartedAt + 5000;
+}
+
+function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = {}) {
+  const windows = process.platform === 'win32' || /\.exe$/i.test(imageName);
+  const normalize = value => {
+    const text = String(value || '').trim().replace(/\\/g, '/');
+    return windows ? text.toLowerCase() : text;
+  };
+  const img = path.posix.basename(normalize(imageName)).toLowerCase();
+  const cmd = normalize(commandLine);
+  const startedAt = Number(opts?.lockStartedAt);
+  const start = Number(opts?.processStartMs);
+  if (!img || /--type=/.test(cmd) || isProvenPidReuse(startedAt, start) ||
+      (start > 0 && startedAt - start > 120000)) return false;
+  if (/^(?:obsidian-prism(?:-watcher)?|agy-claude-style)(?:\.exe)?$/.test(img)) return true;
+  if (!/^(?:node(?:-mainthread)?|nodejs|antigravity|electron|agy)(?:\.exe)?$/.test(img)) return false;
+
+  // Only the script argument counts. A path mentioned by an unrelated build
+  // script (or by node -e) cannot identify that process as a Prism owner.
+  const args = opts?.argv?.map(normalize) || (cmd.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(a => a.replace(/^['"]|['"]$/g, ''));
+  let i = 1;
+  while (args[i]?.startsWith('-')) {
+    if (/^(?:-e|-p|--eval|--print)(?:=|$)/.test(args[i])) return false;
+    if (['--import', '--require', '-r', '--loader'].includes(args[i])) i++;
+    i++;
   }
-  const matchedLockPid = Boolean(opts && opts.matchedLockPid);
-  const lockStartedAt = Number((opts && opts.lockStartedAt) || 0);
-  const processStartMs = Number((opts && opts.processStartMs) || 0);
-  if (lockStartedAt > 0 && processStartMs > 0) {
-    // 若进程在锁文件写入后 >5s 才创建（PID 复用）或早于锁文件 >120s（老主进程），一律拒绝
-    if (processStartMs > lockStartedAt + 5000 || lockStartedAt - processStartMs > 120000) {
-      return false;
-    }
+  const script = args[i];
+  if (!script) return false;
+  const cwd = normalize(opts?.cwd);
+  const absolute = /^(?:\/|[a-z]:\/)/.test(script);
+  const file = path.posix.normalize(absolute || !cwd ? script : cwd + '/' + script);
+  const root = opts?.lockFile && path.posix.dirname(normalize(opts.lockFile));
+  if (root && opts.matchedLockPid) {
+    const rel = path.posix.relative(root, file);
+    if (rel === 'sidecars/daemon/main.mjs' || rel === 'watch.js' || rel === 'inject.js') return true;
+    if (rel === 'agy-dock-entry.mjs' && args.includes('--daemon')) return true;
+    if (rel === 'main.mjs' && /\/(?:sidecars\/daemon|obsidian-prism)$/.test(root)) return true;
+    if (!startedAt) return false;
   }
-  if (/\b(?:node|nodejs|obsidian-prism|watcher|agy-claude-style)(?:\.exe)?\b/.test(img)) {
-    return true;
-  }
-  if (/(?:antigravity|electron|agy)(?:\.exe|\b)/.test(img)) {
-    if (!cmd) return false;
-    const hasPrismOwner = /(?:obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
-    const hasDaemonEntry = /(?:sidecars\/daemon\/main\.mjs|\/daemon\/main\.mjs|\/watch\.js)\b/.test(cmd);
-    if (hasPrismOwner && hasDaemonEntry) return true;
-    // 宿主以插件子目录为 cwd 拉起 Sidecar 时命令行为 `Antigravity --import=.../sidecar_sdk/register_loader.js main.mjs`
-    if (matchedLockPid && /sidecar_sdk\/register_loader\.js\b/.test(cmd) && /(?:^|\s|\/)main\.mjs(?:\s|"|'|$)/.test(cmd)) {
-      return true;
-    }
-    return false;
-  }
-  return false;
+  if (/(?:^|\/)(?:obsidian-prism|antigravity-prism|agy-claude-style)\/(?:sidecars\/daemon\/main\.mjs|watch\.js|inject\.js)$/.test(file)) return true;
+  if (!opts?.matchedLockPid) return script === 'watch.js' && !root;
+  if (file.endsWith('/obsidian-prism/main.mjs')) return true;
+  if (!root && file.endsWith('/sidecars/daemon/main.mjs')) return true;
+  // On hosts without a cwd probe, a bare SDK entrypoint additionally needs
+  // a matching, timestamped owner. A legacy numeric PID alone is insufficient.
+  return !cwd && startedAt > 0 && start > 0 && /sidecar_sdk\/register_loader\.js\b/.test(cmd) &&
+    /^(?:\.\/)?main\.mjs$/.test(script);
 }
 
 // 解析 Windows `tasklist /FO CSV /NH`（含可选 `/V`）标准 RFC-4180 CSV 输出
@@ -218,6 +238,8 @@ function inspectProcessSync(pid, opts = null) {
     if (platform === 'linux') {
       let imageName = '';
       let commandLine = '';
+      let argv, cwd;
+      try { cwd = fs.readlinkSync('/proc/' + n + '/cwd'); } catch {}
       let processStartMs = 0;
       try {
         imageName = fs.readFileSync(`/proc/${n}/comm`, 'utf8').trim();
@@ -225,7 +247,8 @@ function inspectProcessSync(pid, opts = null) {
       try {
         const rawCmd = fs.readFileSync(`/proc/${n}/cmdline`);
         if (rawCmd && rawCmd.length > 0) {
-          commandLine = rawCmd.toString('utf8').replace(/\0+/g, ' ').trim();
+          argv = rawCmd.toString('utf8').split('\0');
+          commandLine = argv.join(' ').trim();
         }
       } catch {}
       try {
@@ -255,7 +278,7 @@ function inspectProcessSync(pid, opts = null) {
         imageName: imageName || commandLine.split(/\s+/)[0] || '',
         startTime: processStartMs,
         processStartMs,
-        commandLine,
+        commandLine, argv, cwd,
       };
     }
     // macOS / 其他 POSIX：使用 ps 单次读取 args、comm 与 lstart（UTC）
@@ -312,12 +335,12 @@ function inspectProcessSync(pid, opts = null) {
 
 function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), portFile = PORT_FILE } = {}) {
   function findDaemonLockMetaForPid(pid, customLockFile = null) {
-    const candidates = [];
-    if (customLockFile) candidates.push(customLockFile);
-    candidates.push(path.join(rootDir, '.daemon.pid'));
     const envPluginDir = process.env.AG_PRISM_PLUGIN_DIR;
-    if (envPluginDir) candidates.push(path.join(envPluginDir, '.daemon.pid'));
-    candidates.push(path.join(os.homedir(), '.gemini', 'config', 'plugins', 'obsidian-prism', '.daemon.pid'));
+    const candidates = customLockFile ? [customLockFile] : [
+      path.join(rootDir, '.daemon.pid'),
+      envPluginDir && path.join(envPluginDir, '.daemon.pid'),
+      path.join(os.homedir(), '.gemini', 'config', 'plugins', 'obsidian-prism', '.daemon.pid'),
+    ];
     const seen = new Set();
     for (const filePath of candidates) {
       if (!filePath || seen.has(filePath)) continue;
@@ -352,35 +375,16 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
         ? probeOverride.lockFile
         : null;
     const lockMeta = findDaemonLockMetaForPid(n, customLock);
-    if (typeof probeOverride === 'function') {
-      const info = probeOverride(n);
-      if (!info) return false;
-      return matchesExpectedDaemonSignature(info.imageName, info.commandLine, {
-        matchedLockPid: Boolean(info.matchedLockPid ?? lockMeta.matchedPid),
-        lockStartedAt: Number(info.lockStartedAt ?? lockMeta.startedAt ?? 0),
-        processStartMs: Number(info.processStartMs ?? info.startTime ?? 0),
-      });
-    }
-    if (isObjOverride && Object.prototype.hasOwnProperty.call(probeOverride, 'procInfo')) {
-      const info = probeOverride.procInfo;
-      if (!info) return false;
-      return matchesExpectedDaemonSignature(info.imageName, info.commandLine, {
-        matchedLockPid: Boolean(info.matchedLockPid ?? lockMeta.matchedPid),
-        lockStartedAt: Number(info.lockStartedAt ?? lockMeta.startedAt ?? 0),
-        processStartMs: Number(info.processStartMs ?? info.startTime ?? 0),
-      });
-    }
-    try {
-      process.kill(n, 0);
-    } catch (err) {
-      return Boolean(err && err.code === 'EPERM');
-    }
-    const info = inspectProcessSync(n);
+    if (customLock && !lockMeta.matchedPid) return false;
+    const info = typeof probeOverride === 'function' ? probeOverride(n)
+      : isObjOverride && Object.prototype.hasOwnProperty.call(probeOverride, 'procInfo')
+        ? probeOverride.procInfo : inspectProcessSync(n);
     if (!info) return false;
     return matchesExpectedDaemonSignature(info.imageName, info.commandLine, {
-      matchedLockPid: lockMeta.matchedPid,
-      lockStartedAt: lockMeta.startedAt,
+      matchedLockPid: Boolean(info.matchedLockPid ?? lockMeta.matchedPid),
+      lockStartedAt: Number(info.lockStartedAt ?? lockMeta.startedAt ?? 0),
       processStartMs: Number(info.processStartMs ?? info.startTime ?? 0),
+      cwd: info.cwd, argv: info.argv, lockFile: customLock,
     });
   }
 
@@ -396,6 +400,7 @@ function createProcessProbe({ rootDir = path.resolve(__dirname, '..', '..'), por
 }
 
 module.exports = {
+  isProvenPidReuse,
   isPidAlive,
   spawnBreakawayNodeProcess,
   readPort,

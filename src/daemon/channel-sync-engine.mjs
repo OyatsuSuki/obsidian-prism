@@ -363,7 +363,7 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
   const enabledNow = isPersistentChannelEnabled(orch, spec, cfgNow);
 
   if (enabledNow) {
-    if (BINDING_BY_CHANNEL[id]) await ensureChannelBinding(orch, entry, id);
+    if (BINDING_BY_CHANNEL[id] && !await ensureChannelBinding(orch, entry, id)) throw new Error('binding unavailable');
     const activeExpr = id === 'omni' ? orch.getChannelExpr('omni') : orch.ensureChannelExpr(spec, cfgNow);
     if (activeExpr) {
       const chHash = orch.getChannelExprHash(spec, activeExpr);
@@ -378,10 +378,11 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
         stage: 'apply',
         resetThoughtOnFail: true,
       });
-    } else if (hadBefore) {
-      await cleanupChannelOnEntry(orch, entry, spec, { timeoutMs: 0 });
+      if (f.scriptField && !addedId && !entry.channelStates[id]?.failCount) {
+        throw new Error('new document script registration failed');
+      }
     } else {
-      resetEntryChannelState(entry, spec, false);
+      throw new Error('enabled channel has no expression');
     }
   } else if (hadBefore) {
     await cleanupChannelOnEntry(orch, entry, spec, { timeoutMs: 0 });
@@ -435,11 +436,12 @@ export async function applyAllChannelsToEntry(orch, entry) {
     }
 
     // Tier 1：Ch1 样式与运行期主框架优先注入
-    await replaceEntryNewDocScript(entry, 'scriptId', orch.injectExpr);
+    const mainScriptId = await replaceEntryNewDocScript(entry, 'scriptId', orch.injectExpr);
     const sidebarDocument = entry.sidebarDocument;
     const mainRes = await entry.session.evaluate(orch.injectExpr);
     orch.sessionRegistry.markSidebarHostVerified(entry, sidebarDocument, mainRes?.status === 'ok');
-    const ch1Outcome = recordEntryCh1Outcome(entry, mainRes, sidebarDocument);
+    // Only enter healthy backoff once the other required channels also succeeded.
+    const ch1Outcome = mainRes?.status === 'ok' ? null : recordEntryCh1Outcome(entry, mainRes, sidebarDocument);
 
     if (mainRes && mainRes.status === 'skipped-non-host') {
       await teardownAllEntryChannelScripts(orch, entry, entry.session, {
@@ -450,24 +452,49 @@ export async function applyAllChannelsToEntry(orch, entry) {
       return mainRes;
     }
 
-    if (ch1Outcome.deferred) {
+    if (ch1Outcome?.deferred) {
       entry.lastVerifyAt = Date.now();
       entry.verifyDirty = false;
       entry.lastVerifiedCodeHash = orch.codeHash || '';
       return mainRes;
     }
 
+    const failures = [];
+    if (!mainScriptId) failures.push('Ch1: new document script registration failed');
+    if (!mainRes || mainRes.ok === false || mainRes.status === 'error' || mainRes.status === 'eval-error') {
+      failures.push('Ch1: ' + extractChannelFailureDetail(mainRes).error);
+    }
+    const applyBatch = async specs => {
+      const results = await Promise.allSettled(specs.map(spec => applySinglePersistentChannel(orch, entry, spec, getCurrentCfg)));
+      results.forEach((result, i) => {
+        const id = specs[i].id;
+        if (result.status === 'rejected') {
+          recordChannelEvalFailure(orch, entry, id, { error: String(result.reason?.message || result.reason) }, { stage: 'apply' });
+        }
+        const state = entry.channelStates[id];
+        if (state?.failCount) failures.push(id + ': ' + state.lastError);
+      });
+    };
+
     // Tier 2：核心可见交互通道（core / i18n / telemetry / homeStudio）并发注入
     const tier2Specs = PERSISTENT_SPECS.filter(isTier2PipelineSpec);
     const tier3Specs = PERSISTENT_SPECS.filter((s) => !isTier2PipelineSpec(s));
     if (!entry.session.closed && tier2Specs.length > 0) {
-      await Promise.allSettled(tier2Specs.map((spec) => applySinglePersistentChannel(orch, entry, spec, getCurrentCfg)));
+      await applyBatch(tier2Specs);
     }
     // Tier 3：次级与轻桩通道分批并发（每批 4 个）
     for (let i = 0; i < tier3Specs.length && !entry.session.closed; i += 4) {
-      await Promise.allSettled(tier3Specs.slice(i, i + 4).map((spec) => applySinglePersistentChannel(orch, entry, spec, getCurrentCfg)));
+      await applyBatch(tier3Specs.slice(i, i + 4));
     }
 
+    if (entry.session.closed || sidebarDocument !== entry.sidebarDocument) failures.push('document replaced');
+    if (failures.length) {
+      entry.healthyStreak = 0;
+      entry.verifyDirty = true;
+      transitionEntryState(entry, ENTRY_FSM_STATES.HEALING, 'apply-failed');
+      return { ok: false, status: 'error', error: failures.join(', ') };
+    }
+    if (!ch1Outcome) recordEntryCh1Outcome(entry, mainRes, sidebarDocument);
     entry.lastVerifyAt = Date.now();
     entry.healthyStreak = 1;
     entry.verifyDirty = false;

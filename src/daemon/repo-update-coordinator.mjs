@@ -241,7 +241,7 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
     const shouldRestartDaemon = Boolean(
       updated && (needsHardReload || versionChanged || channelsChanged || changedFiles.length === 0)
     );
-    const hotReloaded = await applyWindows(upd);
+    const hotReloaded = await applyWindows(upd, repoDir, prevFullSha);
     if (updated) markDeployment(upd, repoDir, nextFullSha, false);
 
     let daemonRestartScheduled = false;
@@ -284,6 +284,7 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
       behind: 0,
       hasUpdates: false,
       upToDate: true,
+      pendingDeployment: false,
       updated,
       hotReloaded,
       needsHardReload,
@@ -312,6 +313,7 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
       hasRemote: true,
       noRemote: false,
       updated: false, hotReloaded: false, hasUpdate: true, hasUpdates: true,
+      pendingDeployment: Boolean(upd._deployment?.pending || gitState.pendingDeployment),
       version: cdp?.PLUGIN_VERSION || PKG_VERSION,
       error: safeErr,
       message: safeErr,
@@ -392,6 +394,7 @@ export function buildCombinedUpdateStatus(
     latestVersion: rel.latestVersion || currentVersion,
     latestTag: rel.latestTag || null,
     hasUpdate,
+    pendingDeployment: Boolean(gitState?.pendingDeployment),
     autoUpdate,
     mode,
     hotReloadCapable,
@@ -481,6 +484,7 @@ export async function runUpdateCheck(upd, { force = false, manual = false, allow
           upd._lastUpdateState = {
             ...combined,
             hasUpdate: !pullRes.ok,
+            pendingDeployment: pullRes.pendingDeployment,
             behind: pullRes.ok ? 0 : combined.behind,
             commit: pullRes.commit || combined.commit,
             lastAutoApply: pullRes,

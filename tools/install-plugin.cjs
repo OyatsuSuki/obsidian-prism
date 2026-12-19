@@ -1466,6 +1466,7 @@ async function installPlugin(opts = {}) {
   const sourceDir = path.resolve(opts.sourceDir || ROOT_DIR);
   const targetDir = path.resolve(opts.targetDir || getDefaultPluginTargetDir());
   const startDaemon = opts.startDaemon !== false;
+  const preserveExisting = opts.preserveExisting === true;
   const cdpPort = opts.cdpPort || null;
 
   assertNotSymbolicLink(targetDir, "target directory");
@@ -1505,15 +1506,17 @@ async function installPlugin(opts = {}) {
 
   // Record linked Git repository metadata so Sidecar can inspect/pull source repo
   const repoMetaPath = path.join(targetDir, "repo-meta.json");
-  assertNotSymbolicLink(repoMetaPath, "repo-meta.json");
-  try {
-    atomicWriteFileSync(
-      repoMetaPath,
-      JSON.stringify({ sourceRepoDir: sourceDir, installedAt: new Date().toISOString() }, null, 2) + "\n",
-      { encoding: "utf8", mode: 0o600 }
-    );
-  } catch (err) {
-    if (err && /symbolic link/i.test(err.message)) throw err;
+  const existingMeta = assertNotSymbolicLink(repoMetaPath, "repo-meta.json");
+  if (!preserveExisting || !existingMeta) {
+    try {
+      atomicWriteFileSync(
+        repoMetaPath,
+        JSON.stringify({ sourceRepoDir: sourceDir, installedAt: new Date().toISOString() }, null, 2) + "\n",
+        { encoding: "utf8", mode: 0o600 }
+      );
+    } catch (err) {
+      if (err && /symbolic link/i.test(err.message)) throw err;
+    }
   }
 
   const hostConfigDir = resolveHostGeminiConfigDir(opts.targetDir ? targetDir : null, opts.hostConfigDir || null);
@@ -1555,7 +1558,7 @@ async function installPlugin(opts = {}) {
 
   // If installing into default host plugin dir and user already configured obsidian-prism-thought.json
   // with no explicit `thoughtTranslate` preference yet, default to 'ai'.
-  if (!opts.targetDir && fs.existsSync(targetCfg)) {
+  if (!preserveExisting && !opts.targetDir && fs.existsSync(targetCfg)) {
     try {
       assertNotSymbolicLink(targetCfg, "target config.json");
       const parsedCfg = parseConfigJson(fs.readFileSync(targetCfg, "utf8"));
@@ -1574,7 +1577,8 @@ async function installPlugin(opts = {}) {
   }
 
   // Ensure ~/.gemini/config/config.json (including 0-byte empty file) registers `obsidian-prism` cleanly
-  const registrySynced = syncHostPluginRegistry(hostConfigDir, true);
+  const payloadOnly = preserveExisting && !startDaemon && opts.syncShortcuts === false && opts.createLauncher === false;
+  const registrySynced = payloadOnly ? null : syncHostPluginRegistry(hostConfigDir, true);
 
   const effectivePlatform = opts.platformOverride || process.platform;
   const isDefaultTarget = pathsEqual(targetDir, getDefaultPluginTargetDir(), effectivePlatform);
@@ -2092,6 +2096,7 @@ function parseCliArgs(argv) {
   let action = "install";
   let targetDir = null;
   let noDaemon = false;
+  let preserveExisting = false;
   let noCdp = false;
   let cdpPort = null;
   let deferRelaunchPrompt = true;
@@ -2110,6 +2115,7 @@ function parseCliArgs(argv) {
     } else if (a === "--install") action = "install";
     else if (a === "--uninstall") action = "uninstall";
     else if (a === "--status") action = "status";
+    else if (a === "--preserve-existing") preserveExisting = true;
     else if (a === "--no-daemon") noDaemon = true;
     else if (a === "--no-cdp") noCdp = true;
     else if (a === "--defer-relaunch-prompt" || a === "--no-relaunch-prompt") deferRelaunchPrompt = true;
@@ -2132,6 +2138,7 @@ function parseCliArgs(argv) {
     unknownArgs,
     targetDir,
     noDaemon,
+    preserveExisting,
     noCdp,
     cdpPort,
     deferRelaunchPrompt,
@@ -2146,7 +2153,7 @@ function parseCliArgs(argv) {
 
 const CLI_USAGE =
   "Usage: node tools/install-plugin.cjs [--install | --uninstall | --status | --help]\n" +
-  "Options: --target <dir> --no-daemon --no-cdp --cdp-port <port> --no-shortcuts --purge-data --create-launcher|--no-launcher --lang <code>";
+  "Options: --target <dir> --preserve-existing --no-daemon --no-cdp --cdp-port <port> --no-shortcuts --purge-data --create-launcher|--no-launcher --lang <code>";
 
 if (require.main === module) {
   const cli = parseCliArgs(process.argv);
@@ -2179,6 +2186,7 @@ if (require.main === module) {
     const res = await installPlugin({
       targetDir: cli.targetDir,
       startDaemon: !cli.noDaemon,
+      preserveExisting: cli.preserveExisting,
       cdpPort: cli.cdpPort,
       deferRelaunchPrompt: cli.deferRelaunchPrompt,
       syncShortcuts: cli.noShortcuts ? false : undefined,

@@ -2689,3 +2689,33 @@ test('proxy writes invalidate readers immediately and rejected writes leave cach
   assert.equal(saveNetworkProxySync({ customProxyUrl: 'file:///invalid' }, { configDir }).ok, false);
   assert.equal(epoch.globalProxyCacheEpoch, before + 1);
 });
+
+test('flat quota buckets reserve one cooldown and unknown source timestamps stay unknown', async () => {
+  const { isValidQuotaSuccess } = await import('../src/daemon/quota-guard.mjs');
+  const data = { groups: [], buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0 }] };
+  assert.equal(isValidQuotaSuccess(data), true);
+  assert.equal(isValidQuotaSuccess({ response: data }), true);
+  assert.equal(isValidQuotaSuccess({ response: { groups: [], buckets: [{ disabled: true }] } }), false);
+  const guard = new QuotaForceRefreshGuard({ now: () => 123456 });
+  for (const stamp of [null, undefined, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(guard.recordSuccess({ ...data, sourceUpdatedAt: stamp, quotaSource: 'redux-cache', refreshCapable: false }), null);
+  }
+  assert.equal(guard.recordSuccess({ ...data, sourceUpdatedAt: null }), null);
+  assert.equal(guard.recordSuccess({ ...data, sourceUpdatedAt: 0 }), 0);
+  assert.equal(guard.recordSuccess(data), 123456);
+  const daemon = new PrismDaemon({ quotaCooldownNow: () => 123456 });
+  let reads = 0;
+  const entry = { pageId: 'remote', detectedScopeKey: 'ssh:home', quotaAccountHash: 'account',
+    session: { async evaluate() { reads++; return { ok: true, data }; } } };
+  const client = daemon.telemetrySubsystem.createScopedRendererClient(entry, 'ssh:home', { strictEntry: true });
+  const read = () => client.call('RetrieveUserQuotaSummary', { forceRefresh: true });
+  assert.deepEqual(await read(), await read());
+  assert.equal(reads, 1);
+  for (const stamp of [null, undefined, NaN, Number.MAX_SAFE_INTEGER, 0]) {
+    entry.session.evaluate = async () => ({ ok: true, data: { ...data, quotaSource: 'redux-cache', sourceUpdatedAt: stamp } });
+    const result = await client.call('RetrieveUserQuotaSummary');
+    assert.equal(result.fetchedAt, stamp === 0 ? 0 : null);
+    assert.equal(result.sourceUpdatedAt, result.fetchedAt);
+  }
+  await daemon.telemetrySubsystem.disposeAll();
+});

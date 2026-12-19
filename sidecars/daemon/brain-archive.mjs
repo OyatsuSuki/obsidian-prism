@@ -246,34 +246,40 @@ export function assertChainNoSymlinkSync(targetPath, label = 'path', { fsImpl = 
   }
 }
 
-function copyTreeVerifiedSync(srcDir, dstDir, fsImpl) {
-  const copied = [];
-  let totalBytes = 0;
-  let sourceFiles = 0;
-  const walkCopy = (sDir, dDir) => {
-    fsImpl.mkdirSync(dDir, { recursive: true, mode: 0o700 });
-    const ents = fsImpl.readdirSync(sDir, { withFileTypes: true });
-    for (const ent of ents) {
-      if (ent.isSymbolicLink()) throw new Error(`Refusing symlink inside brain directory: ${path.join(sDir, ent.name)}`);
-      const sPath = path.join(sDir, ent.name);
-      const dPath = path.join(dDir, ent.name);
-      const st = fsImpl.lstatSync(sPath);
-      if (st.isSymbolicLink()) throw new Error(`Refusing symlink inside brain directory: ${sPath}`);
-      if (st.isDirectory()) {
-        walkCopy(sPath, dPath);
-      } else if (st.isFile()) {
-        sourceFiles += 1;
-        fsImpl.copyFileSync(sPath, dPath, fs.constants.COPYFILE_EXCL);
-        const dstStat = fsImpl.lstatSync(dPath);
-        if (!dstStat.isFile() || dstStat.size !== st.size) throw new Error(`Copy verification size mismatch: ${dPath}`);
-        totalBytes += st.size;
-        copied.push({ sPath, dPath, size: st.size });
-      } else throw new Error(`Unsupported brain entry: ${sPath}`);
-    }
-  };
-  walkCopy(srcDir, dstDir, fsImpl);
-  if (copied.length !== sourceFiles) throw new Error('Copy verification file count mismatch');
-  return { copied, count: copied.length, totalBytes };
+function snapshotBrainTree(root, fsImpl) {
+  const entries = new Map();
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  function digest(file) {
+    const hash = crypto.createHash('sha256');
+    const fd = fsImpl.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      let count;
+      while ((count = fsImpl.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+        hash.update(buffer.subarray(0, count));
+      }
+      return hash.digest('hex');
+    } finally { fsImpl.closeSync(fd); }
+  }
+  function visit(rel) {
+    const file = path.join(root, rel);
+    const st = fsImpl.lstatSync(file);
+    if (st.isSymbolicLink()) throw new Error(`Refusing symlink inside brain directory: ${file}`);
+    if (st.isDirectory()) {
+      entries.set(rel, null);
+      for (const name of fsImpl.readdirSync(file)) visit(path.join(rel, name));
+    } else if (st.isFile()) {
+      entries.set(rel, digest(file));
+    } else throw new Error(`Unsupported brain entry: ${file}`);
+  }
+  visit('');
+  return entries;
+}
+
+function verifyBrainTree(root, expected, fsImpl) {
+  const current = snapshotBrainTree(root, fsImpl);
+  if (current.size !== expected.size || [...expected].some(([rel, hash]) => current.get(rel) !== hash)) {
+    throw new Error(`EXDEV copy verification mismatch: ${root}`);
+  }
 }
 
 export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = process.platform } = {}) {
@@ -294,36 +300,35 @@ export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = p
   }
   const tag = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   const tmpDst = path.join(path.dirname(safeDst), `.${path.basename(safeDst)}.tmp-${tag}`);
-  const removingSrc = path.join(path.dirname(safeSrc), `.${path.basename(safeSrc)}.removing-${tag}`);
-  let movedSrcOut = false;
+  const quarantine = path.join(path.dirname(safeSrc), `.${path.basename(safeSrc)}.quarantine-${tag}`);
+  fsImpl.renameSync(safeSrc, quarantine);
   try {
-    const srcTotals = measureDirTreeStatsSync(safeSrc, Infinity, fsImpl);
-    const verified = copyTreeVerifiedSync(safeSrc, tmpDst, fsImpl);
-    if (verified.count !== srcTotals.files || verified.totalBytes !== srcTotals.bytes) {
-      throw new Error('EXDEV copy verification mismatch against source tree');
+    const entries = snapshotBrainTree(quarantine, fsImpl);
+    for (const [rel, hash] of entries) {
+      const dest = path.join(tmpDst, rel);
+      if (hash === null) fsImpl.mkdirSync(dest, { mode: 0o700 });
+      else fsImpl.copyFileSync(path.join(quarantine, rel), dest, fs.constants.COPYFILE_EXCL);
     }
-    fsImpl.renameSync(safeSrc, removingSrc);
-    movedSrcOut = true;
+    verifyBrainTree(tmpDst, entries, fsImpl);
+    verifyBrainTree(quarantine, entries, fsImpl);
+    if (fsImpl.existsSync(safeSrc) || fsImpl.existsSync(safeDst)) throw new Error('Brain path recreated during copy');
     fsImpl.renameSync(tmpDst, safeDst);
-    try { fsImpl.rmSync(removingSrc, { recursive: true, force: true }); } catch {}
-    clearBrainScanCache();
-    return { method: 'copy-verify-delete' };
-  } catch (copyErr) {
-    if (movedSrcOut && fsImpl.existsSync(removingSrc) && !fsImpl.existsSync(safeSrc)) {
-      try { fsImpl.renameSync(removingSrc, safeSrc); } catch {}
+    verifyBrainTree(safeDst, entries, fsImpl);
+    verifyBrainTree(quarantine, entries, fsImpl);
+    if (fsImpl.existsSync(safeSrc)) throw new Error('Brain source recreated during publication');
+    // Never recursively delete a newly created file, even after verification.
+    for (const [rel, hash] of [...entries].reverse()) {
+      const file = path.join(quarantine, rel);
+      if (hash === null) fsImpl.rmdirSync(file);
+      else fsImpl.unlinkSync(file);
     }
+    return { method: 'copy-verify-delete' };
+  } catch (err) {
     try { fsImpl.rmSync(tmpDst, { recursive: true, force: true }); } catch {}
-    throw copyErr;
+    throw new Error(`${err.message} (brain quarantine: ${quarantine})`, { cause: err });
+  } finally {
+    clearBrainScanCache();
   }
-}
-
-export function hasBrainRestoreConflictSync({ id, batchDir, brainDir, fsImpl = fs } = {}) {
-  const normId = String(id || '').trim().toLowerCase();
-  if (!GUID_RE.test(normId)) return false;
-  const resolvedBrain = path.resolve(brainDir || getDefaultBrainDir());
-  const src = path.join(path.resolve(batchDir), 'brain', normId);
-  if (!fsImpl.existsSync(src)) return false;
-  return fsImpl.existsSync(path.join(resolvedBrain, normId));
 }
 
 export function archiveBrainForItems({

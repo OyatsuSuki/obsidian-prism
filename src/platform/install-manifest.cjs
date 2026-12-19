@@ -338,6 +338,56 @@ function pruneEmptyParentDirs(filePath, stopRoot) {
   }
 }
 
+// Resolve against this transaction only. A stale file from an older installation
+// must never hide an incomplete distribution.
+function runtimeDependencies(item, byPath) {
+  const file = item.entry.path;
+  if (!/^(?:src|sidecars\/daemon)\/.*\.[cm]?js$/.test(file)) return [];
+  const source = item.buf.toString('utf8');
+  if (!/\b(?:import|require|export)\b/.test(source)) return [];
+  const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+  const tokens = tokenizeJs(source).filter(t => t.type !== 'ws' && t.type !== 'nl');
+  const deps = [];
+  for (let i = 1; i < tokens.length; i++) {
+    const { type, val } = tokens[i];
+    if (type !== 'lit') continue;
+    // The tokenizer emits the opening backtick separately.
+    const template = tokens[i - 1].val === '`' && val.endsWith('`');
+    if (!template && !/^['"]/.test(val)) continue;
+    const specifier = val.slice(template ? 0 : 1, -1);
+    if (!/^\.\.?\//.test(specifier)) continue;
+    const start = template ? i - 1 : i;
+    const prev = tokens[start - 1]?.val;
+    const call = prev === '(' && [')', ','].includes(tokens[i + 1]?.val) && tokens[start - 2]?.val;
+    if (prev !== 'from' && prev !== 'import' && call !== 'require' && call !== 'import') continue;
+    const rel = path.posix.join(path.posix.dirname(file), specifier);
+    const dep = byPath.get(rel) || (call === 'require' &&
+      (byPath.get(rel + '.js') || byPath.get(rel + '.json') || byPath.get(rel + '/index.js')));
+    if (!dep) throw new Error('Missing required runtime file: ' + rel + ' (imported by ' + file + ')');
+    deps.push(dep);
+  }
+  return deps;
+}
+
+function publicationOrder(plan) {
+  const byPath = new Map(plan.map(item => [item.entry.path, item]));
+  const seen = new Set();
+  const ordered = [];
+  function visit(item) {
+    if (seen.has(item)) return;
+    seen.add(item);
+    for (const dep of runtimeDependencies(item, byPath)) {
+      if (dep.existed === item.existed) visit(dep);
+    }
+    ordered.push(item);
+  }
+  // The native supervisor can restart between any two renames. Install the
+  // entire new set first, then replace existing modules in dependency order.
+  for (const item of plan) if (!item.existed) visit(item);
+  for (const item of plan) visit(item);
+  return ordered;
+}
+
 /**
  * 4 阶段纯 Node 原子事务升级引擎：
  * 1) 同卷 .staging-<token> 落盘并全量校验 SHA-256；
@@ -381,7 +431,7 @@ function applyManifestAtomicUpgrade({
   const protectedPaths = mergeProtectedUserPaths(manifest.protectedUserPaths);
   const stagedMap = normalizeStagedFilesInput(stagedFiles);
   const preservedProtected = [];
-  const deployPlan = [];
+  let deployPlan = [];
 
   for (const rawEntry of manifest.files) {
     if (!rawEntry || typeof rawEntry !== 'object') continue;
@@ -529,6 +579,7 @@ function applyManifestAtomicUpgrade({
     }
 
     // Stage 3: 原子替换到位（退避重试）+ obsoletePaths 精准清扫
+    deployPlan = publicationOrder(deployPlan);
     for (let idx = 0; idx < deployPlan.length; idx++) {
       const item = deployPlan[idx];
       if (typeof hooks.beforeCommitFile === 'function') hooks.beforeCommitFile(item.entry.path, idx, item);

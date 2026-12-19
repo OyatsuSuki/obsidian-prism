@@ -56,6 +56,7 @@ export function isSameDocumentIgnoringHashAndTab(prevUrl, nextUrl) {
 }
 
 export function closeBrowserDiscovery(reg) {
+  reg._browserDiscoveryPending = null;
   reg._browserDiscoverySubscribed = false;
   reg._lastListPagesAt = 0;
   if (reg._discoverTimer) {
@@ -170,14 +171,27 @@ export function handleBrowserTargetEvent(reg, params) {
 export async function ensureBrowserDiscovery(reg, port) {
   const cdp = reg._deps.getCdp();
   if (!reg._deps.isRunning() || !port || typeof cdp?.getBrowserWsUrl !== 'function') return;
-  if (reg.browserSession && !reg.browserSession.closed && reg.browserPort === port) return;
+  const generation = reg.generation;
+  const pending = reg._browserDiscoveryPending;
+  if (pending?.port === port && pending.generation === generation) return pending.promise;
+  if (!pending && reg.browserSession && !reg.browserSession.closed && reg.browserPort === port) return;
   closeBrowserDiscovery(reg);
+  const request = { port, generation };
+  reg._browserDiscoveryPending = request;
+  const current = () => reg._browserDiscoveryPending === request && generation === reg.generation && reg._deps.isRunning();
+  request.promise = connectBrowser(reg, cdp, port, current).finally(() => {
+    if (reg._browserDiscoveryPending === request) reg._browserDiscoveryPending = null;
+  });
+  return request.promise;
+}
+
+async function connectBrowser(reg, cdp, port, current) {
+  let bSession;
   try {
-    const generation = reg.generation;
     const browserWs = await cdp.getBrowserWsUrl(port);
-    if (!browserWs || generation !== reg.generation || !reg._deps.isRunning()) return;
-    const bSession = await cdp.CdpSession.connect(browserWs, 1800);
-    if (generation !== reg.generation || !reg._deps.isRunning()) {
+    if (!browserWs || !current()) return;
+    bSession = await cdp.CdpSession.connect(browserWs, 1800);
+    if (!current()) {
       bSession.close();
       return;
     }
@@ -193,7 +207,7 @@ export async function ensureBrowserDiscovery(reg, port) {
       }
     };
     const onTargetEvent = (params) => {
-      reg.handleBrowserTargetEvent(params);
+      if (reg.browserSession === bSession) reg.handleBrowserTargetEvent(params);
     };
     bSession.on('Target.targetCreated', onTargetEvent);
     bSession.on('Target.targetInfoChanged', onTargetEvent);
@@ -201,8 +215,10 @@ export async function ensureBrowserDiscovery(reg, port) {
       .send('Target.setDiscoverTargets', { discover: true }, 1500)
       .then(() => true)
       .catch(() => false);
-    if (reg.browserSession === bSession && !bSession.closed && subOk) {
-      reg._browserDiscoverySubscribed = true;
-    }
-  } catch {}
+    if (reg.browserSession !== bSession) return;
+    if (!current() || bSession.closed || !subOk) closeBrowserDiscovery(reg);
+    else reg._browserDiscoverySubscribed = true;
+  } catch {
+    if (bSession && reg.browserSession === bSession) closeBrowserDiscovery(reg);
+  }
 }

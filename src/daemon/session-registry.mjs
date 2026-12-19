@@ -238,6 +238,7 @@ export class SessionRegistry {
   invalidateAttachments() {
     this.generation++;
     this._attaching.clear();
+    this.closeBrowserDiscovery();
   }
 
   async attachTarget(target) {
@@ -501,7 +502,6 @@ export class SessionRegistry {
 
   async detachAll(cleanPageDom = false) {
     this.invalidateAttachments();
-    this.closeBrowserDiscovery();
     const entries = [...this.sessions];
     const removeExpr = this._deps.getCdp()?.REMOVE_EXPRESSION;
     await Promise.allSettled(

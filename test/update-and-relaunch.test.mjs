@@ -1427,3 +1427,57 @@ test('unchanged Git HEAD retries incomplete file deployment and rejected windows
   assert.equal(fs.readFileSync(path.join(rootDir, 'payload.js'), 'utf8'), 'ready');
   assert.equal((await attempt(false)).updated, false);
 });
+
+test('a failed enabled channel keeps the Git deployment pending until the same HEAD applies successfully', async t => {
+  const { executeGitPullHotReload } = await import('../src/daemon/repo-update-coordinator.mjs');
+  const { deploymentStatus } = await import('../src/daemon/repo-deployment.mjs');
+  const repoDir = mkTempDir('prism-channel-retry-');
+  t.after(() => fs.rmSync(repoDir, { recursive: true, force: true }));
+  const daemon = new PrismDaemon({ rootDir: ROOT, silent: true, bundleCachePath: false });
+  const orch = daemon.channelOrchestrator;
+  orch.injectExpr = 'main';
+  orch.isChannelEnabled = spec => spec?.id === 'telemetry';
+  orch.hasChannelFile = () => true;
+  orch.getChannelExpr = orch.ensureChannelExpr = spec => spec.id || spec;
+  let fail = true;
+  const entry = { sidebarDocument: 1, session: {
+    async send() { return { identifier: 'registered' }; },
+    async evaluate(expr) {
+      if (fail && expr === 'telemetry') throw new Error('Pulse failed');
+      return { ok: true, status: 'ok' };
+    },
+  } };
+  const upd = {
+    rootDir: repoDir, getCdp: () => ({}), log() {}, invokeRebuildBundle() {},
+    getSessions: () => [entry], invokeApplyToEntry: item => daemon.applyToEntry(item),
+  };
+  let head = 'a'.repeat(40);
+  const git = async args => {
+    if (args[0] === 'pull') { head = 'b'.repeat(40); return 'ok'; }
+    if (args[0] === 'diff') return 'theme.css';
+    return args.includes('--short') ? head.slice(0, 7) : head;
+  };
+  const apply = () => executeGitPullHotReload(upd, { repoDir, commit: head.slice(0, 7) }, 'pull', git);
+  const failed = await apply();
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /telemetry: Pulse failed/);
+  assert.equal(failed.hotReloaded, false);
+  assert.equal(failed.pendingDeployment, true);
+  assert.equal(failed.hasUpdate, true);
+  assert.equal(deploymentStatus(upd, repoDir, head).pending, true);
+  assert.equal(entry.fsmState, 'HEALING');
+  assert.equal(entry.verifyDirty, true);
+  fail = false;
+  const retried = await apply();
+  assert.equal(retried.hotReloaded, true, retried.error);
+  assert.equal(deploymentStatus(upd, repoDir, head).pending, false);
+  assert.equal(entry.fsmState, 'HEALTHY_BACKOFF');
+  // Even without a new commit, failed registration must remain retryable.
+  entry.session.send = async () => ({});
+  const unregistered = await apply();
+  assert.equal(unregistered.hotReloaded, false);
+  assert.equal(unregistered.pendingDeployment, true);
+  assert.match(unregistered.error, /Ch1: new document script registration failed/);
+  assert.match(unregistered.error, /telemetry: new document script registration failed/);
+  assert.equal(entry.fsmState, 'HEALING');
+});

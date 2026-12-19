@@ -778,8 +778,11 @@ test('remove.js preserves usage rollup cache by default, --purge-data blocks sym
       }, 5000, 10);
     };
 
-    const slowScript = `const fs = require('node:fs'); const [c, m, t, r] = process.argv.slice(1); let s = false; const stop = () => { if (s) return; s = true; setTimeout(() => { try { fs.writeFileSync(c, '{"revived":true}'); } catch {} try { fs.writeFileSync(m, '1'); } catch {} setTimeout(() => process.exit(0), 25); }, 160); }; process.on('SIGTERM', stop); setInterval(() => { if (fs.existsSync(t)) stop(); }, 10); fs.writeFileSync(r, '1');`;
-    const child = spawn(process.execPath, ['-e', slowScript, usageCachePath, flushMarkerPath, triggerFilePath, readyMarkerPath], { stdio: 'ignore', windowsHide: true });
+    const slowScript = `import fs from 'node:fs'; const [c, m, t, r] = process.argv.slice(2); let s = false; const stop = () => { if (s) return; s = true; setTimeout(() => { try { fs.writeFileSync(c, '{"revived":true}'); } catch {} try { fs.writeFileSync(m, '1'); } catch {} setTimeout(() => process.exit(0), 25); }, 160); }; process.on('SIGTERM', stop); setInterval(() => { if (fs.existsSync(t)) stop(); }, 10); fs.writeFileSync(r, '1');`;
+    const daemonFile = path.join(workDir, 'sidecars', 'daemon', 'main.mjs');
+    fs.mkdirSync(path.dirname(daemonFile), { recursive: true });
+    fs.writeFileSync(daemonFile, slowScript);
+    const child = spawn(process.execPath, [daemonFile, usageCachePath, flushMarkerPath, triggerFilePath, readyMarkerPath], { stdio: 'ignore', windowsHide: true });
     spawnedChildren.push(child);
     let childExited = false;
     child.once('exit', () => { childExited = true; });
@@ -789,6 +792,7 @@ test('remove.js preserves usage rollup cache by default, --purge-data blocks sym
     const signals = [];
     const t0 = Date.now();
     await removeMod.main(['--purge-data'], {
+      ...(process.platform === 'win32' ? { isExpectedDaemonProcess: pid => pid === child.pid } : {}),
       hostConfigDir: cfgDir, watchPidFile, daemonPidFile, noCdp: true, pollIntervalMs: 25, gracefulTimeoutMs: 800, killWaitMs: 200,
       kill: (p, sig) => { signals.push(sig); if (process.platform === 'win32' && sig === 'SIGTERM') { fs.writeFileSync(triggerFilePath, '1', 'utf8'); return; } process.kill(p, sig); },
     });
@@ -1672,21 +1676,23 @@ test('Linux process signature, AppImage detection, zenity/kdialog prompt, detach
   assert.equal(cdp.isMainAntigravityProcessSignature('/usr/local/bin/antigravity-tools', '/usr/local/bin/antigravity-tools'), false);
   assert.equal(cdp.isMainAntigravityProcessSignature('/home/u/.antigravity/language_server_linux_x64', '/home/u/.antigravity/language_server_linux_x64 --workspace'), false);
 
+  // The host selector intentionally excludes the current process.
+  const appImagePid = process.pid + 1000;
   const mockPs = [
     '  101 00:05:10 /usr/share/antigravity/chrome_crashpad_handler --no-rate-limit',
     '  102 00:05:09 /tmp/.mount_AntigrABC123/antigravity --type=gpu-process',
-    '  103 00:05:08 /tmp/.mount_AntigrABC123/antigravity --no-sandbox',
+    `  ${appImagePid} 00:05:08 /tmp/.mount_AntigrABC123/antigravity --no-sandbox`,
     '  104 00:02:00 "/home/dev/My Apps/Antigravity/antigravity" --remote-debugging-port=0',
     '  105 00:01:00 /usr/share/antigravity/antigravity --import=/opt/sidecar_sdk/register_loader.js main.mjs',
   ].join('\n');
   const nowMs = 1700000000000;
   const candidates = cdp.parsePosixPsHostCandidates(mockPs, nowMs, {
     platformOverride: 'linux',
-    readProcExe: (pid) => (pid === 103 ? '/tmp/.mount_AntigrABC123/antigravity (deleted)' : ''),
-    readProcEnviron: (pid) => (pid === 103 ? Buffer.from('PATH=/usr/bin\0APPIMAGE=/home/dev/Apps/Antigravity-2.29.1.AppImage\0HOME=/home/dev\0') : ''),
+    readProcExe: (pid) => (pid === appImagePid ? '/tmp/.mount_AntigrABC123/antigravity (deleted)' : ''),
+    readProcEnviron: (pid) => (pid === appImagePid ? Buffer.from('PATH=/usr/bin\0APPIMAGE=/home/dev/Apps/Antigravity-2.29.1.AppImage\0HOME=/home/dev\0') : ''),
   });
   const primary = cdp.detectRunningAntigravityHostSync({ nowMs, probeProcesses: () => candidates });
-  assert.equal(primary.pid, 103);
+  assert.equal(primary.pid, appImagePid);
   assert.equal(primary.exePath, '/home/dev/Apps/Antigravity-2.29.1.AppImage');
   assert.equal(primary.hasDebugPortSwitch, false);
   assert.equal(candidates.find((c) => c.pid === 104).exePath, '/home/dev/My Apps/Antigravity/antigravity');
@@ -2379,4 +2385,187 @@ test('remove continues after a window failure and closes each connected session'
   }), AggregateError);
   assert.deepEqual(applied, ['one', 'two']);
   assert.deepEqual(closed, applied);
+});
+
+test('upgrade keeps the daemon import graph complete at every file publication', async t => {
+  const targetDir = mkTmp();
+  t.after(() => fs.rmSync(targetDir, { recursive: true, force: true }));
+  copyUpdatedRuntimeFromRepo(ROOT_DIR, targetDir);
+  const inventory = JSON.parse(fs.readFileSync(path.join(targetDir, INSTALL_MANIFEST_FILENAME)));
+  assert.equal(inventory.version, cdp.PLUGIN_VERSION);
+  const added = new Set([
+    'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
+    'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
+  ]);
+  // Model the preceding tree by dropping the new edges and their four leaves.
+  for (const { path: rel } of inventory.files) {
+    const file = path.join(targetDir, rel);
+    if (added.has(rel)) fs.unlinkSync(file);
+    else if (/\.[cm]?js$/.test(rel)) {
+      const src = fs.readFileSync(file, 'utf8');
+      const old = src.replace(/^.*(?:response-limit\.mjs|proxy-cache-epoch\.mjs|repo-deployment\.mjs|pid-file\.cjs).*$/gm, '');
+      if (old !== src) fs.writeFileSync(file, old);
+    }
+  }
+  const published = [];
+  function checkGraph() {
+    const seen = new Set();
+    function visit(rel) {
+      if (seen.has(rel)) return;
+      seen.add(rel);
+      const file = path.join(targetDir, rel);
+      assert.ok(fs.existsSync(file), 'missing ' + rel + ' after ' + published.at(-1));
+      const source = fs.readFileSync(file, 'utf8');
+      for (const [, spec] of source.matchAll(/(?:\bfrom\s*|\bimport\s*|\brequire\(\s*)['"](\.\.?\/[^'"]+)['"]/g)) {
+        visit(path.posix.join(path.posix.dirname(rel), spec));
+      }
+    }
+    visit('sidecars/daemon/main.mjs');
+    assert.ok(seen.has('src/daemon/pid-lock.mjs'));
+  }
+  const res = await installPluginMod.installPlugin({
+    targetDir, startDaemon: false, syncShortcuts: false, createLauncher: false, cleanLegacySibling: false,
+    _atomicTestHooks: { beforeCommitFile(rel) { checkGraph(); published.push(rel); } },
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(new Set(published.slice(0, added.size)), added);
+  assert.ok(published.length > 100);
+  checkGraph();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(targetDir, INSTALL_MANIFEST_FILENAME))).version, cdp.PLUGIN_VERSION);
+});
+
+test('both sync paths reject omitted static module dependencies before publishing', t => {
+  const root = mkTmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sourceDir = path.join(root, 'repo'), targetDir = path.join(root, 'target');
+  const dirs = ['sidecars', 'src'];
+  fs.mkdirSync(path.join(sourceDir, 'sidecars/daemon'), { recursive: true });
+  fs.mkdirSync(path.join(sourceDir, 'src'), { recursive: true });
+  fs.mkdirSync(targetDir);
+  fs.writeFileSync(path.join(sourceDir, 'plugin.json'), '{"version":"9.8.7"}');
+  fs.writeFileSync(path.join(targetDir, 'plugin.json'), 'original');
+  const rootFiles = ['plugin.json'];
+  const hooks = { beforeCommitFile() { assert.fail('premature commit'); } };
+  for (const [file, code, missing] of [
+    ['sidecars/daemon/main.mjs', "import { read }\n from './response-limit.mjs';", /response-limit\.mjs/],
+    ['src/main.cjs', "const helper = require( /* local */ './helper.cjs');", /helper\.cjs/],
+    ['src/main.cjs', 'const helper = require(`./helper.cjs`);', /helper\.cjs/],
+    ['src/start.mjs', "import './setup.js';", /setup\.js/],
+    ['src/index.js', "export * from './util.js';", /util\.js/],
+  ]) {
+    fs.writeFileSync(path.join(sourceDir, file), code);
+    assert.throws(() => copyUpdatedRuntimeFromRepo(sourceDir, targetDir, rootFiles, { syncSubdirs: dirs, _testHooks: hooks }), missing);
+    assert.throws(() => syncPluginDirWithManifest({ sourceDir, targetDir, rootFiles, dirs, _testHooks: hooks }), missing);
+    assert.equal(fs.readFileSync(path.join(targetDir, 'plugin.json'), 'utf8'), 'original');
+    fs.unlinkSync(path.join(sourceDir, file));
+  }
+  fs.writeFileSync(path.join(sourceDir, 'src/main.js'), "// require('./ignored.cjs')");
+  syncPluginDirWithManifest({ sourceDir, targetDir, rootFiles, dirs });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(targetDir, INSTALL_MANIFEST_FILENAME))).version, '9.8.7');
+});
+
+test('preserve-existing CLI keeps settings, repo linkage and host registry byte-identical', async t => {
+  const home = mkTmp();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const config = path.join(home, '.gemini/config'), target = path.join(config, 'plugins/obsidian-prism');
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(config, 'obsidian-prism-thought.json'), '{}');
+  const files = [
+    [path.join(config, 'config.json'), '{"host":true}'],
+    [path.join(target, 'config.json'), '{ "language": "ja" }\r\n'],
+    [path.join(target, 'repo-meta.json'), '{"sourceRepoDir":"/original","installedAt":"old"}'],
+  ];
+  for (const [file, data] of files) fs.writeFileSync(file, data);
+  t.mock.method(os, 'homedir', () => home);
+  const cli = installPluginMod.parseCliArgs(['node', 'install-plugin.cjs', '--install', '--preserve-existing',
+    '--no-shortcuts', '--no-launcher', '--no-daemon']);
+  assert.equal(cli.action, 'install');
+  const installed = await installPluginMod.installPlugin({
+    preserveExisting: cli.preserveExisting, startDaemon: !cli.noDaemon,
+    syncShortcuts: !cli.noShortcuts, createLauncher: cli.createLauncher,
+  });
+  assert.equal(installed.ok, true);
+  assert.equal(installed.registrySynced, null);
+  assert.equal(installed.launcher.created, false);
+  for (const [file, data] of files) assert.equal(fs.readFileSync(file, 'utf8'), data);
+});
+
+test('installed fallback without an inventory preserves unknown files under managed directories', async t => {
+  const homeDir = mkTmp();
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  const target = path.join(homeDir, 'plugin');
+  copyUpdatedRuntimeFromRepo(ROOT_DIR, target);
+  fs.unlinkSync(path.join(target, INSTALL_MANIFEST_FILENAME));
+  const keep = ['vendor/extra-user.json', 'assets/personal.css', 'sidecars/custom/local.json', 'src/settings.json'];
+  for (const rel of keep) {
+    fs.mkdirSync(path.dirname(path.join(target, rel)), { recursive: true });
+    fs.writeFileSync(path.join(target, rel), 'mine');
+  }
+  const runner = await import(pathToFileURL(path.join(target, 'src/daemon/uninstall-runner.mjs')));
+  await runner.runUninstallFromEnv({ AG_PRISM_UNINSTALL_TARGET: target }, { homeDir });
+  for (const rel of keep) assert.equal(fs.readFileSync(path.join(target, rel), 'utf8'), 'mine');
+  for (const rel of ['plugin.json', 'cdp.js', 'sidecars/daemon/main.mjs']) assert.equal(fs.existsSync(path.join(target, rel)), false);
+});
+
+test('legacy numeric PID stop paths reject unrelated node scripts and identify native relative entrypoints', async t => {
+  const root = mkTmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pidFile = path.join(root, '.daemon.pid');
+  const unrelated = path.join(root, 'unrelated-build.js');
+  fs.writeFileSync(unrelated, 'setInterval(() => {}, 1000);');
+  const child = spawn(process.execPath, [unrelated, path.join(root, 'sidecars/daemon/main.mjs')], { stdio: 'ignore' });
+  t.after(() => child.kill());
+  fs.writeFileSync(pidFile, String(child.pid));
+  const signals = [];
+  let alive = true;
+  const opts = { isPidAlive: () => alive, kill(pid, sig) { signals.push([pid, sig]); alive = false; } };
+  assert.equal(await installPluginMod.stopExistingDaemonInDir(root, opts), null);
+  assert.equal(await removeMod.stopPidFile(pidFile, 'test', opts), null);
+  assert.deepEqual(signals, []);
+  assert.equal(fs.readFileSync(pidFile, 'utf8'), String(child.pid));
+  const check = (cwd, commandLine = 'node main.mjs', imageName = 'node') => cdp.isExpectedDaemonProcess(child.pid, {
+    lockFile: pidFile, procInfo: { imageName, commandLine, cwd },
+  });
+  assert.equal(check(root, 'node unrelated-build.js'), false);
+  assert.equal(check(root, 'node /another/obsidian-prism/sidecars/daemon/main.mjs'), false);
+  assert.equal(check(root, 'node -e "script" /plugins/obsidian-prism/sidecars/daemon/main.mjs'), false);
+  assert.equal(check(root), false);
+  assert.equal(check(path.join(root, 'sidecars/daemon')), true);
+  assert.equal(check(root, 'node sidecars/daemon/main.mjs'), true);
+  assert.equal(check(path.join(root, 'sidecars/daemon'), 'Antigravity --import=/lib/sidecar_sdk/register_loader.js main.mjs', 'Antigravity'), true);
+  assert.equal(check(null, 'Antigravity --import=/lib/sidecar_sdk/register_loader.js main.mjs', 'Antigravity'), false);
+  const nativeDir = path.join(root, 'obsidian-prism');
+  fs.mkdirSync(nativeDir);
+  const nativeLock = path.join(nativeDir, '.daemon.pid');
+  fs.writeFileSync(nativeLock, String(child.pid));
+  assert.equal(cdp.isExpectedDaemonProcess(child.pid, {
+    lockFile: nativeLock, procInfo: { imageName: 'node', commandLine: 'node main.mjs', cwd: nativeDir },
+  }), true);
+});
+
+test('Dock stop does not remove a replacement PID or state during asynchronous page cleanup', async t => {
+  const root = mkTmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const moduleFile = path.join(root, 'agy-dock-entry.mjs');
+  fs.copyFileSync(path.join(ROOT_DIR, 'scripts/agy-dock-entry.mjs'), moduleFile);
+  fs.mkdirSync(path.join(root, 'src/utils'), { recursive: true });
+  for (const file of ['pid-file.cjs', 'process-file-lock.cjs']) {
+    fs.copyFileSync(path.join(ROOT_DIR, 'src/utils', file), path.join(root, 'src/utils', file));
+  }
+  const { runStop } = await import(pathToFileURL(moduleFile));
+  const lock = path.join(root, '.daemon.pid'), state = path.join(root, '.agy-dock-state.json');
+  fs.writeFileSync(lock, JSON.stringify({ pid: 2147483647, token: 'old' }));
+  const replacement = JSON.stringify({ pid: process.pid, token: 'new' });
+  const lines = [];
+  t.mock.method(console, 'log', text => lines.push(text));
+  await runStop({ readPort: () => 1, async listPages() {
+    assert.equal(fs.existsSync(lock), false);
+    await Promise.resolve();
+    fs.writeFileSync(lock, replacement);
+    fs.writeFileSync(state, replacement);
+    return [];
+  } });
+  assert.equal(fs.readFileSync(lock, 'utf8'), replacement);
+  assert.equal(fs.readFileSync(state, 'utf8'), replacement);
+  assert.doesNotMatch(lines.join(' '), /stopped cleanly/);
 });

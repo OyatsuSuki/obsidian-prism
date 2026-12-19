@@ -239,6 +239,26 @@ export function getRendererRpcCandidates(tel, opts = null) {
   return out;
 }
 
+// All clients for a renderer share one generation, including the lower-level
+// Runtime.evaluate single-flight map. A return to the same account starts fresh.
+export function rendererCacheOwner(tel, entry, reset = false) {
+  if (!entry) return '';
+  tel._rendererOwners ??= new WeakMap();
+  const identity = JSON.stringify([entry.pageId, entry.sidebarDocument, entry.quotaAccountHash]);
+  const previous = tel._rendererOwners.get(entry);
+  if (!reset && previous?.identity === identity) return previous.key;
+  if (previous) {
+    for (const map of [tel._scopedSummariesCache, tel._scopedSummariesInFlight,
+      tel._scopedTrajCache, tel._scopedTrajInFlight, tel._rendererEvalInFlight, tel._backendSummariesCache]) {
+      if (map) for (const key of map.keys()) if (key.startsWith(previous.key)) map.delete(key);
+    }
+  }
+  tel._rendererGeneration = (tel._rendererGeneration || 0) + 1;
+  const key = `${tel._rendererGeneration}:${identity}:`;
+  tel._rendererOwners.set(entry, { identity, key });
+  return key;
+}
+
 export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = null) {
   const safeScope = normalizeUsageScopeKey(scopeKey) || 'local';
   const isRemoteScope = /^(?:ssh|remote|wsl|dev-container):/i.test(safeScope);
@@ -266,12 +286,17 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
   return {
     server: { port: 0, csrf: '', pid: 0, mode: 'renderer-proxy', scopeKey: safeScope },
     discover() { return this.server; },
+    resetTrajectories(scope) {
+      if (scope && normalizeUsageScopeKey(scope) !== safeScope) return;
+      rendererCacheOwner(tel, entry, true);
+    },
     call: (method, body = {}) => {
       if (!isRemoteScope || method !== 'GetAllCascadeTrajectories') {
         return tel.invokeRendererLsRpc(method, body, routeOpts);
       }
       const effectiveBody = { ...(body && typeof body === 'object' ? body : {}), excludeSubtrajectories: true, remote: true };
-      const cacheKey = `${safeScope}::${entry?.pageId || ''}`;
+      const owner = rendererCacheOwner(tel, entry);
+      const cacheKey = owner + safeScope;
       if (!(tel._scopedSummariesCache instanceof Map)) tel._scopedSummariesCache = new Map();
       if (!(tel._scopedSummariesInFlight instanceof Map)) tel._scopedSummariesInFlight = new Map();
       const bypass = Boolean(effectiveBody.force);
@@ -282,6 +307,7 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
       const req = tel
         .invokeRendererLsRpc(method, effectiveBody, routeOpts)
         .then((data) => {
+          if (rendererCacheOwner(tel, entry) !== owner) throw new Error('renderer_context_replaced');
           if (tel._scopedSummariesInFlight.get(cacheKey) === req) {
             tel._scopedSummariesCache.delete(cacheKey);
             tel._scopedSummariesCache.set(cacheKey, { at: Date.now(), data });
@@ -303,7 +329,8 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
       if (!cid) return tel.invokeRendererLsRpc('GetCascadeTrajectory', { cascadeId }, routeOpts);
       const bypassCache = Boolean(trajOpts && typeof trajOpts === 'object' && (trajOpts.force || trajOpts.freshContext));
       const sumStamp = buildSummaryStamp(trajOpts?.summary || null);
-      const cacheKey = `${safeScope}::${entry?.pageId || ''}::${cid}`;
+      const owner = rendererCacheOwner(tel, entry);
+      const cacheKey = owner + safeScope + '::' + cid;
       if (!(tel._scopedTrajCache instanceof Map)) tel._scopedTrajCache = new Map();
       if (!(tel._scopedTrajInFlight instanceof Map)) tel._scopedTrajInFlight = new Map();
       const now = Date.now();
@@ -325,6 +352,7 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
       const req = tel
         .invokeRendererLsRpc('GetCascadeTrajectory', reqBody, routeOpts)
         .then((data) => {
+          if (rendererCacheOwner(tel, entry) !== owner) throw new Error('renderer_context_replaced');
           if (tel._scopedTrajInFlight.get(cacheKey) !== req) return data;
           tel._scopedTrajCache.delete(cacheKey);
           tel._scopedTrajCache.set(cacheKey, { at: Date.now(), data, sumStamp });
@@ -452,16 +480,19 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
     }
     try {
       if (!(tel._rendererEvalInFlight instanceof Map)) tel._rendererEvalInFlight = new Map();
-      const evalKey = `${entry?.pageId || ''}::${generation}::${method}::${JSON.stringify(effectiveBody || {})}`;
-      let evalPromise = tel._rendererEvalInFlight.get(evalKey);
-      if (!evalPromise) {
-        evalPromise = evalRendererRpcOnEntry(entry, method, effectiveBody, timeoutMs, { useSend: false }).finally(() => {
-          if (tel._rendererEvalInFlight.get(evalKey) === evalPromise) tel._rendererEvalInFlight.delete(evalKey);
+      const owner = rendererCacheOwner(tel, entry);
+      const evalKey = `${owner}${method}::${JSON.stringify(effectiveBody || {})}`;
+      let flight = tel._rendererEvalInFlight.get(evalKey);
+      if (!flight) {
+        flight = { owner };
+        flight.promise = evalRendererRpcOnEntry(entry, method, effectiveBody, timeoutMs, { useSend: false }).finally(() => {
+          if (tel._rendererEvalInFlight.get(evalKey) === flight) tel._rendererEvalInFlight.delete(evalKey);
         });
-        tel._rendererEvalInFlight.set(evalKey, evalPromise);
+        tel._rendererEvalInFlight.set(evalKey, flight);
       }
-      const res = await evalPromise;
+      const res = await flight.promise;
       if (entry.sidebarDocument !== generation || entry.session.closed) throw new Error('renderer_document_replaced');
+      if (rendererCacheOwner(tel, entry) !== flight.owner) throw new Error('renderer_context_replaced');
       if (!res || res.ok !== true) {
         if (isQuotaRpc && entry.quotaAccountHash) failedAccountHash ||= entry.quotaAccountHash;
         lastErr = new Error(String(res?.error || 'renderer_ls_unavailable'));
@@ -472,6 +503,8 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       if (method === 'GetUserStatus') {
         const normalized = normalizeRendererUserStatus(raw);
         entry.quotaAccountHash = quotaAccountHash(normalized.userStatus.email);
+        // Only callers sharing this status response may follow its account change.
+        flight.owner = rendererCacheOwner(tel, entry);
         const labels = extractModelLabelMap(normalized);
         if (labels.size > 0) {
           if (!tel._rendererModelLabels) tel._rendererModelLabels = new Map();
@@ -484,8 +517,11 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       }
       if (method === 'RetrieveUserQuotaSummary') {
         const normalized = normalizeRendererQuotaSummary(raw);
+        if (normalized.sourceUpdatedAt === undefined && (raw?.sourceUpdatedAt !== undefined || raw?.fulfilledTimeStamp !== undefined)) {
+          normalized.sourceUpdatedAt = null;
+        }
         const fetchedAt = tel._quotaForceRefreshGuard.recordSuccess(normalized, context);
-        const result = { ...normalized, fetchedAt };
+        const result = { ...normalized, ...(fetchedAt === null ? { sourceUpdatedAt: null } : {}), fetchedAt };
         if (body?.forceRefresh) {
           if (normalized?.quotaSource === 'redux-cache') result.cached = true;
           if (normalized?.refreshCapable === false || normalized?.quotaReadFailed === true) result.degraded = true;

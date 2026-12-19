@@ -1,4 +1,5 @@
 // Obsidian Prism .daemon.pid 锁抢占、存活检测、释放与优雅关闭既有 daemon（Tier 0，无原型 Mixin）
+import { isProvenPidReuse } from '../platform/process-probe.cjs';
 import { lockPidFile, readPidRecord } from '../utils/pid-file.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -297,21 +298,26 @@ export class PidLockManager {
         } else {
           const hasUnifiedProbe =
             typeof inspectProcess === 'function' || typeof cdp.inspectProcessSync === 'function';
-          const procInfo =
+          let procInfo =
             typeof inspectProcess === 'function'
               ? inspectProcess(prevPid)
               : typeof cdp.inspectProcessSync === 'function'
               ? cdp.inspectProcessSync(prevPid)
               : null;
+          if (procInfo && typeof inspectCommandLine === 'function') {
+            procInfo = { ...procInfo, commandLine: inspectCommandLine(prevPid), argv: undefined };
+          }
           const cdpVerified = hasUnifiedProbe
             ? Boolean(cdp.isExpectedDaemonProcess(prevPid, { procInfo, lockFile: this.pidFile }))
             : Boolean(cdp.isExpectedDaemonProcess(prevPid, this.pidFile));
           if (!cdpVerified) {
             safeToKill = false;
+          } else if (hasUnifiedProbe && procInfo?.commandLine?.trim()) {
+            // A hot-loaded older CDP may accept any Node image.
+            safeToKill = cdp.isExpectedDaemonProcess === defaultCdp.isExpectedDaemonProcess ||
+              defaultCdp.isExpectedDaemonProcess(prevPid, { procInfo, lockFile: this.pidFile });
           } else if (typeof inspectCommandLine === 'function') {
             safeToKill = isObsidianPrismDaemonCommandLine(inspectCommandLine(prevPid));
-          } else if (hasUnifiedProbe && typeof procInfo?.commandLine === 'string' && procInfo.commandLine.trim()) {
-            safeToKill = isObsidianPrismDaemonCommandLine(procInfo.commandLine);
           } else if (process.platform === 'win32') {
             const imgName =
               (procInfo && typeof procInfo.imageName === 'string' && procInfo.imageName.trim()) ||
@@ -349,8 +355,13 @@ export class PidLockManager {
     const release = lockPidFile(this.pidFile);
     try {
       const old = readPidRecord(this.pidFile);
-      if (old?.pid === process.pid) return this.claimed && this.isCurrentOwner();
-      if (old && isPidAlive(old.pid)) {
+      const alive = old && isPidAlive(old.pid);
+      const startedAt = alive && JSON.parse(old.raw)?.startedAt;
+      const inspect = this._getCdp?.()?.inspectProcessSync || defaultCdp.inspectProcessSync;
+      const info = startedAt && inspect?.(old.pid);
+      const reused = isProvenPidReuse(startedAt, info?.processStartMs ?? info?.startTime);
+      if (alive && !reused) {
+        if (old.pid === process.pid) return this.claimed && this.isCurrentOwner();
         if (!this.stopExistingDaemon()) return false;
         // Previous owner may exit without unlinking while we hold the handoff lock.
         const deadline = Date.now() + 3000;

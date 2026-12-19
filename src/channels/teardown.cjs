@@ -164,7 +164,12 @@ const REMOVE_EXPRESSION = `(() => {
     try { delete window[k]; } catch {}
     try { delete globalThis[k]; } catch {}
   }
-  delete window.__agPrismMetricsResolve;
+  const hub = window.__agPrismMetricsHub;
+  if (hub && (!window.__agPrismMetricsResolve || window.__agPrismMetricsResolve === hub.dispatch)) {
+    if (typeof hub.prev === 'function') window.__agPrismMetricsResolve = hub.prev;
+    else delete window.__agPrismMetricsResolve;
+  }
+  delete window.__agPrismMetricsHub;
   try { delete window.__agPrismMetricsBridge; delete globalThis.__agPrismMetricsBridge; } catch {}
   delete window.__agPrismRepoBridge;
   delete window.__agPrismRepoResolve;

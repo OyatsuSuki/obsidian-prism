@@ -301,6 +301,18 @@ function stagePluginInventory(entries, manifest) {
     sha256: computeBufferSha256(data), size: data.length });
 }
 
+function inventoryVersion(manifest, staged) {
+  if (manifest?.version) return manifest.version;
+  for (const rel of ['package.json', 'plugin.json']) {
+    if (!staged.has(rel)) continue;
+    try {
+      const version = JSON.parse(staged.get(rel).toString('utf8'))?.version;
+      if (typeof version === 'string' && version.trim()) return version;
+    } catch {}
+  }
+  return '0.0.0';
+}
+
 function validatePayload(staged, roots, manifest, protectedPaths) {
   const required = new Set(roots);
   for (const file of manifest?.files || []) {
@@ -440,7 +452,7 @@ function copyUpdatedRuntimeFromRepo(repoDir, pluginDir, syncFilesList, opts = nu
   stagedMap.delete(INSTALL_MANIFEST_FILENAME);
   const stagedEntries = [...stagedMap.entries()].map(([p, data]) => ({ path: p, scope: 'plugin', data }));
   const txManifest = buildInstallManifest({
-    version: repoManifest?.version || '0.0.0',
+    version: inventoryVersion(repoManifest, stagedMap),
     entries: stagedEntries,
     obsoletePaths: obsoleteList,
     extraProtectedPaths: repoManifest?.protectedUserPaths || [],
@@ -505,12 +517,13 @@ function removeManagedFilesKeepingUserAssets(targetDir, hostConfigDir) {
   if (Array.isArray(manifest?.files)) {
     for (const entry of manifest.files) if (entry?.scope !== 'install') managed.add(entry?.path);
   } else {
-    const { SYNC_ROOT_FILES } = require('../compiler/part-preprocess.cjs');
-    const { collectManagedSubdirFiles } = require('../utils/sync-manifest.cjs');
-    for (const rel of SYNC_ROOT_FILES) managed.add(rel);
-    for (const dir of DEFAULT_SYNC_SUBDIRS) {
-      for (const rel of collectManagedSubdirFiles(path.resolve(__dirname, '../..'), dir)) managed.add(rel);
-    }
+    // The runner may itself be inside the target. Dynamic sync lists would
+    // then treat every user addition as managed. Retire known entrypoints only.
+    for (const rel of [
+      'plugin.json', 'package.json', 'config.example.json', 'cdp.js', 'inject.js', 'remove.js',
+      'tools/install-plugin.cjs', 'workbench/app.js', 'src/frontend/style.css', 'src/frontend/ui-runtime.js',
+      'sidecars/daemon/main.mjs', 'sidecars/daemon/sidecar.json', 'src/daemon/uninstall-runner.mjs',
+    ]) managed.add(rel);
   }
   managed.add(INSTALL_MANIFEST_FILENAME);
   const parents = new Set();
@@ -611,7 +624,7 @@ function syncPluginDirWithManifest({
   stagedMap.delete(INSTALL_MANIFEST_FILENAME);
   const stagedEntries = [...stagedMap.entries()].map(([p, data]) => ({ path: p, scope: 'plugin', data }));
   const txManifest = buildInstallManifest({
-    version: srcManifest?.version || '0.0.0',
+    version: inventoryVersion(srcManifest, stagedMap),
     entries: stagedEntries,
     obsoletePaths: obsoleteList,
     extraProtectedPaths: srcManifest?.protectedUserPaths || [],

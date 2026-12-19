@@ -1605,8 +1605,8 @@ test('tools/install-plugin.cjs P1-5: waits for slow-exiting daemon flush before 
     };
 
     const slowDaemonScript = `
-      const fs = require('node:fs');
-      const [cachePath, markerPath, triggerPath, readyPath] = process.argv.slice(1);
+      import fs from 'node:fs';
+      const [cachePath, markerPath, triggerPath, readyPath] = process.argv.slice(2);
       let stopping = false;
       function gracefulStop() {
         if (stopping) return;
@@ -1621,7 +1621,10 @@ test('tools/install-plugin.cjs P1-5: waits for slow-exiting daemon flush before 
       setInterval(() => { if (fs.existsSync(triggerPath)) gracefulStop(); }, 10);
       fs.writeFileSync(readyPath, '1', 'utf8');
     `;
-    const child = spawn(process.execPath, ['-e', slowDaemonScript, usageCachePath, flushMarkerPath, triggerFilePath, readyMarkerPath], { stdio: 'ignore', windowsHide: true });
+    const daemonFile = path.join(targetDir, 'sidecars', 'daemon', 'main.mjs');
+    fs.mkdirSync(path.dirname(daemonFile), { recursive: true });
+    fs.writeFileSync(daemonFile, slowDaemonScript);
+    const child = spawn(process.execPath, [daemonFile, usageCachePath, flushMarkerPath, triggerFilePath, readyMarkerPath], { stdio: 'ignore', windowsHide: true });
     spawnedChildren.push(child);
     let childExited = false;
     child.once('exit', () => { childExited = true; });
@@ -1630,6 +1633,7 @@ test('tools/install-plugin.cjs P1-5: waits for slow-exiting daemon flush before 
     fs.writeFileSync(path.join(targetDir, '.daemon.pid'), JSON.stringify({ pid: child.pid, startedAt: Date.now() }), 'utf8');
     const signals = [];
     const daemonStopOpts = {
+      ...(process.platform === 'win32' ? { isExpectedDaemonProcess: pid => pid === child.pid } : {}),
       pollIntervalMs: 25, gracefulTimeoutMs: 800, killWaitMs: 200,
       kill: (p, sig) => {
         signals.push(sig);
@@ -1872,4 +1876,70 @@ test('keep-data fallback aborts before deleting managed files when the config ba
   assert.ok(!fs.existsSync(path.join(target, 'plugin.json')));
   assert.equal(fs.readFileSync(backup, 'utf8'), '{}');
   assert.equal(fs.readFileSync(path.join(target, 'personal.md'), 'utf8'), '{}');
+});
+
+test('interrupted restore retains checkpoint WAL requirements, recovers new IDs and reports CLI failures', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-restore-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const status of ['completed', 'in-progress', 'aborted']) {
+    const archiveDir = path.join(root, status, 'archive'), convDir = path.join(root, status, 'conversations');
+    const batch = path.join(archiveDir, 'batch-20260402');
+    const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', db = id + '.db', wal = db + '-wal';
+    const extra = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee.db';
+    fs.mkdirSync(batch, { recursive: true });
+    fs.writeFileSync(path.join(batch, 'manifest.json'), JSON.stringify({ schema: 1, status, items: [{ id, files: [db, wal] }] }));
+    fs.writeFileSync(path.join(batch, db), 'database');
+    fs.writeFileSync(path.join(batch, extra), 'since checkpoint');
+    for (const json of [false, true]) {
+      let exit, output;
+      const result = await arch.executeCli(['--restore', '--lang=en', ...(json ? ['--json'] : [])], {
+        convDir, archiveDir, isRunning: () => false, setExitCode: code => { exit = code; },
+        log: data => { output = data; }, error: data => { output = data; },
+      });
+      assert.equal(exit, 1);
+      assert.equal(result.error, 'Incomplete archive');
+      if (json) assert.equal(JSON.parse(output).error, result.error);
+      else assert.match(output, /FAILED.*Incomplete archive/);
+      assert.equal(fs.existsSync(path.join(convDir, db)), false);
+      assert.equal(fs.readFileSync(path.join(convDir, extra), 'utf8'), 'since checkpoint');
+    }
+    fs.writeFileSync(path.join(batch, wal), '');
+    assert.equal(arch.restoreArchiveBatch({ convDir, archiveDir, checkRunning: () => false }).restoredCount, 1);
+  }
+});
+
+test('brain EXDEV quarantines before copying and retains late writes, changed bytes and failed copies', async t => {
+  const { safeMoveBrainDirSync } = await import('../sidecars/daemon/brain-archive.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-exdev-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const kind of ['recreated', 'added', 'changed', 'corrupt', 'failed', 'published']) {
+    const dir = path.join(root, kind), src = path.join(dir, 'src'), dst = path.join(dir, 'dst');
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(path.join(src, 'note'), 'abcd');
+    let quarantine;
+    const fsImpl = { ...fs, renameSync(a, b) {
+      if (a === src && b === dst) throw Object.assign(new Error(), { code: 'EXDEV' });
+      if (a === src) quarantine = b;
+      fs.renameSync(a, b);
+      if (kind === 'published' && b === dst) fs.writeFileSync(path.join(dst, 'note'), 'dcba');
+    }, copyFileSync(a, b, flags) {
+      assert.equal(fs.existsSync(src), false);
+      assert.equal(path.dirname(a), quarantine);
+      fs.copyFileSync(a, b, flags);
+      if (kind === 'recreated') {
+        fs.mkdirSync(src);
+        fs.writeFileSync(path.join(src, 'late'), 'new');
+      }
+      if (kind === 'added') fs.writeFileSync(path.join(quarantine, 'late'), 'new');
+      if (kind === 'changed') fs.writeFileSync(a, 'dcba');
+      if (kind === 'corrupt') fs.writeFileSync(b, 'dcba');
+      if (kind === 'failed') throw new Error('disk full');
+    } };
+    assert.throws(() => safeMoveBrainDirSync(src, dst, { fsImpl }), /brain quarantine/);
+    assert.equal(fs.existsSync(dst), kind === 'published');
+    assert.equal(fs.readFileSync(path.join(quarantine, 'note'), 'utf8'), kind === 'changed' ? 'dcba' : 'abcd');
+    if (kind === 'added' || kind === 'recreated') {
+      assert.equal(fs.readFileSync(path.join(kind === 'added' ? quarantine : src, 'late'), 'utf8'), 'new');
+    }
+  }
 });

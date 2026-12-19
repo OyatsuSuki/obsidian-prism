@@ -1209,8 +1209,25 @@ export async function listArchiveBatchesAsync(archiveDir = getDefaultArchiveDir(
   return batches;
 }
 
-function preflightRestore(item, batchDir, convDir, brainDir) {
-  const { id, files } = item;
+function restoreItemsForBatch(batchDir) {
+  const manifestPath = path.join(batchDir, 'manifest.json');
+  let recorded = [];
+  try {
+    if (assertPathChainNoSymlinks(manifestPath, 'batch manifest')?.isFile()) {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      if (Array.isArray(manifest?.items)) recorded = manifest.items;
+    }
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+  }
+  // Checkpoints remain authoritative after interruption. Only IDs moved
+  // since the last checkpoint may infer their companions from disk.
+  const known = new Set(recorded.map(item => String(item?.id).toLowerCase()));
+  const extra = scanBatchDirForFallbackItems(batchDir).items.filter(item => !known.has(item.id));
+  return [...recorded, ...extra];
+}
+
+function sqliteGroup({ id, files } = {}) {
   if (typeof id !== 'string' || !GUID_RE.test(id) || !Array.isArray(files)) throw new Error('Invalid archive item');
   const names = new Map();
   for (const name of files) {
@@ -1220,18 +1237,26 @@ function preflightRestore(item, batchDir, convDir, brainDir) {
     names.set(suffix, name);
   }
   if (!names.has('db')) throw new Error('Missing primary database');
-  const sources = [], destinations = [];
-  const required = [];
-  for (const suffix of ['db', 'wal', 'shm']) {
-    const name = names.get(suffix) || id + '.db-' + suffix;
-    // SQLite can regenerate SHM from the database and WAL.
-    if (names.has(suffix) && suffix !== 'shm') required.push(name);
-    for (const [dir, found] of [[batchDir, sources], [convDir, destinations]]) {
-      const st = statCheckedFileSync(path.join(dir, name), 'SQLite file', true);
-      if (st && !st.isFile()) throw new Error('Invalid SQLite file');
-      if (st) found.push(name);
-    }
-  }
+  const required = [names.get('db')];
+  if (names.has('wal')) required.push(names.get('wal'));
+  // SHM can be regenerated, but move any surviving companions together.
+  const candidates = [names.get('db'), names.get('wal') || id + '.db-wal', names.get('shm') || id + '.db-shm'];
+  return { required, candidates };
+}
+
+function existingSqliteFiles(dir, candidates) {
+  return candidates.filter(name => {
+    const st = statCheckedFileSync(path.join(dir, name), 'SQLite file', true);
+    if (st && !st.isFile()) throw new Error('Invalid SQLite file');
+    return Boolean(st);
+  });
+}
+
+function preflightRestore(item, batchDir, convDir, brainDir) {
+  const { required, candidates } = sqliteGroup(item);
+  const { id } = item;
+  const sources = existingSqliteFiles(batchDir, candidates);
+  const destinations = existingSqliteFiles(convDir, candidates);
   const src = brainDir && assertPathChainNoSymlinks(path.join(batchDir, 'brain', id.toLowerCase()), 'archived brain');
   const dst = brainDir && assertPathChainNoSymlinks(path.join(brainDir, id.toLowerCase()), 'restored brain');
   if ((src && !src.isDirectory()) || (dst && !dst.isDirectory())) throw new Error('Invalid brain directory');
@@ -1286,22 +1311,7 @@ export function restoreArchiveBatch({
     if (!chosen) {
       return { ok: false, code: 'BATCH_NOT_FOUND', error: sMsg('batchNotFound', msgLang, { batchName }) };
     }
-    const manifestPath = path.join(chosen.batchDir, 'manifest.json');
-    let restoreItems = [];
-    try {
-      const mStat = assertPathChainNoSymlinks(manifestPath, 'batch manifest');
-      if (mStat && mStat.isFile()) {
-        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        if (manifest && Array.isArray(manifest.items) && manifest.items.length > 0 && manifest.status === 'completed') {
-          restoreItems = manifest.items;
-        }
-      }
-    } catch {}
-    // For missing/corrupt/in-progress manifests, synthesize directly from live files inside batchDir
-    if (restoreItems.length === 0) {
-      restoreItems = scanBatchDirForFallbackItems(chosen.batchDir).items;
-    }
-
+    const restoreItems = restoreItemsForBatch(chosen.batchDir);
     const restored = [];
     const skipped = [];
     const failed = [];
@@ -1315,7 +1325,7 @@ export function restoreArchiveBatch({
 
     for (const item of restoreItems) {
       if (isRunningInLoop()) {
-        failed.push({ id: item.id, error: 'LANGUAGE_SERVER_STARTED_MID_RESTORE' });
+        failed.push({ id: item?.id, error: 'LANGUAGE_SERVER_STARTED_MID_RESTORE' });
         break;
       }
       const doneFiles = [];
@@ -1349,6 +1359,7 @@ export function restoreArchiveBatch({
 
     return {
       ok: failed.length === 0 && partialSplits.length === 0,
+      ...(failed.length ? { error: failed[0].error } : {}),
       batchName: chosen.batchName,
       restoredCount: restored.length,
       restoredBrainCount,
@@ -2039,8 +2050,9 @@ export async function executeCli(argv = process.argv.slice(2), deps = {}) {
     }
     const res = restoreArchiveBatch({ convDir, archiveDir, batchName: safeBatch, checkRunning, lang: cliLang });
     if (opts.json) logOut(JSON.stringify(res, null, 2));
-    else if (!res.ok) { logErr(`${msg('cliTagFailed')} ${res.error}`); setExitCode(1); }
+    else if (!res.ok) logErr(`${msg('cliTagFailed')} ${res.error}`);
     else logOut(msg('cliRestoreDone', { batchName: res.batchName, restored: res.restoredCount, skipped: res.skippedCount }));
+    if (!res.ok) setExitCode(1);
     return res;
   }
   return null;

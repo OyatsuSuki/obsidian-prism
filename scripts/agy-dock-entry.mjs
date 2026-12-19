@@ -212,6 +212,13 @@ function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
+    // A synchronous Dock controller cannot reap its child until --stop
+    // returns. Linux keeps that exited child visible to kill(pid, 0).
+    if (process.platform === 'linux') {
+      try {
+        if (/^State:\s+Z\b/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))) return false;
+      } catch {}
+    }
     return true;
   } catch (err) {
     return Boolean(err && err.code === 'EPERM');
@@ -269,18 +276,19 @@ function probeCdpPort(port, timeoutMs = 600) {
   });
 }
 
-async function stopPidGracefully(pid, maxWaitMs = 2500) {
+async function stopPidGracefully({ pid, token }, maxWaitMs, canSignal) {
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
   if (!isPidAlive(pid)) return true;
 
   // 先写入跨平台优雅停机标记文件，让 Windows/POSIX 子进程均能走 daemon.stop(false) + exit(0)
-  writeJsonAtomicSafe(STOP_SIGNAL_FILE, { pid, requestedAt: Date.now() });
+  writeJsonAtomicSafe(STOP_SIGNAL_FILE, { pid, token, requestedAt: Date.now() });
   const softDeadline = Date.now() + Math.min(1600, maxWaitMs);
   while (Date.now() < softDeadline) {
     if (!isPidAlive(pid)) return true;
     await sleep(80);
   }
 
+  if (!canSignal()) return !isPidAlive(pid);
   try {
     process.kill(pid, 'SIGTERM');
   } catch {
@@ -294,21 +302,31 @@ async function stopPidGracefully(pid, maxWaitMs = 2500) {
   return !isPidAlive(pid);
 }
 
-function readTrackedPids() {
-  const pids = new Set();
-  const state = readJsonSafe(STATE_FILE);
-  if (state && Number.isInteger(state.pid) && state.pid > 0) pids.add(state.pid);
-  const daemonLock = readJsonSafe(DAEMON_PID_FILE);
-  if (daemonLock && Number.isInteger(daemonLock.pid) && daemonLock.pid > 0) pids.add(daemonLock.pid);
-  try {
-    const st = fs.lstatSync(DAEMON_PID_FILE);
-    if (!st.isSymbolicLink() && st.isFile()) {
-      const raw = fs.readFileSync(DAEMON_PID_FILE, 'utf8').trim();
-      const plain = Number.parseInt(raw, 10);
-      if (Number.isInteger(plain) && plain > 0) pids.add(plain);
-    }
-  } catch {}
-  return { pids: [...pids], state };
+function dockPidFiles() {
+  // The Dock package places this entrypoint at its root.
+  return require(path.join(__dirname, 'src', 'utils', 'pid-file.cjs'));
+}
+
+async function stopDockOwner(cdp, state, maxWaitMs) {
+  const { stopPidOwner, readPidRecord } = dockPidFiles();
+  const verified = pid => cdp.isExpectedDaemonProcess(pid, DAEMON_PID_FILE);
+  await stopPidOwner(DAEMON_PID_FILE, {
+    alive: isPidAlive,
+    // Windows tasklist does not provide argv. A matching managed owner may
+    // respond to the cooperative stop file, but must never be signalled blindly.
+    expected: pid => verified(pid) || (state?.managedBy === 'agy-dock' && state.pid === pid &&
+      !!state.token && state.token === readPidRecord(DAEMON_PID_FILE)?.token),
+    terminate: async pid => {
+      const owner = readPidRecord(DAEMON_PID_FILE);
+      if (owner?.pid !== pid) return { signaled: false, exited: false };
+      const exited = await stopPidGracefully(owner, maxWaitMs, () =>
+        readPidRecord(DAEMON_PID_FILE)?.raw === owner.raw && verified(pid));
+      return { signaled: exited, exited };
+    },
+  });
+  if (readPidRecord(DAEMON_PID_FILE)) throw new Error('Dock daemon owner changed or could not be verified');
+  removeFileSafe(STOP_SIGNAL_FILE);
+  removeFileSafe(STATE_FILE);
 }
 
 async function cleanupPageDom(cdp, fallbackPort) {
@@ -348,21 +366,20 @@ async function cleanupPageDom(cdp, fallbackPort) {
   }
 }
 
-async function runStop(cdp) {
-  const { pids, state } = readTrackedPids();
-  for (const pid of pids) {
-    await stopPidGracefully(pid, 2500);
-  }
+export async function runStop(cdp) {
+  const state = readJsonSafe(STATE_FILE);
+  await stopDockOwner(cdp, state, 2500);
   await cleanupPageDom(cdp, state?.port || null);
-  removeFileSafe(STOP_SIGNAL_FILE);
-  removeFileSafe(STATE_FILE);
-  removeFileSafe(DAEMON_PID_FILE);
+  if (dockPidFiles().readPidRecord(DAEMON_PID_FILE)) {
+    console.log('[obsidian-prism] replacement owner active');
+    return;
+  }
   console.log('[obsidian-prism] stopped cleanly');
 }
 
 async function runDaemon(cdp, cliPort) {
-  const { pids, state } = readTrackedPids();
-  const activePids = pids.filter((pid) => pid !== process.pid && isPidAlive(pid));
+  const state = readJsonSafe(STATE_FILE);
+  const owner = dockPidFiles().readPidRecord(DAEMON_PID_FILE);
 
   let discoveredPort = null;
   if (process.env.PRISM_TEST_NO_REAL_CDP !== '1') {
@@ -385,15 +402,13 @@ async function runDaemon(cdp, cliPort) {
   const targetPortMeta = overridePort || discoveredPort || cliPort || null;
 
   // 幂等单例保护：若已有同目录守护在跑且端口一致，直接退出 0
-  if (activePids.length > 0) {
+  if (owner && isPidAlive(owner.pid)) {
     const prevOverride = state?.overridePort ?? null;
-    if (prevOverride === overridePort) {
-      console.log(`[obsidian-prism] already running (PID ${activePids[0]})`);
+    if (prevOverride === overridePort && state?.pid === owner.pid && state.token === owner.token && owner.token) {
+      console.log(`[obsidian-prism] already running (PID ${owner.pid})`);
       return;
     }
-    for (const pid of activePids) {
-      await stopPidGracefully(pid, 1800);
-    }
+    await stopDockOwner(cdp, state, 1800);
   }
 
   removeFileSafe(STOP_SIGNAL_FILE);
@@ -413,15 +428,16 @@ async function runDaemon(cdp, cliPort) {
   });
   configureManagedDaemon(daemon, currentVersion);
 
+  daemon.start({ claimPid: true, watchFiles: false });
   writeJsonAtomicSafe(STATE_FILE, {
     pid: process.pid,
+    token: daemon.pidLock.ownerToken,
     port: targetPortMeta,
     overridePort,
     managedBy: 'agy-dock',
     startedAt: new Date().toISOString(),
   });
 
-  daemon.start({ claimPid: true, watchFiles: false });
   console.log(
     `[obsidian-prism] daemon started (PID ${process.pid}, mode=${overridePort ? `port:${overridePort}` : 'auto-discover'}, managed=agy-dock)`
   );
@@ -438,15 +454,15 @@ async function runDaemon(cdp, cliPort) {
     try {
       await daemon.stop(false, { skipAutoArchive: true });
     } catch {}
-    removeFileSafe(STOP_SIGNAL_FILE);
-    removeFileSafe(STATE_FILE);
+    if (readJsonSafe(STOP_SIGNAL_FILE)?.pid === process.pid) removeFileSafe(STOP_SIGNAL_FILE);
+    if (readJsonSafe(STATE_FILE)?.token === daemon.pidLock.ownerToken) removeFileSafe(STATE_FILE);
     process.exit(0);
   };
 
   stopPollTimer = setInterval(() => {
     if (stopping) return;
     const req = readJsonSafe(STOP_SIGNAL_FILE);
-    if (req && req.pid === process.pid) {
+    if (req && req.pid === process.pid && (!req.token || req.token === daemon.pidLock.ownerToken)) {
       void shutdown();
     }
   }, 120);

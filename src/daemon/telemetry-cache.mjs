@@ -90,6 +90,8 @@ export function releaseIdleTelemetry(tel, force = false) {
   tel._lazyLsClient = null;
   tel._backendSummariesCache = null;
   tel._backendSummariesAt = 0;
+  tel._scopedSummariesCache?.clear();
+  tel._scopedSummariesInFlight?.clear();
   tel._scopedTrajCache?.clear?.();
   tel._scopedTrajInFlight?.clear?.();
   flushUsageDiskCache(tel);
@@ -174,6 +176,7 @@ export function disposeEntryMetrics(tel, entry) {
   const slot = tel._entryStores.get(entry);
   if (!slot) return;
   tel._entryStores.delete(entry);
+  slot.client?.resetTrajectories();
   return slot.storePromise.then(store => {
     store.history.clear();
     store.dispose();
@@ -198,6 +201,7 @@ export async function ensureMetricsCollector(tel, entry = null) {
       const storePromise = import('../../vendor/pulse-dashboard/sidecars/panel/store.mjs').then(({ MetricsStore }) => {
         if (!owns()) throw new Error('renderer_document_replaced');
         const client = tel.createScopedRendererClient(entry, scopeKey, { strictEntry: true, metricsStore: true });
+        slot.client = client;
         return new MetricsStore(client, {
           owns, quotaScopeKey: scopeKey === 'local' ? 'unverified' : scopeKey,
           background: null, transcripts: null,
@@ -245,6 +249,7 @@ export async function ensureMetricsCollector(tel, entry = null) {
       quotaRefresh: Boolean(input?.quotaRefresh),
       selectLatest: input?.selectLatest === false ? false : true,
       includeConversations: input?.includeConversations !== false,
+      includeQuota: input?.includeQuota !== false,
     };
     const base = !isolated && entry
       ? await RPC_ROUTE_STORAGE.run({ owner: tel, preferredEntry: entry, scopeKey: 'local' }, () => store.snapshot(snapParams))

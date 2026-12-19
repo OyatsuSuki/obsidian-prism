@@ -4157,3 +4157,45 @@ test('Ch1 shared decoder restores protected CSS and pool exactly and keeps the s
   assert.equal(packSharedPair(css + '\x01', pool, literals, Infinity), null);
   assert.equal(cdp.buildInjectExpression().split('const __agDecode=').length, 2);
 });
+
+test('Omni RPC sequence survives teardown and shares the window counter with the fallback', async () => {
+  const document = {
+    title: 'Antigravity', readyState: 'complete',
+    documentElement: { getAttribute: () => null, setAttribute() {}, hasAttribute: () => true, removeAttribute() {} },
+    body: { classList: { contains: c => c === 'monaco-workbench' } },
+    getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+  };
+  const sent = [], location = { href: 'vscode-file://vscode-app/workbench.html' };
+  const window = { document, location, [cdp.OMNI_BINDING]: raw => sent.push(JSON.parse(raw)) };
+  window.window = window;
+  const context = vm.createContext({ window, document, location, globalThis: window, setTimeout, clearTimeout });
+  const mount = () => vm.runInContext(cdp.buildOmniClientExpression(null, ''), context);
+  assert.equal(mount().ok, true);
+  const old = window.__agPrismOmniBridge.resolvePath('old');
+  vm.runInContext(cdp.REMOVE_EXPRESSION, context);
+  assert.equal((await old).disposed, true);
+  assert.equal(window.__agPrismOmniSeq, sent[0].id);
+  const fallback = ++window.__agPrismOmniSeq;
+  assert.equal(mount().ok, true);
+  const next = window.__agPrismOmniBridge.resolvePath('new');
+  assert.equal(sent[1].id, fallback + 1);
+  window.__agPrismOmniResolve(sent[0].id, '/old');
+  window.__agPrismOmniResolve(sent[1].id, '/new');
+  assert.equal(await next, '/new');
+});
+
+test('full teardown releases the metrics hub and preserves the active external resolver', () => {
+  const document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
+  const window = { document };
+  const teardown = () => vm.runInNewContext(cdp.REMOVE_EXPRESSION, { window, document, globalThis: window });
+  const a = () => 'A', b = () => 'B', dispatch = () => 'hub';
+  for (const [prev, current, expected] of [[a, dispatch, a], [b, dispatch, b], [a, b, b], [null, dispatch, undefined]]) {
+    window.__agPrismMetricsHub = { prev, dispatch, map: new Map() };
+    window.__agPrismMetricsResolve = current;
+    teardown();
+    assert.equal(window.__agPrismMetricsHub, undefined);
+    assert.equal(window.__agPrismMetricsResolve, expected);
+    teardown();
+    assert.equal(window.__agPrismMetricsResolve, expected);
+  }
+});

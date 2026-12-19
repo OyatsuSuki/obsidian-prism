@@ -85,7 +85,8 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
     if (!window.__agPrismOmniBridge || !window.__agPrismOmniBridge.__prismBridgeReady) {
       try { window.__agPrismOmniBridge?.dispose?.(); } catch {}
       const pending = new Map();
-      let seq = 0;
+      const w = window;
+      w.__agPrismOmniSeq = w.__agPrismOmniSeq || 0;
       const sendOmniRpc = (reqObj, timeoutMs = 15000) => {
         const payload = reqObj && typeof reqObj === 'object' ? { ...reqObj } : { action: String(reqObj || 'getServerInfo') };
         const act = payload.action || 'getServerInfo';
@@ -100,14 +101,14 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
             resolve({ ok: false, busy: true, action: act });
             return;
           }
-          const id = ++seq;
+          const id = ++w.__agPrismOmniSeq;
           const timer = setTimeout(() => {
             pending.delete(id);
             resolve({ ok: false, timeout: true, action: act });
           }, timeoutMs);
           pending.set(id, { resolve, timer });
           try {
-            window.${OMNI_BINDING}(JSON.stringify({ id, ...payload, action: act, input: payload }));
+            window.${OMNI_BINDING}(JSON.stringify({ ...payload, id, action: act, input: payload }));
           } catch (err) {
             clearTimeout(timer);
             pending.delete(id);

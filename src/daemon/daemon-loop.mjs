@@ -269,6 +269,7 @@ export class DaemonLoop {
 
   _startPortFileWatchers() {
     this._stopPortFileWatchers();
+    const generation = this._generation;
     const explicitPortFile = this._getPortFile();
     const overridePort = this._getOverridePort();
     if (overridePort && !explicitPortFile) return;
@@ -346,7 +347,7 @@ export class DaemonLoop {
         reg.hostFsmState = HOST_FSM_STATES.IDLE;
         rg._noPortSinceMs = 0;
         rg._hasActiveCdpPort = false;
-        if (reg.sessions.size > 0 || reg.browserSession) {
+        if (reg.sessions.size > 0 || reg.browserSession || reg._browserDiscoveryPending) {
           await this._detachAll(true);
         }
         return { attached: 0, disabled: true };
@@ -594,7 +595,7 @@ export class DaemonLoop {
       } catch {}
       try {
         this.fsw = fs.watch(watchTargetDir, devWatch ? { recursive: true } : { persistent: false }, (_, filename) => {
-          if (!this.running) return;
+          if (!this.running || generation !== this._generation) return;
           const base = filename ? path.basename(String(filename)) : '';
           if (!devWatch) {
             if (base && base.toLowerCase() !== configBaseName.toLowerCase()) return;

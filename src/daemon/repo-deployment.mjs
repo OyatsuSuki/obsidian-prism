@@ -22,12 +22,15 @@ export function markDeployment(upd, repo, deployed, pending) {
   upd._deployment = state;
 }
 
-export async function applyWindows(upd) {
+export async function applyWindows(upd, repo, deployed) {
   const live = [...upd.getSessions().values()].filter(item => item && !item.session.closed);
   const results = await Promise.allSettled(live.map(async item => upd.invokeApplyToEntry(item)));
-  const failed = results.filter(r => r.status === 'rejected' || r.value === false ||
+  const failed = results.filter(r => r.status === 'rejected' || r.value === false || r.value === null ||
     r.value?.ok === false || r.value?.status === 'error');
-  if (failed.length) throw new Error('Failed to apply update to ' + failed.length + ' window(s): ' +
-    (failed[0].reason?.message || failed[0].value?.error || 'injection failed'));
+  if (failed.length) {
+    if (!upd._deployment?.pending) markDeployment(upd, repo, deployed, true);
+    const errors = failed.map(r => r.reason?.message || r.value?.error || 'injection failed');
+    throw new Error('Failed to apply update to ' + failed.length + ' window(s): ' + errors.join(' | '));
+  }
   return live.length > 0;
 }

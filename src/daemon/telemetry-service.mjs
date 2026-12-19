@@ -12,6 +12,7 @@ import {
   sanitizeUsageRecord,
   hasRealUsageRecord,
   createScopedRendererClient,
+  rendererCacheOwner,
 } from './telemetry-scope.mjs';
 import { getUsageDiskCacheScope, putUsageDiskCache } from './telemetry-cache.mjs';
 
@@ -156,7 +157,8 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
   const now = Date.now();
   const entry = ctx?.entry || null;
   let scopeKey = resolveUsageScopeKey({ explicitScopeKey: ctx?.scopeKey, entry });
-  const makeBucketKey = (sc) => (entry?.pageId ? `${sc}::${entry.pageId}` : sc);
+  const owner = rendererCacheOwner(tel, entry);
+  const makeBucketKey = (sc) => owner + sc;
   const initialBucketKey = makeBucketKey(scopeKey);
   if (!force && tel._backendSummariesCache instanceof Map) {
     const hit = tel._backendSummariesCache.get(initialBucketKey);
@@ -451,6 +453,7 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
       list.sort((a, b) => (b.lastModifiedSec || 0) - (a.lastModifiedSec || 0));
     }
 
+    if (owner !== rendererCacheOwner(tel, entry)) return { list: [], byId: new Map(), scopeKey };
     const pack = { list, byId, scopeKey };
     if (!(tel._backendSummariesCache instanceof Map)) {
       tel._backendSummariesCache = new Map();

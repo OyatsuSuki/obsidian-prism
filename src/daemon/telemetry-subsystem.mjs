@@ -193,6 +193,8 @@ export class TelemetrySubsystem {
     this._lazyLsClient = null;
     this._backendSummariesCache = null;
     this._backendSummariesAt = 0;
+    this._scopedSummariesCache?.clear();
+    this._scopedSummariesInFlight?.clear();
     this._scopedTrajCache?.clear?.();
     this._scopedTrajInFlight?.clear?.();
     await this.waitPendingUsageFlush();

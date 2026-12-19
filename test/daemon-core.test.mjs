@@ -4508,3 +4508,166 @@ test('persistent channel hashes round-trip through the renderer with no healthy 
     assert.equal(entry.healthyStreak, pass);
   }
 });
+
+test('remote collector honors includeQuota and a quota-only account change drops previous conversation data', async t => {
+  const tel = new TelemetrySubsystem();
+  t.after(() => tel.disposeAll());
+  let account = 'A';
+  const calls = [];
+  const entry = { pageId: 'main', detectedScopeKey: 'ssh:home', sidebarDocument: 1, session: {
+    async evaluate(expr) {
+      const method = /"method":"(\w+)"/.exec(expr)[1];
+      calls.push(method);
+      if (method === 'GetUserStatus') return { ok: true, data: { userStatus: { email: account + '@example.org' } } };
+      if (method === 'RetrieveUserQuotaSummary') return { ok: true, data: { buckets: [{ bucketId: 'g-5h', remainingFraction: 0.25 }] } };
+      if (method === 'GetAllCascadeTrajectories') return { ok: true, data: { trajectorySummaries: { [CID_1]: { summary: 'private ' + account } } } };
+      return { ok: true, data: { unchanged: true, numTotalSteps: account === 'A' ? 3 : 4 } };
+    },
+  } };
+  const collect = await tel.ensureMetricsCollector(entry);
+  const cold = await collect({ includeQuota: false });
+  assert.equal(cold.conversations[0].title, 'private A');
+  assert.ok(!calls.includes('GetUserStatus') && !calls.includes('RetrieveUserQuotaSummary'));
+  const a = await collect({ force: true });
+  assert.equal(a.conversations[0].title, 'private A');
+  assert.equal(calls.filter(c => c === 'GetUserStatus').length, 1);
+  account = 'B';
+  const b = await collect({ force: true, selectLatest: false });
+  assert.notEqual(b.quotaContext, a.quotaContext);
+  assert.deepEqual(b.conversations, []);
+  assert.equal((await collect({})).conversations[0].title, 'private B');
+  assert.equal(calls.filter(c => c === 'GetAllCascadeTrajectories').length, 3);
+  assert.equal(calls.filter(c => c === 'RetrieveUserQuotaSummary').length, 2);
+});
+
+test('renderer summary and trajectory requests cannot cross account, reset or document generations', async t => {
+  const tel = new TelemetrySubsystem();
+  t.after(() => tel.disposeAll());
+  const pending = [];
+  const entry = { pageId: 'main', detectedScopeKey: 'ssh:home', sidebarDocument: 1, quotaAccountHash: 'A',
+    session: { evaluate: () => new Promise(resolve => pending.push(resolve)) } };
+  const client = tel.createScopedRendererClient(entry, 'ssh:home', { strictEntry: true });
+  const read = () => [client.call('GetAllCascadeTrajectories'), client.trajectory(CID_1)];
+  const reply = (summary, numTotalSteps) => {
+    pending.shift()({ ok: true, data: { trajectorySummaries: { [CID_1]: { summary } } } });
+    pending.shift()({ ok: true, data: { unchanged: true, numTotalSteps } });
+  };
+  for (const change of [() => { entry.quotaAccountHash = 'B'; }, () => client.resetTrajectories('ssh:home'),
+    () => { entry.sidebarDocument++; }]) {
+    client.resetTrajectories();
+    const old = read().map(p => assert.rejects(p, /renderer_(context|document)_replaced/));
+    change();
+    const fresh = read();
+    assert.equal(pending.length, 4);
+    reply('private', 1);
+    await Promise.all(old);
+    reply('current', 2);
+    const current = await Promise.all(fresh);
+    assert.equal(current[0].trajectorySummaries[CID_1].summary, 'current');
+    assert.equal(current[1].numTotalSteps, 2);
+    client.resetTrajectories('ssh:elsewhere');
+    const cached = read();
+    assert.equal(pending.length, 0);
+    assert.deepEqual(await Promise.all(cached), current);
+  }
+  const staleStatus = assert.rejects(client.call('GetUserStatus'), /renderer_context_replaced/);
+  client.resetTrajectories();
+  const latest = [client.call('GetUserStatus'), client.call('GetUserStatus')];
+  assert.equal(pending.length, 2);
+  pending.pop()({ ok: true, data: { userStatus: { email: 'current@example.com' } } });
+  for (const value of await Promise.all(latest)) assert.equal(value.userStatus.email, 'current@example.com');
+  const currentHash = entry.quotaAccountHash;
+  pending.shift()({ ok: true, data: { userStatus: { email: 'old@example.com' } } });
+  await staleStatus;
+  assert.equal(entry.quotaAccountHash, currentHash);
+});
+
+test('DevToolsActivePort watcher wakes only its registering generation', t => {
+  const dir = makeTempDir('prism-watch-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const portFile = path.join(dir, 'DevToolsActivePort');
+  fs.writeFileSync(portFile, '1234\n/devtools/browser/example\n');
+  let watcher, wakes = 0;
+  t.mock.method(fs, 'watch', (_dir, _opts, cb) => { watcher = cb; return { close() {} }; });
+  const loop = new DaemonLoop({ getPortFile: () => portFile, invokeScheduleImmediateTick: () => wakes++ });
+  loop.running = true;
+  loop._startPortFileWatchers();
+  watcher('change', 'other');
+  watcher('change', 'DevToolsActivePort');
+  assert.equal(wakes, 1);
+  loop._generation++;
+  watcher('change', 'DevToolsActivePort');
+  assert.equal(wakes, 1);
+  loop._stopPortFileWatchers();
+});
+
+test('browser discovery coalesces by port and generation and retires late sessions', async () => {
+  const pending = [], closed = [];
+  const reg = new SessionRegistry({ isRunning: () => true, getCdp: () => ({
+    getBrowserWsUrl: async port => 'ws://localhost:' + port,
+    CdpSession: { connect: ws => new Promise(resolve => pending.push(() => resolve({
+      ws, on() {}, async send() {}, close() { closed.push(ws); this.closed = true; },
+    }))) },
+  }) });
+  const pair = [reg.ensureBrowserDiscovery(1), reg.ensureBrowserDiscovery(1)];
+  await Promise.resolve();
+  assert.equal(pending.length, 1);
+  pending.shift()();
+  await Promise.all(pair);
+  assert.equal(reg.browserPort, 1);
+  await reg.detachAll();
+  assert.deepEqual(closed, ['ws://localhost:1']);
+  const old = reg.ensureBrowserDiscovery(2);
+  await Promise.resolve();
+  const newer = reg.ensureBrowserDiscovery(3);
+  await Promise.resolve();
+  pending.pop()();
+  await newer;
+  pending.shift()();
+  await old;
+  assert.equal(reg.browserPort, 3);
+  const late = reg.ensureBrowserDiscovery(4);
+  await Promise.resolve();
+  await reg.detachAll();
+  const current = reg.ensureBrowserDiscovery(4);
+  await Promise.resolve();
+  assert.equal(pending.length, 2);
+  pending.shift()();
+  await late;
+  assert.equal(reg.browserSession, null);
+  pending.shift()();
+  await current;
+  assert.equal(reg.browserPort, 4);
+  await reg.detachAll();
+  assert.deepEqual(closed.map(ws => ws.at(-1)), ['1', '2', '3', '4', '4']);
+});
+
+test('PID ownership retires only proven kernel PID reuse, without signalling a live process', async t => {
+  const { PidLockManager } = await import('../src/daemon/pid-lock.mjs');
+  const dir = makeTempDir('prism-pid-reuse-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pidFile = path.join(dir, '.daemon.pid');
+  const pid = process.pid + 9000;
+  const record = JSON.stringify({ pid, startedAt: 100000, token: 'old' });
+  fs.writeFileSync(pidFile, record);
+  const signals = [];
+  t.mock.method(process, 'kill', (n, sig) => {
+    if (sig !== 0) signals.push([n, sig]);
+    return true;
+  });
+  let start = 0;
+  const manager = new PidLockManager({ pidFile, ownerToken: 'next', getCdp: () => ({
+    ...cdp, inspectProcessSync: () => ({ imageName: 'node', commandLine: 'node unrelated-build.js', processStartMs: start }),
+  }) });
+  for (start of [0, 98000, 104999]) {
+    assert.equal(manager.claimOwnership(), false);
+    assert.equal(fs.readFileSync(pidFile, 'utf8'), record);
+  }
+  start = 106000;
+  assert.equal(manager.claimOwnership(), true);
+  assert.equal(manager.claimOwnership(), true);
+  assert.equal(manager.isCurrentOwner(), true);
+  assert.deepEqual(signals, []);
+  manager.releaseOwnership();
+  assert.equal(fs.existsSync(pidFile), false);
+});
