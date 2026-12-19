@@ -1179,23 +1179,24 @@ void main() {
     const propsTexInfo = createPixelTex(procProps.buf.w, procProps.buf.h, procProps.buf.data, false);
     let activeRects = procProps.rects;
     let atlasLoadedFlags = { wall: false, floor: false, props: false };
-    let atlasBoundRef = null;
-    const pendingImages = [];
+    let atlasBoundRef = null, atlasGen = 0;
+    const pendingImages = new Set();
 
     // 无缝热插拔外部美术图集（globalThis.__agOctopathTavernAtlas）
     const tryBindExternalAtlas = () => {
       const ext = (root && root.__agOctopathTavernAtlas) || (win && win.__agOctopathTavernAtlas) || null;
       if (!ext || ext === atlasBoundRef || typeof Image !== 'function') return;
       atlasBoundRef = ext;
+      const gen = ++atlasGen;
       const loadInto = (url, targetInfo, wrapRepeat, onReady) => {
         if (!url || typeof url !== 'string' || !targetInfo) return;
         const img = new Image();
         img.decoding = 'async';
-        pendingImages.push(img);
+        pendingImages.add(img);
+        img.onerror = () => pendingImages.delete(img);
         img.onload = () => {
-          if (disposed || contextLost) return;
-          const iw = img.naturalWidth || img.width || targetInfo.w;
-          const ih = img.naturalHeight || img.height || targetInfo.h;
+          if (!pendingImages.delete(img) || gen !== atlasGen || disposed || contextLost) return;
+          const iw = img.naturalWidth || img.width || targetInfo.w, ih = img.naturalHeight || img.height || targetInfo.h;
           if (!iw || !ih) return;
           try {
             gl.bindTexture(gl.TEXTURE_2D, targetInfo.tex);
@@ -1206,8 +1207,7 @@ void main() {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-            targetInfo.w = iw;
-            targetInfo.h = ih;
+            targetInfo.w = iw; targetInfo.h = ih;
             if (onReady) onReady(iw, ih);
             if (opts && typeof opts.onAtlasReady === 'function') opts.onAtlasReady();
           } catch {}
@@ -1867,7 +1867,7 @@ void main() {
       for (const img of pendingImages) {
         try { img.onload = null; img.onerror = null; } catch {}
       }
-      pendingImages.length = 0;
+      pendingImages.clear();
       cleanupAll();
       if (spriteCanvas) {
         spriteCanvas.width = 0;
@@ -1892,7 +1892,7 @@ void main() {
         width: fbW,
         height: fbH,
         drawFrames,
-        atlasLoaded: { ...atlasLoadedFlags },
+        atlasLoaded: { ...atlasLoadedFlags }, pendingImages: pendingImages.size,
         propCount: TAVERN_PROPS_LAYOUT.length,
         cameraYawDeg: Math.round((curYaw / DEG2RAD) * 100) / 100,
         cameraPitchDeg: Math.round((curPitch / DEG2RAD) * 100) / 100,

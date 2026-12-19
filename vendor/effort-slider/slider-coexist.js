@@ -150,9 +150,10 @@
       const syncTrig = () => {
         if (disc) return;
         const tr = qs(doc, TR_SEL);
-        if (!tr || tr === curTrig) return;
+        if (tr === curTrig) return;
+        triggerObserver.disconnect();
         curTrig = tr;
-        try { inner.observe(tr, { characterData: true, subtree: true }); } catch {}
+        if (tr) triggerObserver.observe(tr, { characterData: true, subtree: true });
       };
       const flush = () => {
         tm = null;
@@ -201,7 +202,7 @@
           tm?.unref?.();
         }
       };
-      const inner = new BaseMO(onRecords);
+      const inner = new BaseMO(onRecords), triggerObserver = new BaseMO(onRecords);
       const wrap = {
         observe(t, o) {
           disc = false;
@@ -232,11 +233,12 @@
           if (tm !== null) { clearTimeout(tm); tm = null; }
           if (closeTm !== null) { clearTimeout(closeTm); closeTm = null; }
           if (unBus) { try { unBus(); } catch {} unBus = null; }
+          triggerObserver.disconnect();
           curTrig = null;
           q = [];
           return inner.disconnect();
         },
-        takeRecords: () => (inner.takeRecords ? inner.takeRecords() : []),
+        takeRecords: () => [...(inner.takeRecords?.() || []), ...(triggerObserver.takeRecords?.() || [])],
       };
       return wrap;
     };

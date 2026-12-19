@@ -69,7 +69,8 @@
 
   function createWallpaperBridge(win) {
     const pending = new Map();
-    let seq = 1, disposed = false;
+    win.__agPrismWallpaperSeq ||= 0;
+    let disposed = false;
     function resolve(id, resp) {
       const n = Number(id), entry = pending.get(n);
       if (!entry) return false;
@@ -83,7 +84,7 @@
       if (disposed) return Promise.resolve({ ok: false, offline: true, code: 'bridge-disposed', error: 'Wallpaper bridge disposed' });
       const rawFn = typeof win.__agPrismWallpaperCall === 'function' ? win.__agPrismWallpaperCall : null;
       if (!rawFn) return Promise.resolve({ ok: false, offline: true, code: 'bridge-offline', error: 'Wallpaper daemon bridge offline' });
-      const id = seq++, timeoutMs = action === 'pick-media' ? PICK_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS;
+      const id = ++win.__agPrismWallpaperSeq, timeoutMs = action === 'pick-media' ? PICK_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS;
       return new Promise((res) => {
         const timer = setTimeout(() => { if (pending.delete(id)) res({ ok: false, timeout: true, code: 'rpc-timeout', error: 'Wallpaper request timed out' }); }, timeoutMs);
         pending.set(id, { resolve: res, timer });
@@ -95,11 +96,9 @@
     }
     function dispose() {
       disposed = true;
-      for (const [id, entry] of pending.entries()) {
-        pending.delete(id);
-        if (entry.timer) try { clearTimeout(entry.timer); } catch {}
-        try { entry.resolve({ ok: false, offline: true, code: 'bridge-disposed' }); } catch {}
-      }
+      for (const id of pending.keys()) resolve(id, { ok: false, offline: true, code: 'bridge-disposed' });
+      if (win.__agPrismWallpaperBridge === bridge) delete win.__agPrismWallpaperBridge;
+      if (win.__agPrismWallpaperResolve === resolve) delete win.__agPrismWallpaperResolve;
     }
     const bridge = {
       call, resolve, isOnline, dispose,

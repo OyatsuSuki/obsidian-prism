@@ -205,9 +205,11 @@ function createLightweightDom() {
       observers.push(this);
     }
     observe(target, options) {
+      this.disconnected = false;
       this.observed.push({ target, options });
     }
     disconnect() {
+      this.observed.length = 0;
       this.disconnected = true;
     }
     trigger(records) {
@@ -2513,4 +2515,106 @@ test('Usage & Speed Monitor coexistence & zero-reflow telemetry-bar: exempts CSS
   } finally {
     ctl.destroy();
   }
+});
+
+test('Effort observes only the current trigger and keeps the body fallback attached', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win, doc, observers, composerToolbar, makeEl } = createLightweightDom();
+  const ctl = sliderMod.createEffortSliderController({ window: win, document: doc });
+  try {
+    ctl.sync({ effortSliderModule: 'on' });
+    const first = doc.querySelector('[data-testid="model-selector-trigger"]');
+    const triggerMo = observers.find(obs => obs.observed.some(o => o.target === first));
+    const bodyMo = observers.find(obs => obs.observed.some(o => o.target === doc.body));
+    assert.ok(triggerMo && bodyMo && triggerMo !== bodyMo);
+    first.remove();
+    const second = makeEl('button');
+    second.setAttribute('data-testid', 'model-selector-trigger');
+    composerToolbar.appendChild(second);
+    bodyMo.trigger([{ target: composerToolbar, addedNodes: [second], removedNodes: [first] }]);
+    t.mock.timers.tick(250);
+    assert.deepEqual(triggerMo.observed.map(o => o.target), [second]);
+    second.remove();
+    bodyMo.trigger([{ target: composerToolbar, removedNodes: [second] }]);
+    t.mock.timers.tick(250);
+    assert.equal(triggerMo.observed.length, 0);
+    assert.equal(bodyMo.disconnected, false);
+  } finally { ctl.destroy(); }
+});
+
+test('Effort recency matches persisted state and hover reset detaches both leave listeners', () => {
+  const { win, doc, makeEl } = createLightweightDom();
+  const lib = require('../vendor/effort-slider/upstream-client.js');
+  let saved;
+  win.localStorage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+  const trigger = doc.querySelector('[data-testid="model-selector-trigger"]');
+  const props = { effortIndex: new Map(), modelOptions: [] };
+  trigger.__reactFiber$test = { memoizedProps: { value: props } };
+  const observer = lib.installAntigravityObserver({ document: doc, window: win, memoryOnly: true });
+  const select = (n, effort) => {
+    const base = 'Gemini ' + n;
+    const low = { label: base + ' (Low)', value: 1 }, high = { label: base + ' (High)', value: 2 };
+    props.modelOptions = [low, high];
+    props.selectedModel = effort === 'high' ? high : low;
+    props.effortIndex = new Map([[base, new Map([['low', low], ['high', high]])]]);
+    observer.rescan();
+  };
+  try {
+    for (let i = 0; i < 64; i++) select(i, 'low');
+    select(0, 'high');
+    select(1, 'low');
+    select(64, 'low');
+    const memory = observer.getMemory();
+    assert.equal(Object.keys(memory.models).length, 64);
+    assert.equal(memory.models['Gemini 0'], 'high');
+    assert.equal(memory.models['Gemini 1'], 'low');
+    assert.equal(memory.models['Gemini 2'], undefined);
+    assert.deepEqual(JSON.parse(saved).models, memory.models);
+    const panel = makeEl('div'), item = makeEl('button');
+    item.textContent = 'View Usage';
+    item.closest = () => item;
+    const leaves = new Map();
+    item.addEventListener = (name, fn) => leaves.set(name, fn);
+    item.removeEventListener = (name, fn) => { if (leaves.get(name) === fn) leaves.delete(name); };
+    panel.appendChild(item);
+    observer._bindPnl(panel);
+    panel.dispatch('pointerenter', { target: item });
+    assert.equal(leaves.size, 2);
+    leaves.get('mouseleave')();
+    assert.equal(leaves.size, 0);
+    panel.dispatch('pointerenter', { target: item });
+    panel.__cesAgUnbindPanel();
+    assert.equal(leaves.size, 0);
+  } finally { observer.stop(); }
+});
+
+test('Clawd atlas releases settled images and ignores prior generations even when the atlas cycles back', () => {
+  const images = [], uploads = [];
+  class FakeImage {
+    constructor() { images.push(this); }
+  }
+  const gl = new Proxy({
+    FRAMEBUFFER_COMPLETE: 1, checkFramebufferStatus: () => 1,
+    texImage2D(...args) { if (args.at(-1) instanceof FakeImage) uploads.push(args.at(-1)); },
+  }, { get: (obj, k) => obj[k] ?? (k.toUpperCase() === k ? 1 : () => ({})) });
+  const sandbox = { Image: FakeImage };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT_DIR, 'vendor/clawd-mascot/octopath-stage-webgl.js'), 'utf8'), sandbox);
+  const doc = { defaultView: sandbox, createElement: () => ({ getContext: () => ({ clearRect() {}, fillRect() {} }) }) };
+  const canvas = { ownerDocument: doc, getContext: () => gl };
+  const stage = sandbox.__agOctopathStageWebGL.createStage({ canvas, doc });
+  try {
+    const atlas = { wallDataUrl: 'wall-a', floorDataUrl: 'floor-a' };
+    for (const a of [atlas, { wallDataUrl: 'wall-b' }, atlas]) {
+      sandbox.__agOctopathTavernAtlas = a;
+      stage.render(100, {});
+    }
+    assert.equal(stage.getStats().pendingImages, 5);
+    images[3].onload();
+    images[4].onerror();
+    images[0].onload();
+    images[1].onerror();
+    images[2].onload();
+    assert.deepEqual(uploads, [images[3]]);
+    assert.equal(stage.getStats().pendingImages, 0);
+  } finally { stage.dispose(); }
 });

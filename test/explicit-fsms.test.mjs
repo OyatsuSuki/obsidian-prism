@@ -405,3 +405,26 @@ test('Workbench Enhancer, Home Studio, Omni, Home Ripple & Conv Aura explicit FS
   const ca = caFactory({ getDoc: () => doc, isDestroyed: () => false, isAuraEnabled: () => false });
   assert.equal(ca.getFsmState(), 'unmounted');
 });
+
+test('Wallpaper bridge cancels pending RPCs and shields the next mount from stale replies', async () => {
+  const { createWallpaperBridge, WALLPAPER_CSS } = require('../vendor/wallpaper/wallpaper-client.js');
+  const ids = [];
+  const win = { __agPrismWallpaperCall(raw) { ids.push(JSON.parse(raw).id); } };
+  const previous = createWallpaperBridge(win);
+  const config = previous.getConfig(), pick = previous.pickMedia();
+  previous.dispose();
+  assert.equal((await config).code, 'bridge-disposed');
+  assert.equal((await pick).code, 'bridge-disposed');
+  const current = createWallpaperBridge(win);
+  try {
+    const fresh = current.getConfig();
+    assert.ok(ids[2] > ids[1]);
+    assert.equal(win.__agPrismWallpaperResolve(ids[0], { ok: true }), false);
+    win.__agPrismWallpaperResolve(ids[2], { ok: true, rev: 2 });
+    assert.equal((await fresh).rev, 2);
+    const rule = WALLPAPER_CSS.split('}').find(r => r.includes('[data-plugin-theme-wallpaper]'));
+    for (const name of ['home', 'chat', 'chat-column']) assert.ok(rule.includes('plugin-theme-' + name + '-wallpaper'));
+    assert.ok(rule.includes('html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"])'));
+    assert.match(rule, /display:none !important/);
+  } finally { current.dispose(); }
+});

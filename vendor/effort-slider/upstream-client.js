@@ -1576,7 +1576,13 @@ var o = { models: new Map(), orch: new Map() }, s = resolveStorage(w);
 if (!s) return o;
 try {
 var p = JSON.parse(s.getItem(EFFORT_MEMORY_KEY) || "null");
-var f = (src, dst) => { if (!src || typeof src !== "object") return; for (var k of Object.keys(src)) { if (dst.size >= 64) break; var kk = k.trim(), v = String(src[k] || "").trim().toLowerCase(); if (kk && _EFF_V[v]) dst.set(kk, v); } };
+var f = (src, dst) => {
+if (!src || typeof src !== "object") return;
+for (var k of Object.keys(src).slice(-64)) {
+var kk = k.trim(), v = String(src[k] || "").trim().toLowerCase();
+if (kk && _EFF_V[v]) dst.set(kk, v);
+}
+};
 if (p && typeof p === "object") { f(p.models, o.models); f(p.orch, o.orch); }
 } catch {}
 return o;
@@ -1585,7 +1591,7 @@ function _saveEffMem(w, m1, m2) {
 var s = resolveStorage(w);
 if (!s) return;
 try {
-var d = (m) => { var o = Object.create(null), a = m ? Array.from(m.entries()) : []; for (var i = Math.max(0, a.length - 64); i < a.length; i++) { var k = String(a[i][0] || "").trim(), v = String(a[i][1] || "").trim().toLowerCase(); if (k && _EFF_V[v]) o[k] = v; } return o; };
+var d = Object.fromEntries;
 s.setItem(EFFORT_MEMORY_KEY, JSON.stringify({ v: 1, models: d(m1), orch: d(m2) }));
 } catch {}
 }
@@ -1626,7 +1632,16 @@ var rememberEffort = memOnly ? true : opts.rememberEffort !== false;
 var _loadedMem = rememberEffort ? _loadEffMem(win) : { models: new Map(), orch: new Map() };
 var _effMap = _loadedMem.models, _orchEffMap = _loadedMem.orch;
 var _curEffMap = () => (rememberEffort ? _effMap : null);
-var _recEff = (m, b, e) => { if (!rememberEffort || !b || !e || !_EFF_V[e] || m.get(b) === e) return; m.set(b, e); _saveEffMem(win, _effMap, _orchEffMap); };
+var lastEffKey = new WeakMap();
+var _recEff = (m, b, e) => {
+if (!rememberEffort || !b || !_EFF_V[e]) return;
+if (m.get(b) === e && lastEffKey.get(m) === b) return;
+lastEffKey.set(m, b);
+m.delete(b);
+m.set(b, e);
+if (m.size > 64) m.delete(m.keys().next().value);
+_saveEffMem(win, _effMap, _orchEffMap);
+};
 var lk = null, qM = typeof queueMicrotask === "function" ? queueMicrotask : (fn) => Promise.resolve().then(fn);
 var activeMount = null, activePanel = null, activeSection = null, activeRow = null, activeValueEl = null, activeHostEl = null, _seatLs = new Set(), activeBaseOverride = null, _actOptOvr = null, _orchPlanOvr = null, _lastHostLbl = "", _boundSubs = new Set(), _hiddenL3 = new Map(), _hiddenEffSubs = new Set(), observer = null, _intMut = false, trackedTrigger = null, trackedPane = null;
 function _trackTarget(ev) {
@@ -2097,6 +2112,8 @@ return item && item !== panel && panel.contains(item) && uRe.test((item.textCont
 }
 function rstUsg() {
 if (uTm) { clearTimeout(uTm); uTm = null; }
+uEl?.removeEventListener?.("pointerleave", rstUsg);
+uEl?.removeEventListener?.("mouseleave", rstUsg);
 uOk = false; uEl = null;
 }
 function onPeC(ev) {
@@ -2161,6 +2178,7 @@ var evPairs = [
 for (var ei = 0; ei < evPairs.length; ei++) panel.addEventListener(evPairs[ei][0], evPairs[ei][1], true);
 panel.__cesAgResetUsageHover = rstUsg;
 panel.__cesAgUnbindPanel = function () {
+rstUsg();
 for (var ui = 0; ui < evPairs.length; ui++) panel.removeEventListener(evPairs[ui][0], evPairs[ui][1], true);
 delete panel.__cesAgResetUsageHover;
 delete panel.__cesAgUnbindPanel;
@@ -2359,8 +2377,8 @@ if (next === rememberEffort) return;
 rememberEffort = next;
 if (next) {
 var ld = _loadEffMem(win);
-ld.models.forEach((v, k) => { if (!_effMap.has(k)) _effMap.set(k, v); });
-ld.orch.forEach((v, k) => { if (!_orchEffMap.has(k)) _orchEffMap.set(k, v); });
+_effMap = ld.models;
+_orchEffMap = ld.orch;
 } else {
 _effMap.clear();
 _orchEffMap.clear();
