@@ -2,7 +2,7 @@
 // Integrated & adapted for Obsidian Prism under GPL-3.0-only compatibility terms.
 import {Worker} from 'node:worker_threads';
 // Local usage ledger. Never stores prompts, credentials or raw request IDs.
-import {readFile,writeFile,mkdir,rename,readdir,unlink,open,stat,lstat} from 'node:fs/promises';
+import {writeFile,mkdir,rename,readdir,unlink,open,stat,lstat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {tokenCount,resolveInputTokens,requestCacheMetrics} from './metrics.mjs';

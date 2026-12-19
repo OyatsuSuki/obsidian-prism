@@ -9,7 +9,6 @@ import { quotaAccountHash, quotaContextKey, runWithQuotaAccountContext } from '.
 import { AntigravityClient } from './client.mjs';
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
 import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './history.mjs';
-import { TranscriptReader } from './transcript.mjs';
 import { DelegatedUsage } from './delegated-usage.mjs';
 import { safeTaskUsage } from './task-usage.mjs';
 import { delegatedIds } from './delegation.mjs';
@@ -558,7 +557,7 @@ export class MetricsStore {
   startBackground(scope, id, entry, current) {
     const ep = this.client.server || this.client.reader?.endpoint;
     if (!ep || ep.mode === 'renderer-proxy' || !ep.csrf) return false;
-    const started = this.background?.request(scope, id, ep, { summary: this.client.reader?.summaries?.[id], isCurrent: current });
+    const started = this.background?.request(scope, id, ep, { isCurrent: current });
     if (started) {
       entry.backgroundOnly = true;
       entry.backgroundReady = false;

@@ -31,14 +31,6 @@ export function httpLogPorts(log) {
   return [...ports].reverse();
 }
 
-export function parsePs(text, uid) {
-  return text.split(/\r?\n/).flatMap(line => {
-    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
-    if (!match || Number(match[2]) !== uid || !languageServer(match[3]) || !/--standalone\b/.test(match[3])) return [];
-    return [{ ProcessId: Number(match[1]), CommandLine: match[3] }];
-  });
-}
-
 export function parseLsof(text) {
   let pid = null;
   const ports = new Map();
@@ -146,8 +138,6 @@ function netstatSnapshot(text) {
   }
   return { ports: new Map([...ports].map(([pid, values]) => [pid, [...values]])), rejectedPids };
 }
-
-export function parseNetstat(text) { return netstatSnapshot(text).ports; }
 
 export function probeLoopbackPort(port, { timeoutMs = 400, signal, connect = createConnection } = {}) {
   if (!validPort(port) || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || signal?.aborted) return Promise.resolve(false);

@@ -10,13 +10,13 @@
  const PANE_SEL = `${SUB_SEL},[data-testid="conversation-view"],[data-tiling-pane]`;
  const RUN_SEL = '[data-testid="agent-input-box"] [data-testid="input-cancel-button"],[data-testid="agent-input-box"] [data-testid="stop-button"]';
  const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
- const KEYS = ['title', 'speed', 'peak', 'avg', 'cum', 'ttft', 'cache', 'cacheShort', 'tokens', 'tokShort', 'outThink', 'subagents', 'openTip'];
+ const KEYS = ['title', 'speed', 'peak', 'avg', 'cum', 'ttft', 'cache', 'cacheShort', 'tokShort', 'outThink', 'subagents', 'openTip'];
  const pack = (v) => Object.fromEntries(KEYS.map((k, i) => [k, v[i]]));
  const I18N = {
-  'zh-CN': pack(['Prism 实时遥测', '生成速度', '峰值', '均值', '累计', '首字延迟 (TTFT)', '缓存命中', '缓存', '会话用量', 'tok', '输出 / 思考', '子代理分摊', '点击打开上下文与用量详情']),
-  en: pack(['Prism Live Telemetry', 'Output Speed', 'peak', 'avg', 'avg', 'Time to First Token', 'Cache Hit', 'Cache', 'Session Tokens', 'tok', 'Output / Think', 'Subagent Share', 'Click for Context & Usage details']),
-  ja: pack(['Prism ライブ計測', '生成速度', '最大', '平均', '累計', '初回トークン (TTFT)', 'キャッシュ率', 'キャッシュ', 'セッション合計', 'tok', '出力 / 思考', 'サブエージェント', 'クリックでコンテキスト・使用量を表示']),
-  de: pack(['Prism Live-Telemetrie', 'Ausgaberate', 'Spitze', 'Ø', 'ges.', 'Zeit bis 1. Token', 'Cache-Treffer', 'Cache', 'Sitzungs-Token', 'tok', 'Ausgabe / Denken', 'Subagenten-Anteil', 'Klicken für Kontext- & Nutzungsdetails']),
+  'zh-CN': pack(['Prism 实时遥测', '生成速度', '峰值', '均值', '累计', '首字延迟 (TTFT)', '缓存命中', '缓存', 'tok', '输出 / 思考', '子代理分摊', '点击打开上下文与用量详情']),
+  en: pack(['Prism Live Telemetry', 'Output Speed', 'peak', 'avg', 'avg', 'Time to First Token', 'Cache Hit', 'Cache', 'tok', 'Output / Think', 'Subagent Share', 'Click for Context & Usage details']),
+  ja: pack(['Prism ライブ計測', '生成速度', '最大', '平均', '累計', '初回トークン (TTFT)', 'キャッシュ率', 'キャッシュ', 'tok', '出力 / 思考', 'サブエージェント', 'クリックでコンテキスト・使用量を表示']),
+  de: pack(['Prism Live-Telemetrie', 'Ausgaberate', 'Spitze', 'Ø', 'ges.', 'Zeit bis 1. Token', 'Cache-Treffer', 'Cache', 'tok', 'Ausgabe / Denken', 'Subagenten-Anteil', 'Klicken für Kontext- & Nutzungsdetails']),
  };
 
  const resolveLang=(raw)=>{

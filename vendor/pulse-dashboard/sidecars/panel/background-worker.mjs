@@ -9,7 +9,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {AntigravityClient} from './client.mjs';
 import {collectionFailure} from './collection-state.mjs';
 import {normalizeConversationId} from './delegation.mjs';
-const {endpoint,id,directory,cancel,summary:initialSummary}=workerData;
+const {endpoint,id,directory,cancel}=workerData;
 const flag=new Int32Array(cancel),current=()=>Atomics.load(flag,0)===0;
 const assertCurrent=()=>{if(!current())throw Object.assign(Error('Cancelled'),{code:'CANCELLED'});};
 const client=new AntigravityClient();client.discover=async()=>{assertCurrent();return endpoint;};

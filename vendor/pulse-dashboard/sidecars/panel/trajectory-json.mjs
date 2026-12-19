@@ -90,10 +90,6 @@ export class TrajectoryJson {
  }
  stringPart(text){
   const t=this.token;if(t.node===nonempty&&/\S/u.test(text)||t.node===presence&&text.length)t.any=true;
-  if(t.node==='textEstimate'){
-   const other=(text.match(/[^\x00-\x7f]/g)||[]).length;t.ascii+=text.length-other;t.other+=other;
-   if(t.buffer.length<256)t.buffer+=text.slice(0,256-t.buffer.length);
-  }
   if(t.node===tokenEstimate){
    const other=(text.match(/[^\x00-\x7f]/g)||[]).length;t.ascii+=text.length-other;t.other+=other;
    return;
@@ -109,7 +105,6 @@ export class TrajectoryJson {
   if(t.key){const f=this.stack.at(-1);f.key=t.overflow?null:f.node===summaries?normalizeConversationId(t.buffer):t.buffer;f.expect='colon';return;}
   let value=DROP;
   if(t.node===nonempty)value=t.any?'1':'';
-  else if(t.node==='textEstimate')value={tokens:Math.ceil(t.ascii/4+t.other/1.5),prefix:t.buffer};
   else if(t.node===tokenEstimate)value=Math.ceil(t.ascii/4+t.other/1.5);
   else if(t.node===presence)value=t.any;
   else if(t.node===guid){const id=!t.overflow&&normalizeConversationId(t.buffer);if(id){value=id;this.charge(value.length*2);}}

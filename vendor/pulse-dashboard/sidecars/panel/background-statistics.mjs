@@ -10,11 +10,11 @@ export class BackgroundStatistics {
   Object.assign(this,{directory:resolve(directory),onComplete,owns,workerFactory,now});this.jobs=new Map();this.active=null;this.epoch=0;this.disposed=false;this.lastDiagnostic=null;
  }
  state(id){const j=this.jobs.get(id);return j?.state==='processing'?{state:'processing',code:'background-collection',stage:j.stage,processedSteps:j.steps,processedGenerators:j.generators}:j?.state==='failed'?{state:'limited',code:'budget-exceeded',reason:j.reason,...(j.detail?{detail:j.detail}:{})}:null;}
- request(scope,id,endpoint,{summary,isCurrent=()=>true}={}){
+ request(scope,id,endpoint,{isCurrent=()=>true}={}){
   if(this.disposed||!this.owns()||!HASH.test(scope)||!GUID.test(id)||!endpoint?.csrf||!Number.isInteger(endpoint.port))return false;
   const old=this.jobs.get(id);if(old&&old.scope===scope){if(old.state==='processing')return true;if(old.state==='failed'&&old.retryAt>this.now())return false;this.jobs.delete(id);}
   while(this.jobs.size>=8){const key=[...this.jobs].find(([,j])=>j!==this.active&&j.state!=='processing')?.[0];if(!key)return false;this.jobs.delete(key);}
-  this.jobs.set(id,{id,scope,endpoint,summary,isCurrent,state:'processing',stage:'queued',steps:0,generators:0});void this.pump();return true;
+  this.jobs.set(id,{id,scope,endpoint,isCurrent,state:'processing',stage:'queued',steps:0,generators:0});void this.pump();return true;
  }
  async pump(){
   if(this.active||this.disposed||!this.owns())return;
@@ -41,7 +41,7 @@ export class BackgroundStatistics {
    }
    if(scratchBytes>256*1024*1024)throw Error('Scratch disk budget');
    if(!current())return;directory=await mkdtemp(join(this.directory,'job-'));job.directory=directory;job.cancel=new SharedArrayBuffer(4);
-   worker=this.workerFactory({directory,id:job.id,endpoint:job.endpoint,summary:job.summary,cancel:job.cancel});job.worker=worker;
+   worker=this.workerFactory({directory,id:job.id,endpoint:job.endpoint,cancel:job.cancel});job.worker=worker;
    await new Promise((done,reject)=>{
     let completed=false,settled=false;
     const finish=(error)=>{

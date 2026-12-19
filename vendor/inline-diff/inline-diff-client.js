@@ -332,7 +332,7 @@ if(win){try{win.__agPrismInlineDiffResolve=onResolve;}catch{}}
 
 function findHostRow(badgeEl){
 if(!badgeEl)return null;
-const exp=cl(badgeEl,'[data-testid="tool-call-row"], [data-ag-tool-row="1"]');if(exp)return exp;
+const exp=cl(badgeEl,'[data-ag-tool-row="1"]');if(exp)return exp;
 let cur=badgeEl,spanHost=null;const cands=[];
 for(let i=0;i<16&&cur?.parentElement;i++,cur=cur.parentElement){
 const p=cur.parentElement;if(p===doc?.documentElement||cur===doc?.body||cur===doc?.documentElement)break;
@@ -453,7 +453,7 @@ return{focusAnchor:null};
 function findChipWrap(badgeEl){
 if(!badgeEl)return null;
 for(let d=0,cur=badgeEl.parentElement;d<4&&cur;d++,cur=cur.parentElement){
-const tag=tagU(cur);if(tag==='BODY'||tag==='MAIN'||(cur.classList?.contains?.('group')&&cur.classList?.contains?.('w-full'))||ga(cur,'data-testid')==='tool-call-row')break;
+const tag=tagU(cur);if(tag==='BODY'||tag==='MAIN'||(cur.classList?.contains?.('group')&&cur.classList?.contains?.('w-full')))break;
 if(Array.from(cur.childNodes||[]).some((n)=>n?.nodeType===3&&String(n.nodeValue||'').trim().length>0))continue;
 const kids=Array.from(cur.children||[]).filter(isEl);
 if(kids.length===2){const o=kids.find((k)=>k!==badgeEl&&!k.contains?.(badgeEl)),tx=String(o?.textContent||'').trim();const iv=Boolean(o&&!o.querySelector?.('[data-testid="entity-pill"], .inline-pill, svg, img')&&tx&&!/[./\\]/.test(tx)&&/^(?:created|edited|updated|deleted|modified|wrote|renamed|added|removed|\u5df2(?:\u521b\u5efa|\u7f16\u8f91|\u66f4\u65b0|\u5220\u9664|\u4fee\u6539|\u5199\u5165|\u91cd\u547d\u540d|\u6dfb\u52a0|\u79fb\u9664|\u5efa\u7acb|\u7de8\u8f2f|\u522a\u9664|\u5beb\u5165)|(?:\u4f5c\u6210|\u7de8\u96c6|\u66f4\u65b0|\u524a\u9664)\u6e08\u307f|(?:\uc0dd\uc131|\ud3b8\uc9d1|\uc5c5\ub370\uc774\ud2b8|\uc0ad\uc81c)\ud568)$/i.test(tx));if(o&&!iv)return cur;}
@@ -595,11 +595,11 @@ const b=qs(cur,S_CNT);
 if(b){hit=b;break;}
 }
 }
-if(!hit||cl(hit,S_CHG)||!cl(hit,'[data-testid="conversation-view"],[data-testid="tool-call-row"],[data-ag-tool-row="1"],[data-ag-diff-chip="1"]'))return null;
+if(!hit||cl(hit,S_CHG)||!cl(hit,'[data-testid="conversation-view"],[data-ag-tool-row="1"],[data-ag-diff-chip="1"]'))return null;
 return hit;
 }
 function findPrefetchRow(badgeEl){
-return cl(badgeEl,'[data-testid="tool-call-row"], [data-ag-tool-row="1"], [data-ag-diff-chip="1"], button, [role="button"]')||badgeEl?.parentElement||null;
+return cl(badgeEl,'[data-ag-tool-row="1"], [data-ag-diff-chip="1"], button, [role="button"]')||badgeEl?.parentElement||null;
 }
 const clearHover=()=>{if(hoverTmr){clearTimeout(hoverTmr);hoverTmr=0;if(fsmState===INLINE_DIFF_STATES.PREFETCHING)setFsm(ctxMenu?INLINE_DIFF_STATES.MENU_OPEN:INLINE_DIFF_STATES.IDLE,'prefetch-cancel');}};
 const onClick=(ev)=>{try{const t=ev?.target;if(isDead()||!t?.closest)return;if(ctxMenu&&!cl(t,'.ag-cs-diff-ctx-menu'))closeCtxMenu();if(!allowNative&&!cl(t,_C+'box')){const db=resolveBadge(t);if(db){if(toggleInlineDiffPreview(db))stopEv(ev);return;}}if(cl(t,'button, [role="button"]')){if(syncTmr)clearTimeout(syncTmr);syncTmr=setTimeout(()=>{syncTmr=0;if(!isDead())syncChips();},24);}}catch{}};

@@ -79,10 +79,6 @@ export function serverFromPorts(logPorts, processes) {
   throw new Error('检测到多个 Antigravity 实例，等待窗口归属解析');
 }
 
-export function serverFromDiscovery(log, processes) {
-  return serverFromPorts(httpLogPorts(log), processes);
-}
-
 export class AntigravityClient {
   constructor({ paths = platformPaths, readLog = readFile, logStat = stat, processes = discoverProcesses, now = Date.now, onRpc = null, cdpPort = null, debugPort = null, rendererRpc = null, scopeResolver = null, quotaGuard = null } = {}) {
     this.paths = paths;

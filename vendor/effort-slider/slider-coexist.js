@@ -154,17 +154,12 @@
         curTrig = tr;
         try { inner.observe(tr, { characterData: true, subtree: true }); } catch {}
       };
-      const flush = (fSync) => {
+      const flush = () => {
         tm = null;
         if (disc) return;
         const batch = q;
         q = [];
         const open = isMenu(doc), closed = wasOpen && !open;
-        if (!(fSync || closed) && !touchesModel(batch, new Map())) {
-          wasOpen = open;
-          stats.skippedIrrelevant += 1;
-          return;
-        }
         wasOpen = open;
         lastAt = Date.now();
         stats.executedScans += 1;
@@ -174,7 +169,7 @@
         syncTrig();
         if (closed) {
           if (closeTm !== null) clearTimeout(closeTm);
-          closeTm = setTimeout(() => { closeTm = null; if (!disc) flush(true); }, 48);
+          closeTm = setTimeout(() => { closeTm = null; if (!disc) flush(); }, 48);
           closeTm?.unref?.();
         }
       };
@@ -200,9 +195,9 @@
         }
         if (closed || subAdded || (open && !wasOpen) || (el >= wMs && tm === null)) {
           if (tm !== null) { clearTimeout(tm); tm = null; }
-          flush(true);
+          flush();
         } else if (tm === null) {
-          tm = setTimeout(() => flush(true), Math.max(16, wMs - el));
+          tm = setTimeout(flush, Math.max(16, wMs - el));
           tm?.unref?.();
         }
       };

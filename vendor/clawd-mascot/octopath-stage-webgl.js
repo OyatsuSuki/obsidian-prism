@@ -1062,8 +1062,6 @@ void main() {
     const allVaos = [];
     const allBuffers = [];
     const allTextures = [];
-    const allFbos = [];
-    const allRbos = [];
 
     const compileShader = (type, src) => {
       const sh = gl.createShader(type);
@@ -1854,15 +1852,11 @@ void main() {
       try { for (const v of allVaos) gl.deleteVertexArray(v); } catch {}
       try { for (const p of allPrograms) gl.deleteProgram(p); } catch {}
       try { for (const s of allShaders) gl.deleteShader(s); } catch {}
-      try { for (const f of allFbos) gl.deleteFramebuffer(f); } catch {}
-      try { for (const r of allRbos) gl.deleteRenderbuffer(r); } catch {}
       allTextures.length = 0;
       allBuffers.length = 0;
       allVaos.length = 0;
       allPrograms.length = 0;
       allShaders.length = 0;
-      allFbos.length = 0;
-      allRbos.length = 0;
     }
 
     const dispose = () => {
