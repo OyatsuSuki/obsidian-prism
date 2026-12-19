@@ -2,9 +2,7 @@
 
 (function (root) {
   'use strict';
-  const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
-  if (!G) return;
-
+  const G = root;
   const SUGGESTER_STYLE_ID = 'ag-prism-suggester-css';
   const MODEL_DD_STYLE_ID = 'ag-prism-model-dd-css';
   const SUGGESTER_HTML_ATTR = 'data-ag-prism-suggester';
@@ -77,10 +75,7 @@
   // 对齐全仓 4 语规范（zh-TW/HK/MO/Hant/yue -> zh-CN，未知返回空字符串交由调用方兜底 en）
   function normalizeLang(raw) {
     const s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
-    if (!s || s === 'auto') return '';
-    if (s === 'yue' || s.startsWith('yue-') || s === 'zh-yue' || s.includes('cantonese')) return 'zh-CN';
-    if (/^zh-(tw|hk|mo|hant)/.test(s) || s === 'tw' || s === 'hant') return 'zh-CN';
-    if (/^zh(?:\b|-)/.test(s)) return 'zh-CN';
+    if (/^(?:zh\b|yue(?:-|$)|tw$|hant$)/.test(s) || s.includes('cantonese')) return 'zh-CN';
     if (/^(ja|jp)(?:\b|-)/.test(s) || s === 'japanese') return 'ja';
     if (/^de(?:\b|-)/.test(s) || s === 'german') return 'de';
     if (/^en(?:\b|-)/.test(s) || s === 'english') return 'en';
@@ -89,22 +84,15 @@
 
   function resolveDocLang(doc) {
     try {
-      const de = doc && doc.documentElement;
-      if (de && typeof de.getAttribute === 'function') {
-        const l1 = normalizeLang(de.getAttribute('data-ag-cs-lang'));
-        if (l1) return l1;
-        const l2 = normalizeLang(de.getAttribute('data-ag-prism-lang'));
-        if (l2) return l2;
-      }
-      const navObj = G && 'navigator' in G ? G.navigator : typeof navigator !== 'undefined' ? navigator : null;
-      const navLang = normalizeLang(navObj?.language || '');
-      if (navLang) return navLang;
+      const de = doc?.documentElement;
+      return normalizeLang(de?.getAttribute?.('data-ag-cs-lang')) ||
+        normalizeLang(de?.getAttribute?.('data-ag-prism-lang')) || normalizeLang(G.navigator?.language) || 'en';
     } catch {}
     return 'en';
   }
 
   function createSuggesterBridge(win) {
-    let seq = 0;
+    win.__agPrismSuggestSeq ||= 0;
     const pending = new Map();
     let disposed = false;
 
@@ -124,27 +112,21 @@
       if (typeof binding !== 'function') {
         return Promise.resolve({ ok: false, reason: 'bridge-offline' });
       }
-      const id = ++seq;
+      const id = ++win.__agPrismSuggestSeq;
       return new Promise((resFn) => {
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          resFn({ ok: false, reason: 'rpc-timeout' });
-        }, timeoutMs);
+        const timer = setTimeout(() => resolve(id, { ok: false, reason: 'rpc-timeout' }), timeoutMs);
         pending.set(id, { resolve: resFn, timer });
         try {
           binding(JSON.stringify({ id, action, payload: payload || {} }));
         } catch (err) {
-          clearTimeout(timer);
-          pending.delete(id);
-          resFn({ ok: false, reason: 'rpc-throw', error: String(err && err.message ? err.message : err) });
+          resolve(id, { ok: false, reason: 'rpc-throw', error: String(err?.message || err) });
         }
       });
     };
 
     const dispose = () => {
       disposed = true;
-      for (const [, entry] of pending.entries()) { clearTimeout(entry.timer); try { entry.resolve({ ok: false, reason: 'bridge-disposed' }); } catch {} }
-      pending.clear();
+      for (const id of pending.keys()) resolve(id, { ok: false, reason: 'bridge-disposed' });
     };
 
     return { call, resolve, dispose, isDisposed: () => disposed };
@@ -371,19 +353,14 @@
     if (!doc) return null;
 
     const bridge = createSuggesterBridge(win);
-    try {
-      win.__agPrismSuggesterBridge = bridge;
-      win.__agPrismSuggesterResolve = bridge.resolve;
-    } catch {}
-    try {
-      G.__agPrismSuggesterBridge = bridge;
-      G.__agPrismSuggesterResolve = bridge.resolve;
-    } catch {}
+    for (const w of new Set([win, G])) {
+      try {
+        w.__agPrismSuggesterBridge = bridge;
+        w.__agPrismSuggesterResolve = bridge.resolve;
+      } catch {}
+    }
 
-    const nowMs =
-      typeof env.now === 'function'
-        ? env.now
-        : () => (win && win.Date && typeof win.Date.now === 'function' ? win.Date.now() : Date.now());
+    const nowMs = typeof env.now === 'function' ? env.now : () => (win.Date || Date).now();
     const computeTurnSig = (turns) =>
       turns.map((t) => `${t.role}:${t.text.length}:${t.text.slice(-48)}`).join('|');
 
@@ -402,7 +379,6 @@
     let destroyed = false, runtimeActive = false;
     let config = { enabled: false, ttlMinutes: 15 };
     let backendMeta = { aiReady: false, engine: 'unconfigured', profileName: '', model: '' };
-    let reqCounter = 0;
     let acceptingNow = false;
     let mutObserver = null;
     let mountRaf = 0;
@@ -410,7 +386,7 @@
 
     // 按 cascadeId 隔离的内存态存储
     const sessionStore = new Map();
-    const runningByCascade = new Map();
+    let activeRunning = false;
     const sidebarRunningByCascade = new Map();
     const bgCompletedAtByCascade = new Map();
     const inflightByCascade = new Map();
@@ -421,6 +397,13 @@
     let ttlExpiryTimer = null;
     let composerSyncTimer = null;
     let isComposing = false, suppressUntilMs = 0, lastOverlayHost = null, lastOverlaySig = '', pendingHiddenCheck = false;
+
+    const remember = (map, id, value, max = 64) => {
+      map.delete(id);
+      map.set(id, value);
+      if (map.size > max) map.delete(map.keys().next().value);
+      return value;
+    };
 
     const getTtlMs = () => {
       const m = Number(config.ttlMinutes);
@@ -448,21 +431,20 @@
       const rows = doc.querySelectorAll('[data-testid="conversation-row-sidebar"]');
       const now = nowMs();
       const ttlMs = getTtlMs();
+      for (const map of [sidebarRunningByCascade, bgCompletedAtByCascade]) {
+        for (const [id, ts] of map) if (now - ts > ttlMs) map.delete(id);
+      }
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         const rawCid = String(row.getAttribute?.('data-cascade-id') || '').trim();
         if (!rawCid) continue;
         const rowRunning = isSidebarRowRunning(row);
-        const wasRowRunning = Boolean(sidebarRunningByCascade.get(rawCid));
-        sidebarRunningByCascade.set(rawCid, rowRunning);
         if (rowRunning) {
+          remember(sidebarRunningByCascade, rawCid, now);
           bgCompletedAtByCascade.delete(rawCid);
-        } else if (wasRowRunning && rawCid !== activeCid) {
-          bgCompletedAtByCascade.set(rawCid, now);
+        } else if (sidebarRunningByCascade.delete(rawCid) && rawCid !== activeCid) {
+          remember(bgCompletedAtByCascade, rawCid, now);
         }
-      }
-      for (const [k, ts] of bgCompletedAtByCascade.entries()) {
-        if (now - ts > ttlMs) bgCompletedAtByCascade.delete(k);
       }
     };
 
@@ -520,14 +502,7 @@
         sampledSig: '',
         createdAt: 0,
       };
-      const next = { ...prev, ...patch };
-      sessionStore.delete(cascadeId);
-      sessionStore.set(cascadeId, next);
-      while (sessionStore.size > MAX_SESSION_ENTRIES) {
-        const oldest = sessionStore.keys().next().value;
-        sessionStore.delete(oldest);
-      }
-      return next;
+      return remember(sessionStore, cascadeId, { ...prev, ...patch }, MAX_SESSION_ENTRIES);
     };
 
     const listeners = [];
@@ -613,7 +588,10 @@
       if (isSnapRunning(snap) || hasBlockingUiOpen(doc)) {
         return null;
       }
-      if (!isComposerEmpty(snap.editor)) return null;
+      const ed = snap.editor;
+      if (!isComposerEmpty(ed) || ed.getAttribute?.('aria-expanded') === 'true' ||
+          ed.getAttribute?.('aria-activedescendant')?.trim() ||
+          hasScopedIndicator(ed.closest?.('.surface-composer') || snap.composerRoot, '[data-testid="suggested-input-tab-badge"]')) return null;
       const entry = sessionStore.get(snap.cascadeId);
       if (!entry || entry.dismissed || !entry.suggestion || !entry.turnSig) return null;
       const ttlMs = getTtlMs();
@@ -762,7 +740,7 @@
       }
 
       touchSessionEntry(targetCascadeId, { sampledSig: sigNow });
-      const requestId = `sg_${++reqCounter}_${Date.now().toString(36)}`;
+      const requestId = `sg_${++win.__agPrismSuggestSeq}_${Date.now().toString(36)}`;
       inflightByCascade.set(targetCascadeId, requestId);
       setFsm(SUGGESTER_STATES.FETCHING, 'rpc-suggest');
       if (snap.cascadeId === targetCascadeId) removeOverlayDom();
@@ -815,7 +793,6 @@
     };
 
     const isFocusAllowedForShortcut = (target, offered) => {
-      if (hasBlockingUiOpen(doc)) return false;
       const activeEl = doc.activeElement && doc.activeElement.nodeType === 1 ? doc.activeElement : null;
       const targetEl = target && target.nodeType === 1 ? target : null;
       const isNeutralTag = (el) => !el || /^(BODY|HTML)$/i.test(String(el.tagName || ''));
@@ -823,7 +800,7 @@
       if (!focusEl || isNeutralTag(focusEl)) return true;
       if (isExcludedPaneNode(focusEl) || isInBlockingContainer(focusEl)) return false;
       if (offered?.editor && (focusEl === offered.editor || offered.editor.contains?.(focusEl))) return true;
-      if (typeof focusEl.closest === 'function' && focusEl.closest('.surface-composer')) {
+      if (offered?.composerRoot?.contains?.(focusEl)) {
         return Boolean(focusEl.closest('[data-lexical-editor="true"], [contenteditable="true"], textarea, [data-testid="prism-ghost-accept-btn"]'));
       }
       return false;
@@ -839,7 +816,7 @@
       if (destroyed || !config.enabled) return;
       const target = ev.target;
       if (isExcludedPaneNode(target) || isInBlockingContainer(target)) return;
-      if (hasBlockingUiOpen(doc)) return;
+      if (ev.isComposing) return;
 
       if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
         const offered = getOfferedSuggestionForActiveCascade();
@@ -963,7 +940,7 @@
       if (cid !== currentCascadeId) {
         currentCascadeId = cid;
         clearSettleTimer();
-        runningByCascade.set(cid, runningNow);
+        activeRunning = runningNow;
 
         const bgDoneAt = bgCompletedAtByCascade.get(cid) || 0;
         if (bgDoneAt > 0) {
@@ -980,8 +957,8 @@
         return;
       }
 
-      const wasRunning = Boolean(runningByCascade.get(cid));
-      runningByCascade.set(cid, runningNow);
+      const wasRunning = activeRunning;
+      activeRunning = runningNow;
 
       if (runningNow) {
         bgCompletedAtByCascade.delete(cid);
@@ -1067,7 +1044,7 @@ const initSnap = getActiveMainCascade(doc);
 currentCascadeId = initSnap.cascadeId;
 if (currentCascadeId) {
 const initRunning = isSnapRunning(initSnap);
-runningByCascade.set(currentCascadeId, initRunning);
+activeRunning = initRunning;
 if (!initRunning && initSnap.view) {
 const initSig = computeTurnSig(extractTurnsFromView(initSnap.view));
 if (initSig) touchSessionEntry(currentCascadeId, { turnSig: '', suggestion: '', dismissed: false, sampledSig: initSig, createdAt: 0 });
@@ -1156,7 +1133,7 @@ else { mutObserver = new win.MutationObserver(onMut); mutObserver.observe(doc.do
       if (mutObserver) { try { mutObserver.disconnect(); } catch {} mutObserver = null; }
       while (listeners.length) { const off = listeners.pop(); try { off(); } catch {} }
       for (const [, rid] of inflightByCascade.entries()) void bridge.call('cancel', { requestId: rid }, 2000).catch(() => {});
-      inflightByCascade.clear(); sessionStore.clear(); runningByCascade.clear(); sidebarRunningByCascade.clear(); bgCompletedAtByCascade.clear();
+      inflightByCascade.clear(); sessionStore.clear(); activeRunning = false; sidebarRunningByCascade.clear(); bgCompletedAtByCascade.clear();
       currentCascadeId = '';
       removeOverlayDom();
       doc.getElementById?.(SUGGESTER_STYLE_ID)?.remove?.();
@@ -1241,6 +1218,7 @@ else { mutObserver = new win.MutationObserver(onMut); mutObserver.observe(doc.do
         loading: Boolean(currentCascadeId && inflightByCascade.has(currentCascadeId)),
         suggestion: offered ? offered.suggestion : '',
         trackedSessions: sessionStore.size,
+        sidebarRunning: sidebarRunningByCascade.size,
       };
     };
 
@@ -1272,4 +1250,4 @@ else { mutObserver = new win.MutationObserver(onMut); mutObserver.observe(doc.do
   if (typeof window !== 'undefined' && window) {
     window.__agPrismSuggesterFactory = createPromptSuggesterRuntime;
   }
-})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);
+})(globalThis);

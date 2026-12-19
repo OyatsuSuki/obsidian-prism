@@ -241,7 +241,7 @@ export function isSensitiveFilePath(filePath) {
   const base = path.posix.basename(normalized).toLowerCase();
   if (!base) return false;
   if (base === '.env' || base.startsWith('.env.')) return true;
-  if (/^obsidian-prism-thought.*\.json(?:\.tmp)?$/i.test(base)) return true;
+  if (/^\.?obsidian-prism-(?:thought.*|proxy)\.json(?:\..*)?$/i.test(base)) return true;
   if (SENSITIVE_BASENAMES.has(base)) return true;
   const ext = path.posix.extname(base);
   if (ext && SENSITIVE_EXTS.has(ext)) return true;

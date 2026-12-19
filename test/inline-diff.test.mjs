@@ -1111,3 +1111,57 @@ test('Inline Diff UX 5: window pointerover executes strictly 0 getComputedStyle 
     client.destroy();
   }
 });
+
+test('Inline Diff retries synchronous failures, deduplicates live requests and ignores late replies after remount', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win, doc, body, makeNode } = createInlineDiffTestDom();
+  const conv = makeNode('div', { 'data-testid': 'conversation-view' });
+  const row = makeNode('div', { class: 'group flex w-full', 'data-ag-diff-uri': 'file:///repo/change.js' });
+  const badge = makeNode('span', { 'data-testid': 'diff-line-count' });
+  badge.textContent = '+3 -1';
+  row.appendChild(badge);
+  conv.appendChild(row);
+  body.appendChild(conv);
+  const ids = [];
+  const hover = () => {
+    win.dispatchEvent({ type: 'pointerover', target: badge });
+    t.mock.timers.tick(111);
+  };
+  let client = inlineDiff.createInlineDiffClient({ win, doc });
+  win.__agPrismInlineDiffCall = raw => {
+    const id = JSON.parse(raw).id;
+    ids.push(id);
+    if (ids.length === 1) throw new Error('offline');
+    if (ids.length === 2) win.__agPrismInlineDiffResolve(id, { ok: false, error: 'temporary' });
+  };
+  try {
+    hover();
+    hover();
+    assert.equal(ids.length, 2);
+    assert.equal(client.getDebugState().pendingSize, 0);
+    hover();
+    hover();
+    assert.equal(ids.length, 3);
+    t.mock.timers.tick(5500);
+    hover();
+    assert.equal(ids.length, 4);
+    client.destroy();
+    assert.equal(client.getDebugState().pendingSize, 0);
+    client = inlineDiff.createInlineDiffClient({ win, doc });
+    hover();
+    assert.ok(ids[4] > ids[3]);
+    win.__agPrismInlineDiffResolve(ids[3], { ok: true });
+    assert.equal(client.getDebugState().pendingSize, 1);
+    win.__agPrismInlineDiffResolve(ids[4], { ok: true });
+    hover();
+    assert.equal(ids.length, 5, 'successful response cached');
+    for (let i = 0; i < 34; i++) {
+      row.setAttribute('data-ag-diff-uri', 'file:///repo/change-' + i + '.js');
+      hover();
+    }
+    assert.equal(client.getDebugState().pendingSize, 32);
+    row.setAttribute('data-ag-diff-uri', 'file:///repo/change-0.js');
+    hover();
+    assert.equal(ids.length, 40, 'evicted requests can be retried');
+  } finally { client.destroy(); }
+});

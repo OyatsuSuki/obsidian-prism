@@ -128,9 +128,9 @@
     '[data-testid="artifact-row"]',
   ].join(', ');
 
+  const NO_PREVIEW_IDS = ['binary-file-no-preview', 'artifact-pdf-fallback', 'artifact-no-preview'];
   const AUX_FILE_VIEW_SELECTOR = [
-    '[data-testid="binary-file-no-preview"]',
-    '[data-testid="artifact-pdf-no-preview"]',
+    ...NO_PREVIEW_IDS.map(id => '[data-testid="' + id + '"]'),
     '[data-omni-aux-error]',
     '[data-omni-aux-file]',
   ].join(', ');
@@ -687,7 +687,7 @@
     };
     let destroyed = false;
 
-    let rpcSeq = 0;
+    W.__agPrismOmniSeq ||= 0;
     let tabSeq = 0;
     const pendingRpc = new Map();
     const processedTextNodes = new WeakSet();
@@ -807,21 +807,21 @@
     }
 
     // ── Bridge / RPC Client (`__agPrismOmniBridge` + `__agPrismOmniCall`) ────
+    let previousResolver;
+    function resolveRpc(id, res) {
+      const entry = pendingRpc.get(id);
+      if (entry) {
+        clearTimeout(entry.timer);
+        pendingRpc.delete(id);
+        entry.resolve(res);
+      } else if (typeof previousResolver === 'function') {
+        try { previousResolver(id, res); } catch {}
+      }
+    }
     function installRpcResolver() {
-      if (!W) return;
-      const prevResolve = typeof W.__agPrismOmniResolve === 'function' ? W.__agPrismOmniResolve : null;
-      W.__agPrismOmniResolve = (id, res) => {
-        const entry = pendingRpc.get(id);
-        if (entry) {
-          clearTimeout(entry.timer);
-          pendingRpc.delete(id);
-          entry.resolve(res);
-          return;
-        }
-        if (prevResolve && prevResolve !== W.__agPrismOmniResolve) {
-          try { prevResolve(id, res); } catch (_) {}
-        }
-      };
+      if (!W || W.__agPrismOmniResolve === resolveRpc) return;
+      previousResolver = W.__agPrismOmniResolve;
+      W.__agPrismOmniResolve = resolveRpc;
     }
 
     function callOmniRpc(action, params = {}, timeoutMs = 6000) {
@@ -832,7 +832,7 @@
         }
         if (typeof W.__agPrismOmniCall === 'function') {
           installRpcResolver();
-          const id = ++rpcSeq;
+          const id = ++W.__agPrismOmniSeq;
           return new Promise((resolve) => {
             const timer = setTimeout(() => { pendingRpc.delete(id); resolve({ ok: false, timeout: true }); }, timeoutMs);
             pendingRpc.set(id, { resolve, timer });
@@ -986,16 +986,16 @@
 
       if (browserCtx && typeof browserCtx.openUrlInBrowserPane === 'function') {
         try {
-          let mappedHostTabId = preferredTabId ? logicalTabIdMap.get(preferredTabId) || preferredTabId : '';
-          if (reduxStore && preferredTabId && logicalTabIdMap.has(preferredTabId)) {
+          let mappedHostTabId = preferredTabId;
+          if (reduxStore && logicalTabIdMap.size) {
             const preSt = reduxStore.getState?.() || {};
             const preHasV2 = Boolean(preSt.sidePanelV2);
-            const prePane = getSidePanelPaneSlice(preHasV2 ? preSt.sidePanelV2 : preSt.sidePanel, treeId);
-            const stillOpen = prePane?.tabs?.find((t) => t.id === mappedHostTabId);
-            if (!stillOpen) {
-              logicalTabIdMap.delete(preferredTabId);
-              mappedHostTabId = preferredTabId;
-            } else if (stillOpen.content?.customView?.customPaneKey === 'browser') {
+            const prePane = getSidePanelPaneSlice(preSt.sidePanelV2 || preSt.sidePanel, treeId);
+            const tabs = new Map(prePane?.tabs?.map(tab => [tab.id, tab]));
+            for (const [key, id] of logicalTabIdMap) if (!tabs.has(id)) logicalTabIdMap.delete(key);
+            const stillOpen = tabs.get(logicalTabIdMap.get(preferredTabId));
+            if (stillOpen?.content?.customView?.customPaneKey === 'browser') {
+              mappedHostTabId = stillOpen.id;
               let curInp = {};
               try { curInp = JSON.parse(stillOpen.content.customView.serializedInputs || '{}'); } catch (_) {}
               if (curInp.initialUrl !== url) {
@@ -1030,7 +1030,11 @@
                   });
                 if (matchedTab) {
                   activeTabId = matchedTab.id;
-                  if (preferredTabId) logicalTabIdMap.set(preferredTabId, matchedTab.id);
+                  if (preferredTabId) {
+                    logicalTabIdMap.delete(preferredTabId);
+                    logicalTabIdMap.set(preferredTabId, matchedTab.id);
+                    if (logicalTabIdMap.size > 64) logicalTabIdMap.delete(logicalTabIdMap.keys().next().value);
+                  }
                 }
                 openHostSidePanel(reduxStore, hasV2, st, treeId);
                 if (title && matchedTab) {
@@ -2034,8 +2038,7 @@
         return viewEl;
       }
       const isChildLeaf =
-        tid === 'binary-file-no-preview' ||
-        tid === 'artifact-pdf-no-preview' ||
+        NO_PREVIEW_IDS.includes(tid) ||
         viewEl.hasAttribute?.('data-omni-aux-error') ||
         viewEl.hasAttribute?.('data-omni-aux-file') ||
         matchesShallowHostError(viewEl);
@@ -2208,8 +2211,7 @@
       const tid = String(viewEl?.getAttribute?.('data-testid') || '');
       if (
         viewEl?.isConnected &&
-        (tid === 'binary-file-no-preview' ||
-          tid === 'artifact-pdf-no-preview' ||
+        (NO_PREVIEW_IDS.includes(tid) ||
           viewEl.hasAttribute?.('data-omni-aux-error') ||
           viewEl.hasAttribute?.('data-omni-aux-file'))
       ) {
@@ -2748,6 +2750,10 @@ broadcastThemeAndLocaleSync();
         item.resolve({ ok: false, disposed: true });
       }
       pendingRpc.clear();
+      if (W.__agPrismOmniResolve === resolveRpc) {
+        if (previousResolver) W.__agPrismOmniResolve = previousResolver;
+        else delete W.__agPrismOmniResolve;
+      }
       logicalTabIdMap.clear();
       detachRuntime(true);
     }
@@ -2766,6 +2772,7 @@ broadcastThemeAndLocaleSync();
         dockOpen: false,
         lastOpenedTab: lastOpenedTab ? { ...lastOpenedTab } : null,
         openedTabsCount: openedNativeTabs.length,
+        mappedTabsCount: logicalTabIdMap.size,
         menuOpen: Boolean(activeMenuEl && activeMenuEl.isConnected),
       };
     }

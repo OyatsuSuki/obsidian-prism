@@ -296,7 +296,7 @@ const isDead=()=>fsmState===INLINE_DIFF_STATES.DISPOSED||extDead();
 const setBoxFsm=(box,next)=>{if(!box)return DIFF_BOX_STATES.CLOSED;const cur=box._agDiffFsmState;if(cur&&cur!==next&&!(DIFF_BOX_TRANSITIONS[cur]||[]).includes(next))return cur;box._agDiffFsmState=next;sa(box,'data-fsm-state',next);return next;};
 
 const pending=new Map(),cache=new Map(),inflight=new Map(),animTimers=new Set(),focusRafs=new Set();
-let hoverTmr=0,syncTmr=0,reqSeq=1,allowNative=false,ctxMenu=null,styleEl=null,selfApi=null;
+let hoverTmr=0,syncTmr=0,allowNative=false,ctxMenu=null,styleEl=null,selfApi=null;
 const stats={inlineDiffToggleCount:0};
 const mk=(t,c,x,...ks)=>{const e=doc.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;for(const k of ks)if(k)e.appendChild(k);return e;};
 const byId=(id)=>(isFn(doc?.getElementById)?doc.getElementById(id):null);
@@ -327,7 +327,7 @@ let p=byId(PORTAL_ID)||qs(doc.body,'#'+PORTAL_ID);
 if(!p&&isFn(doc.createElement)){p=markNoTrOwned(doc.createElement('div'));p.id=PORTAL_ID;sa(p,'id',PORTAL_ID);if(p.style)p.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:9990;contain:layout style';doc.body.appendChild(p);}
 return p||doc.body;
 }
-function onResolve(id,resp){const e=pending.get(id);if(!e)return;pending.delete(id);if(e.timer)clearTimeout(e.timer);try{e.resolve(resp||null);}catch{}}
+function onResolve(id,resp){pending.get(id)?.(resp||null);}
 if(win){try{win.__agPrismInlineDiffResolve=onResolve;}catch{}}
 
 function findHostRow(badgeEl){
@@ -353,20 +353,35 @@ return spanHost||cl(badgeEl,'button, [role="button"]')||badgeEl.parentElement||n
 
 function requestDaemon(uri,hints,expand=false){
 if(isDead()||!uri||!isFn(win?.__agPrismInlineDiffCall))return null;
+const reqId=win.__agPrismInlineDiffSeq=(win.__agPrismInlineDiffSeq||0)+1;
 const isCr=Boolean(hints?.isCreated),expFlag=Boolean(expand),key=`${uri}|${Number(hints?.additions)||0}:${Number(hints?.deletions)||0}|${isCr?1:0}|${expFlag?1:0}`,hit=cache.get(key);
-if(hit){if(Date.now()-hit.at<=(hit.ttl||CACHE_TTL))return{reqId:reqSeq++,cached:hit.resp,promise:Promise.resolve(hit.resp)};cache.delete(key);}
-const ex=inflight.get(key);if(ex)return{reqId:reqSeq++,promise:ex};
+if(hit){if(Date.now()-hit.at<=(hit.ttl||CACHE_TTL))return{reqId,cached:hit.resp,promise:Promise.resolve(hit.resp)};cache.delete(key);}
+const ex=inflight.get(key);if(ex)return{reqId,promise:ex};
 try{win.__agPrismInlineDiffResolve=onResolve;}catch{}
-while(pending.size>=MAX_PENDING){const ok=pending.keys().next().value,o=pending.get(ok);pending.delete(ok);if(o?.timer)clearTimeout(o.timer);try{o?.resolve?.({ok:false,error:'evicted'});}catch{}}
-const reqId=reqSeq++,ch=hints&&(hints.additions>0||hints.deletions>0||isCr)?{additions:Math.max(0,Math.trunc(Number(hints.additions)||0)),deletions:Math.max(0,Math.trunc(Number(hints.deletions)||0)),...(isCr?{isCreated:true}:{})}:undefined;
-const promise=new Promise((resolve)=>{
-const timer=setTimeout(()=>{if(!pending.delete(reqId))return;inflight.delete(key);resolve({ok:false,error:'timeout'});},TIMEOUT_MS);
-pending.set(reqId,{resolve:(resp)=>{inflight.delete(key);if(isObj(resp)){const neg=(!resp.ok&&DET_ERR_RE.test(String(resp.error||resp.reason||'')))||(resp.ok&&resp.mode==='binary');if(resp.ok||neg){while(cache.size>=CACHE_MAX){const ok=cache.keys().next().value;if(ok===undefined)break;cache.delete(ok);}cache.set(key,{at:Date.now(),ttl:neg?NEG_TTL:CACHE_TTL,resp});}}resolve(resp);},timer});
+while(pending.size>=MAX_PENDING)pending.values().next().value({ok:false,error:'evicted'});
+const ch=hints&&(hints.additions>0||hints.deletions>0||isCr)?{additions:Math.max(0,Math.trunc(Number(hints.additions)||0)),deletions:Math.max(0,Math.trunc(Number(hints.deletions)||0)),...(isCr?{isCreated:true}:{})}:undefined;
+let resolve;
+const promise=new Promise(done=>{resolve=done;});
+const finish=resp=>{
+ if(pending.get(reqId)!==finish)return;
+ pending.delete(reqId);clearTimeout(timer);
+ if(inflight.get(key)===promise)inflight.delete(key);
+ if(isObj(resp)){
+  const neg=(!resp.ok&&DET_ERR_RE.test(String(resp.error||resp.reason||'')))||(resp.ok&&resp.mode==='binary');
+  if(resp.ok||neg){
+   if(cache.size>=CACHE_MAX)cache.delete(cache.keys().next().value);
+   cache.set(key,{at:Date.now(),ttl:neg?NEG_TTL:CACHE_TTL,resp});
+  }
+ }
+ resolve(resp);
+};
+const timer=setTimeout(()=>finish({ok:false,error:'timeout'}),TIMEOUT_MS);
+pending.set(reqId,finish);
+inflight.set(key,promise);
 const reqObj={id:reqId,action:'readInlineDiff',uri};if(ch)reqObj.hints=ch;if(expFlag)reqObj.expand=true;
 try{win.__agPrismInlineDiffCall(JSON.stringify(reqObj));}
-catch{const r=pending.get(reqId);if(r){pending.delete(reqId);if(r.timer)clearTimeout(r.timer);}inflight.delete(key);resolve({ok:false,error:'rpc-error'});}
-});
-if(inflight.size<16)inflight.set(key,promise);return{reqId,promise};
+catch{finish({ok:false,error:'rpc-error'});}
+return{reqId,promise};
 }
 
 function createFloatActs(onOpenSb,onCollapse){
@@ -622,7 +637,8 @@ if(fsmState===INLINE_DIFF_STATES.DISPOSED)return;setFsm(INLINE_DIFF_STATES.DISPO
 for(const tid of animTimers)clearTimeout(tid);animTimers.clear();
 for(const rid of focusRafs){try{win?.cancelAnimationFrame?.(rid);}catch{}}focusRafs.clear();clearHover();
 if(syncTmr){clearTimeout(syncTmr);syncTmr=0;}closeCtxMenu();
-for(const e of pending.values()){if(e?.timer)clearTimeout(e.timer);try{e?.resolve?.(null);}catch{}}pending.clear();inflight.clear();cache.clear();
+for(const finish of pending.values())finish(null);
+cache.clear();
 if(win&&win.__agPrismInlineDiffResolve===onResolve){try{delete win.__agPrismInlineDiffResolve;}catch{}}
 if(isFn(win?.removeEventListener))for(const[t,fn,o]of EVS){try{win.removeEventListener(t,fn,o);}catch{}}
 if(isFn(doc?.querySelectorAll)){

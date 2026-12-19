@@ -3147,7 +3147,8 @@ test('omni-client: CSS token alignment, zero legacy dock, vm.Script/Channel 2 bo
     const client = omniMod.createOmniClient({ window, document });
     client.sync({ omniModule: 'on' });
     binShell.remove();
-    window.__agPrismOmniResolve(pendingReplies.shift().id, { ok: true, baseUrl: 'http://127.0.0.1:46701', token: 'tok_race1' });
+    const firstId = pendingReplies.shift().id;
+    window.__agPrismOmniResolve(firstId, { ok: true, baseUrl: 'http://127.0.0.1:46701', token: 'tok_race1' });
     await flushMicrotasks();
     assert.equal(document.querySelector('#ag-prism-aux-portal [data-testid="ag-omni-aux-iframe"]'), null);
     client.destroy();
@@ -3164,6 +3165,8 @@ test('omni-client: CSS token alignment, zero legacy dock, vm.Script/Channel 2 bo
       client2.sync({ omniModule: 'on' });
       const switcher = document.querySelector('#ag-prism-aux-portal [data-testid="ag-omni-aux-switcher"]');
       switcher.children[1].click();
+      assert.ok(pendingReplies[0].id > firstId);
+      window.__agPrismOmniResolve(firstId, { ok: true, baseUrl: 'http://127.0.0.1:46701', token: 'old' });
       window.__agPrismOmniResolve(pendingReplies.shift().id, { ok: true, baseUrl: 'http://127.0.0.1:46702', token: 'tok_race2' });
       await flushMicrotasks();
       assert.equal(document.querySelector('#ag-prism-aux-portal [data-testid="ag-omni-aux-iframe"]'), null);
@@ -3432,7 +3435,7 @@ test('OmniServer: loopback token auth, /meta bounded slice, /stream HTTP 206 Ran
   assert.equal((await httpGetRaw(`${info.baseUrl}/health?token=${info.token}`)).statusCode, 200);
 
   // Sensitive file 403 across HTTP routes and RPC
-  for (const name of ['.env', '.env.local', 'tls-cert.pem', 'service.key', 'keys.txt', 'credentials.json', 'secrets.json']) {
+  for (const name of ['.env', '.env.local', 'tls-cert.pem', 'service.key', 'keys.txt', 'credentials.json', 'secrets.json', 'obsidian-prism-proxy.json']) {
     const fp = path.join(tmpDir, name);
     fs.writeFileSync(fp, 'TOP_SECRET=1\n', 'utf8');
     assert.equal(isSensitiveFilePath(fp), true);
@@ -3670,4 +3673,41 @@ test('OmniServer: Host/Origin/CORS/CSP hardening, UNC/executable/symlink blocks 
     cursor = chunkRes.nextOffset;
   }
   assert.equal(assembled, utf8Sample);
+});
+
+test('Omni rejects proxy credentials and atomic staging files', async () => {
+  const { NETWORK_PROXY_FILENAME } = await import('../src/daemon/network-proxy-store.mjs');
+  for (const name of [NETWORK_PROXY_FILENAME, NETWORK_PROXY_FILENAME.toUpperCase(), '.' + NETWORK_PROXY_FILENAME + '.123.abcdef.tmp']) {
+    assert.equal(isSensitiveFilePath('/config/' + name), true);
+    assert.equal(isSensitiveFilePath('C:\\config\\' + name), true);
+  }
+  assert.equal(isSensitiveFilePath('/docs/proxy.json'), false);
+  assert.equal(isSensitiveFilePath('/docs/obsidian-prism-proxy-example.json'), false);
+});
+
+test('Omni mounts the 2.42 PDF and generic fallback surfaces and bounds live tab mappings', async () => {
+  const { window, document } = createFakeDomEnvironment();
+  const host = mountMockHostRoot(document);
+  for (const id of ['artifact-pdf-fallback', 'artifact-no-preview']) {
+    const shell = document.createElement('div');
+    shell.className = 'relative h-full w-full';
+    const leaf = document.createElement('div');
+    leaf.setAttribute('data-testid', id);
+    leaf.setAttribute('data-file-uri', 'file:///projects/demo/' + id + '.pdf');
+    shell.appendChild(leaf);
+    document.body.appendChild(shell);
+  }
+  const client = omniMod.createOmniClient({ window, document });
+  try {
+    client.sync({ omniModule: 'on' }, { baseUrl: 'http://127.0.0.1:46000', token: 'fixture' });
+    await flushMicrotasks();
+    assert.equal(document.querySelectorAll('[data-testid="ag-omni-aux-switcher"]').length, 2);
+    const open = i => client.openInHostNativeBrowserTab('https://example.org/' + i, { preferredTabId: 'viewer-' + i });
+    for (let i = 0; i < 70; i++) assert.equal(open(i), true);
+    assert.equal(client.getState().mappedTabsCount, 64);
+    const pane = host.state.sidePanelV2.conversationPanes[host.cascadeId];
+    pane.tabs = pane.tabs.slice(-2);
+    open(71);
+    assert.equal(client.getState().mappedTabsCount, 3);
+  } finally { client.destroy(); }
 });

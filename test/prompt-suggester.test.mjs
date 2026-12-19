@@ -1256,6 +1256,26 @@ test('Shortcut safety: Tab does NOT hijack when html[data-ag-pp-open="1"] or foc
   assert.equal(tabExt.defaultPrevented, false, 'Tab must NOT hijack focus navigation on external buttons');
   assert.equal(dom.getCounts().lexicalDispatchCount, 0, 'Must NOT insert suggestion when external button is focused');
 
+  lexicalEl.focus();
+  const yieldTab = () => {
+    const event = new fakeWin.Event('keydown', { bubbles: true });
+    event.key = 'Tab';
+    lexicalEl.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(dom.getCounts().lexicalDispatchCount, 0);
+  };
+  const badge = fakeDoc.createElement('span');
+  badge.setAttribute('data-testid', 'suggested-input-tab-badge');
+  lexicalEl.parentElement.appendChild(badge);
+  yieldTab();
+  badge.remove();
+  for (const [attr, value] of [['aria-expanded', 'true'], ['aria-activedescendant', 'suggestion-1']]) {
+    lexicalEl.setAttribute(attr, value);
+    yieldTab();
+    lexicalEl.removeAttribute(attr);
+  }
+  fakeDoc.body.appendChild(badge); // A native prediction outside this composer has no priority here.
+
   // 场景 4：焦点回到主输入框且无阻断浮层 -> Tab 正常接受建议
   lexicalEl.focus();
   const tabOk = new fakeWin.Event('keydown', { bubbles: true });
@@ -1810,4 +1830,36 @@ test('suggester-client performs tail-scan pruning, drains MutationObserver via t
 
   fakeWin.__agPrismSuggester.destroy();
   assert.equal(mo.disconnected, true);
+});
+
+test('Suggester drops stale reinjection replies and bounds sidebar running state', async () => {
+  const dom = createFakeSuggesterDom();
+  const { fakeWin, fakeDoc, convView } = dom;
+  const ids = [];
+  fakeWin.__agPrismSuggestCall = raw => ids.push(JSON.parse(raw).id);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT_DIR, 'vendor/prompt-suggester/suggester-client.js'), 'utf8'), fakeWin);
+  const mount = () => fakeWin.__agPrismSuggesterFactory({ window: fakeWin, document: fakeDoc });
+  mount().destroy();
+  const client = mount();
+  try {
+    assert.ok(ids[1] > ids[0]);
+    assert.equal(fakeWin.__agPrismSuggesterResolve(ids[0], { ok: true, config: { enabled: false } }), false);
+    assert.equal(fakeWin.__agPrismSuggesterResolve(ids[1], { ok: true, config: { enabled: true, ttlMinutes: 1 } }), true);
+    await Promise.resolve();
+    const row = fakeDoc.createElement('div');
+    row.setAttribute('data-testid', 'conversation-row-sidebar');
+    row.setAttribute('data-ag-cs-row-running', '1');
+    fakeDoc.body.appendChild(row);
+    for (let i = 0; i < 100; i++) {
+      row.setAttribute('data-cascade-id', 'bg-' + i);
+      convView.setAttribute('data-cascade-id', 'active-' + i);
+      client.checkAgentStateTransition();
+    }
+    assert.equal(client.getDebugState().sidebarRunning, 64);
+    assert.ok(client.getDebugState().trackedSessions <= 24);
+    row.remove();
+    dom.advanceNow(61000);
+    client.checkAgentStateTransition();
+    assert.equal(client.getDebugState().sidebarRunning, 0);
+  } finally { client.destroy(); }
 });
