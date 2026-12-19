@@ -1076,6 +1076,17 @@ try { for (let d = 0, f = readReactFiber(optEl); d < 8 && f; d++, f = f.return) 
 return false;
 }
 const S_PM = '[data-testid="permissions-menu"]', pm = () => win?.__agPrismPermIcons || G.__agPrismPermIcons;
+const S_PT = '[data-testid="permissions-selector-trigger"]';
+const offPerm = getDomBus()?.subscribe?.('perm', syncPermissionsMenuState, {
+  priority: 'low', throttleMs: 80, attributes: true,
+  attributeFilter: ['aria-label', 'data-ag-perm-mode', 'data-testid', 'data-ag-perm-preset'],
+  filter({ target, attributeName: key, addedNodes }) {
+    if (key === 'data-ag-perm-preset' && ha(target, key)) return false;
+    if (cl(target, S_PT)) return true;
+    for (const node of addedNodes || []) if (isM(node, S_PT) || (node.children?.length && qs(node, S_PT))) return true;
+  },
+});
+const onHistory = () => schedNonDiffTimer(syncPermissionsMenuState, 20);
 function syncPermissionsMenuState() {
   if (isDead() || !doc?.querySelectorAll) return;
   try { pm()?.sync?.(doc, mut, setA); } catch {}
@@ -1350,7 +1361,7 @@ const t = ev?.target;
 if (isDead() || !t?.closest) return;
 const clickedCv = cl(t, S_CV);
 if (isFormalConv(clickedCv)) cachedConvView = clickedCv;
-const pt = cl(t, '[data-testid="permissions-selector-trigger"]');
+const pt = cl(t, S_PT);
 if (pt || cl(t, S_PM)) {
 if (pt) { const dd = ga(pt, 'data-disabled'); if (pt.disabled || ha(pt, 'disabled') || ga(pt, 'aria-disabled') === 'true' || (dd != null && dd !== 'false')) return; }
 win?.requestAnimationFrame?.(() => { if (!isDead()) syncPermissionsMenuState(); });
@@ -1380,6 +1391,7 @@ if (jumpUserTurn(ev.key === 'ArrowUp' ? -1 : 1, ev.target)) ev.preventDefault?.(
 if (win && typeof win.addEventListener === 'function') {
 win.addEventListener('click', onDocClickCapture, true);
 win.addEventListener('keydown', onWinKeyDown);
+win.addEventListener('popstate', onHistory);
 }
 // ── Public Lifecycle API ───────────────────────────────────────────────
 function sync(flags = null) {
@@ -1417,11 +1429,13 @@ refreshOutlineLocaleTexts();
     function destroy() {
       if (outlineFsm === S_DS) return;
       setOutFsm(S_DS);
+      offPerm?.();
+      win?.removeEventListener?.('popstate', onHistory);
       try { pm()?.destroy?.(doc); } catch {}
       cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide(); sbClip?.destroy?.();
       foldFeedbackTimer = cTO(foldFeedbackTimer);
       ambientThrottleTimer = 0;
-      pulses.forEach((clear) => clear());
+      pulses.forEach((clear) => { clear(); });
       nonDiffAnimTimers.forEach(clearTimeout);
       nonDiffAnimTimers.clear();
       ovSecAnimRafs.forEach(cAF);

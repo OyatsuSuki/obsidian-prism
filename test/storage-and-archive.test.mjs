@@ -2032,3 +2032,104 @@ test('archive ENOSPC reattaches the live brain or records a quarantine that bloc
     else assert.equal(fs.readFileSync(note, 'utf8'), 'live');
   }
 });
+
+test('#453 Windows exit and rescue probes request window titles only for Antigravity', async () => {
+  const gate = await import('../sidecars/daemon/archive-process-gate.mjs');
+  const { checkDesktopHostAbsentAfterFailure } = await import('../sidecars/daemon/archive-storage-probe.mjs');
+  const system = '"System","4","Services","0","240 K"';
+  const desktop = '"Antigravity.exe","53001","Console","1","110,000 K"';
+  const title = desktop + ',"Running","User","0:00:05","Antigravity"';
+  const baseArgs = ['/NH', '/FO', 'CSV'];
+  const titleArgs = ['/FI', 'IMAGENAME eq Antigravity.exe', ...baseArgs, '/V'];
+  const calls = [];
+  const opts = {
+    hostPid: 999999, selfPid: 1234, cdpPort: 59999, cdpAlreadyRefused: true,
+    killFn() { throw Object.assign(new Error(), { code: 'ESRCH' }); },
+    probeCdpPortFn: async () => ({ status: 'refused' }),
+    lockfilePath: 'test.lock', probeLockfileFn: () => ({ released: true, status: 'absent' }),
+  };
+  const probe = (base, verbose) => (bin, args) => {
+    calls.push([bin, args]);
+    return Buffer.from(args.includes('/V') ? verbose : base);
+  };
+  const rescue = execAsync => checkDesktopHostAbsentAfterFailure({
+    ...opts, targetPlatform: 'win32', hooks: { execAsync },
+    deps: { ...gate, winAntigravityExeRe: gate.WIN_ANTIGRAVITY_EXE_RE },
+  });
+  assert.equal(await rescue(probe(system)), true);
+  assert.deepEqual(calls.splice(0), [['tasklist.exe', baseArgs]]);
+  const base = [system, desktop].join('\r\n');
+  assert.equal(await rescue(probe(base, title)), false);
+  assert.deepEqual(calls.splice(0), [['tasklist.exe', baseArgs], ['tasklist.exe', titleArgs]]);
+  const check = verbose => gate.evaluateWindowsHostExitGateSync({ ...opts, exec: probe(base, verbose) });
+  assert.equal(check(title).blockers[0].windowTitle, 'Antigravity');
+  assert.equal(check(desktop + ',"Running","User","0:00:05","App, ""Title"""').blockers[0].windowTitle, 'App, "Title"');
+  assert.equal(check('情報: 該当なし').running, false);
+  const sidecar = title.replace('"Antigravity"', '"N/A"');
+  const clear = await gate.evaluateWindowsHostExitGateAsync({ ...opts, execAsync: probe(base, sidecar) });
+  assert.equal(clear.running, false);
+  assert.equal(clear.ignoredSidecars[0].pid, 53001);
+  for (const bad of ['', 'garbage', desktop, sidecar.slice(0, -1), sidecar + '\r\ninvalid']) {
+    assert.equal(check(bad).running, true, bad);
+  }
+  assert.equal(await rescue(probe(system + '\r\ntruncated')), false);
+});
+
+test('#453 base timeout falls back to three targeted queries and rejects malformed results', async () => {
+  const gate = await import('../sidecars/daemon/archive-process-gate.mjs');
+  const timeout = Object.assign(new Error(), { code: null, killed: true, signal: 'SIGTERM' });
+  const noMatch = Buffer.from([0xd0, 0xc5, 0xcf, 0xa2, 0x3a, 0x20, 0x2d]); // GBK 信息:
+  const opts = { lockfilePath: 'test.lock', probeLockfileFn: () => ({ released: true, status: 'absent' }) };
+  const calls = [];
+  const query = ls => (_bin, args) => {
+    calls.push(args);
+    if (!args.includes('/FI')) throw timeout;
+    return args[1] === 'IMAGENAME eq language_server*' ? ls : noMatch;
+  };
+  const clear = await gate.evaluateWindowsHostExitGateAsync({ ...opts, execAsync: query(noMatch) });
+  assert.equal(clear.running, false);
+  assert.deepEqual(calls.map(args => [args[1], args.includes('/V')]), [
+    ['/FO', false], ['IMAGENAME eq language_server*', false], ['IMAGENAME eq Antigravity.exe', true], ['IMAGENAME eq agy.exe', false],
+  ]);
+  const ls = '"language_server.exe","61234","Console","1","90,000 K"';
+  const check = raw => gate.evaluateWindowsHostExitGateSync({ ...opts, exec: query(raw) });
+  assert.equal(check(ls).blockers[0].pid, 61234);
+  for (const bad of ['invalid', ls.replace('61234', '0'), ls.replace('language_server', 'other'), 'INFO: none\ninvalid']) {
+    assert.equal(check(bad).running, true, bad);
+  }
+  const killed = await gate.evaluateWindowsHostExitGateAsync({ ...opts, execAsync: async () => { throw timeout; } });
+  assert.equal(killed.blockers[0].imageName, '<probe-error:ETIMEDOUT>');
+});
+
+test('#453 fast loop caches only completed clear probes and still checks locks', async () => {
+  const { evaluateWindowsFastLoopGuardSync } = await import('../sidecars/daemon/archive-process-gate.mjs');
+  const state = { lastCheckedAt: 0 };
+  let now = 1000, calls = 0, released = true;
+  const run = output => evaluateWindowsFastLoopGuardSync({
+    lsCheckState: state, lsCheckIntervalMs: 500, nowFn: () => now,
+    probeLockfileFn: () => ({ released }),
+    exec() {
+      calls++;
+      now += 1500;
+      if (output instanceof Error) throw output;
+      return output;
+    },
+  });
+  for (const bad of ['', 'truncated', 'INFO:', 'INFO: none\nINFO: invalid', '"unexpected","0"',
+    '"language_server.exe","42","Console","1","8 K"', new Error()]) {
+    assert.equal(run(bad).running, true);
+    assert.equal(state.lastCheckedAt, 0);
+  }
+  assert.equal(run('INFO: No tasks are running.').running, false);
+  assert.equal(state.lastCheckedAt, now);
+  const completed = calls;
+  now += 499;
+  assert.equal(run('').running, false);
+  released = false;
+  assert.equal(run('').running, true);
+  assert.equal(calls, completed);
+  now++;
+  released = true;
+  assert.equal(run('').running, true);
+  assert.equal(calls, completed + 1);
+});

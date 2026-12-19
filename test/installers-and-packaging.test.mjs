@@ -2387,6 +2387,29 @@ test('remove continues after a window failure and closes each connected session'
   assert.deepEqual(closed, applied);
 });
 
+test('#448 version files publish after new and replaced dependencies, package.json last', t => {
+  const targetDir = mkTmp();
+  t.after(() => fs.rmSync(targetDir, { recursive: true, force: true }));
+  const entries = [
+    { path: 'package.json', data: '{}' },
+    { path: 'plugin.json', data: '{}' },
+    { path: INSTALL_MANIFEST_FILENAME, data: '{}' },
+    { path: 'src/a.mjs', data: "import './b.mjs';" },
+    { path: 'src/b.mjs', data: "import './c.mjs';" },
+    { path: 'src/c.mjs', data: 'export {};' },
+  ];
+  fs.mkdirSync(path.join(targetDir, 'src'));
+  for (const file of ['src/a.mjs', 'src/b.mjs', 'plugin.json']) fs.writeFileSync(path.join(targetDir, file), '');
+  const order = [];
+  applyManifestAtomicUpgrade({
+    targetDir, stagedFiles: entries, manifest: buildInstallManifest({ entries }),
+    _testHooks: { beforeCommitFile: file => order.push(file) },
+  });
+  assert.deepEqual(order.slice(0, 3), ['src/c.mjs', 'src/b.mjs', 'src/a.mjs']);
+  assert.deepEqual(order.slice(3, 5).sort(), [INSTALL_MANIFEST_FILENAME, 'plugin.json']);
+  assert.equal(order.at(-1), 'package.json');
+});
+
 test('upgrade links the baseline daemon at every publication and rollback', async t => {
   const root = mkTmp();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -2452,11 +2475,16 @@ test('upgrade links the baseline daemon at every publication and rollback', asyn
     },
   }), /force full rollback/);
   assert.deepEqual(failures, []);
-  assert.deepEqual(new Set(published.slice(0, 4)), new Set([
+  const newModules = [
     'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
     'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
-  ]));
-  assert.ok(published.length >= 241);
+    'sidecars/daemon/archive-win-tasklist.mjs', 'src/compiler/bundle-source-stats.cjs',
+  ];
+  assert.deepEqual(new Set(published.slice(0, newModules.length)), new Set(newModules));
+  for (const file of ['archive-process-gate.mjs', 'archive-storage-probe.mjs']) {
+    assert.ok(published.indexOf('sidecars/daemon/' + file) >= newModules.length);
+  }
+  assert.ok(published.length >= 243);
   assert.deepEqual(rolledBack, [...published].reverse());
   t.diagnostic(`${published.length + 1} publication and ${rolledBack.length + 1} rollback states linked`);
 });
@@ -2491,6 +2519,7 @@ test('both sync paths reject omitted static module dependencies before publishin
     ['vendor/panel/app.mjs', "import './missing.mjs';", /missing\.mjs/],
     ['vendor/panel/main.cjs', "require('./missing.cjs');", /missing\.cjs/],
     ['sidecars/daemon/main.mjs', "import { read }\n from './response-limit.mjs';", /response-limit\.mjs/],
+    ['sidecars/daemon/archive-storage-probe.mjs', "import { queryWindowsGateCsvAsync } from './archive-win-tasklist.mjs';", /archive-win-tasklist\.mjs/],
     ['src/main.cjs', "const helper = require( /* local */ './helper.cjs');", /helper\.cjs/],
     ['src/main.cjs', 'const helper = require(`./helper.cjs`);', /helper\.cjs/],
     ['src/start.mjs', "import './setup.js';", /setup\.js/],
@@ -2536,6 +2565,8 @@ test('installed fallback without an inventory preserves unknown files under mana
   t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
   const target = path.join(homeDir, 'plugin');
   copyUpdatedRuntimeFromRepo(ROOT_DIR, target);
+  assert.ok(cdp.SYNC_SUBDIRS.includes('sidecars'));
+  assert.ok(fs.existsSync(path.join(target, 'sidecars/daemon/archive-win-tasklist.mjs')));
   fs.unlinkSync(path.join(target, INSTALL_MANIFEST_FILENAME));
   const keep = ['vendor/extra-user.json', 'assets/personal.css', 'sidecars/custom/local.json', 'src/settings.json'];
   for (const rel of keep) {

@@ -113,12 +113,12 @@
     if (tok) rec.toks.add(tok);
     try {
       const ex = findHabStyle(d) || (rec.el && rec.el.parentNode ? rec.el : null);
-      if (ex) { if (ex.textContent !== HABITAT_LIGHT_CSS) ex.textContent = HABITAT_LIGHT_CSS; return (rec.el = ex); }
+      if (ex) { if (ex.textContent !== HABITAT_LIGHT_CSS) ex.textContent = HABITAT_LIGHT_CSS; rec.el = ex; return ex; }
       const st = d.createElement('style');
       st.id = HABITAT_LIGHT_STYLE_ID; st.setAttribute?.('id', HABITAT_LIGHT_STYLE_ID); st.setAttribute?.('data-ag-owned', '1');
       st.textContent = HABITAT_LIGHT_CSS;
       (d.head || d.documentElement || d.body)?.appendChild?.(st);
-      return (rec.el = st);
+      rec.el = st; return st;
     } catch { return null; }
   };
   const releaseHabitatStyle = (d, tok) => {
@@ -250,8 +250,8 @@
   (() => {
     const sil = new Set();
     for (let y = 0; y <= 7; y++) for (let x = 2; x <= 13; x++) sil.add(`${x},${y}`);
-    for (let y = 5; y <= 6; y++) [0, 1, 14, 15].forEach((x) => sil.add(`${x},${y}`));
-    for (let y = 8; y <= 9; y++) [3, 5, 10, 12].forEach((x) => sil.add(`${x},${y}`));
+    for (let y = 5; y <= 6; y++) [0, 1, 14, 15].forEach((x) => { sil.add(`${x},${y}`); });
+    for (let y = 8; y <= 9; y++) [3, 5, 10, 12].forEach((x) => { sil.add(`${x},${y}`); });
     const glow = (x, y) =>
       y <= 9 && !sil.has(`${x},${y}`) && [-1, 0, 1].some((dx) => [-1, 0, 1].some((dy) => sil.has(`${x + dx},${y + dy}`)));
     const X0 = -3;
@@ -298,7 +298,7 @@
 
   const RIGID_LAYERS = new WeakSet();
   const SYM_LAYERS = new WeakSet();
-  Object.values(PROPS).forEach((l) => RIGID_LAYERS.add(l));
+  for (const l of Object.values(PROPS)) RIGID_LAYERS.add(l);
   Object.values(SYMS).forEach((l) => {
     RIGID_LAYERS.add(l);
     SYM_LAYERS.add(l);
@@ -513,8 +513,9 @@
     return key;
   }
 
+  function canvasCtx(cv) { cv._ctx ||= cv.getContext('2d'); return cv._ctx; }
   function renderPixelLayers(canvas, dpr, oxGrid, oyGrid, pxSize, palette, layers, options = {}) {
-    const ctx = options.ctx || canvas._ctx || (canvas._ctx = canvas.getContext('2d'));
+    const ctx = options.ctx || canvasCtx(canvas);
     if (!ctx) return;
     const cssW = canvas.width / dpr;
     const cssH = canvas.height / dpr;
@@ -599,7 +600,7 @@
       let off = canvas.__agRotOff;
       const docRef = canvas.ownerDocument;
       if (!off && docRef && isFn(docRef.createElement)) off = canvas.__agRotOff = docRef.createElement('canvas');
-      const offCtx = off ? off._ctx || (off._ctx = off.getContext('2d')) : null;
+      const offCtx = off ? canvasCtx(off) : null;
       if (!offCtx) {
         rotC(ctx); paintElastic(ctx);
       } else {
@@ -1491,11 +1492,9 @@
     let miniPileEnabled = !!roster.minis;
     let orchestrator = !!options.orchestrator;
     let prismaticCoat = readChromaSaved();
-    const sharedSessionGates =
-      !options.storage && hostEl && typeof hostEl === 'object'
-        ? (hostEl.__opChromaGates || (hostEl.__opChromaGates = { tuned: false, forged: false }))
-        : { tuned: false, forged: false };
-    const chromaGates = sharedSessionGates;
+    const shareGates = !options.storage && hostEl && typeof hostEl === 'object';
+    const chromaGates = (shareGates && hostEl.__opChromaGates) || { tuned: false, forged: false };
+    if (shareGates && !hostEl.__opChromaGates) hostEl.__opChromaGates = chromaGates;
     const chromaTapTimes = [];
     let chromaPhase = 0;
     const chromaSparks = [];
@@ -1533,7 +1532,7 @@
 
     const CANVAS_W = 96, CANVAS_H = 84, OX = 8, OY = 17, PEEK_Y = 7, MINI_PEEK_Y = 2;
     if (isFn(hostEl.replaceChildren)) hostEl.replaceChildren();
-    else if (isFn(hostEl.removeChild)) { let c; while ((c = hostEl.firstChild || hostEl.children?.[0])) hostEl.removeChild(c); }
+    else if (isFn(hostEl.removeChild)) { while (hostEl.firstChild || hostEl.children?.[0]) hostEl.removeChild(hostEl.firstChild || hostEl.children[0]); }
     else if (Array.isArray(hostEl.children)) hostEl.children.length = 0;
 
     const zeroCv = (cv, drop) => {
@@ -1564,7 +1563,7 @@
       if (cv.style) Object.assign(cv.style, { pointerEvents: 'auto', cursor: 'grab', touchAction: 'none', transformOrigin: '20px 26px' });
       miniGroupEl.appendChild(cv);
       mc.canvas = mc.el = cv;
-      mc._ctx = isFn(cv.getContext) ? (cv._ctx = cv.getContext('2d')) : null;
+      mc._ctx = isFn(cv.getContext) ? canvasCtx(cv) : null;
       mc.lastFrameKey = null;
     };
     const dropPtrCleanup = (e) => {
@@ -1609,7 +1608,7 @@
       btn.appendChild(cv);
       actor.el = btn;
       actor.canvas = cv;
-      actor._ctx = isFn(cv.getContext) ? (cv._ctx = cv.getContext('2d')) : null;
+      actor._ctx = isFn(cv.getContext) ? canvasCtx(cv) : null;
       if (beforeNode?.parentNode === hostEl && isFn(hostEl.insertBefore)) hostEl.insertBefore(btn, beforeNode);
       else hostEl.appendChild(btn);
     };
@@ -1644,7 +1643,7 @@
       const wNow = getWallNow();
       if (!force && habModeC && abs(wNow - habModeAt) < 1000) return habModeC;
       habModeAt = wNow;
-      return (habModeC = resolveHabitatModeForTime(wNow, habitatSeed, scheduleWatchUntil));
+      habModeC = resolveHabitatModeForTime(wNow, habitatSeed, scheduleWatchUntil); return habModeC;
     };
     const isLightTheme = () => doc?.documentElement?.getAttribute?.('data-ag-cs-theme') === 'light';
     const resolveHabitatToneKey = (lightKind, dark) => {
@@ -1682,7 +1681,7 @@
           rx += r - 1;
         }
       }
-      return (habSvgCache[mode] = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="30" viewBox="0 0 24 30" shape-rendering="crispEdges">${rects.join('')}</svg>`)}")`);
+      habSvgCache[mode] = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="30" viewBox="0 0 24 30" shape-rendering="crispEdges">${rects.join('')}</svg>`)}")`; return habSvgCache[mode];
     };
     const renderHabitatProp = (force = false) => {
       if (isVramSleepState()) return;
@@ -1839,7 +1838,7 @@
       for (const cid of getTowerMembers(a.id)) {
         const ent = getEnt(cid);
         if (ent?.el?.style) {
-          const seq = (ent.glideSeq = (ent.glideSeq || 0) + 1);
+          ent.glideSeq = (ent.glideSeq || 0) + 1; const seq = ent.glideSeq;
           ent.glideUntil = now + 320;
           ent.el.style.transition = 'transform 320ms cubic-bezier(.22,1,.36,1)';
           later(340, () => {
@@ -1885,7 +1884,7 @@
       clearReboundTm();
       reboundTm = later(120, () => {
         reboundTm = null;
-        if (!isStageResizing()) planReboundTargets().forEach(({ a, tx }, idx) => (idx ? later(55 * idx, () => launchRebound(a, tx)) : launchRebound(a, tx)));
+        if (!isStageResizing()) planReboundTargets().forEach(({ a, tx }, idx) => { if (idx) later(55 * idx, () => launchRebound(a, tx)); else launchRebound(a, tx); });
       });
     };
     const onStageResizeReleased = () => {
@@ -2049,7 +2048,7 @@
       for (const e of allActiveEnts()) {
         if (visited.has(e.id)) continue;
         const chain = getTowerMembers(e.id);
-        chain.forEach((cid) => visited.add(cid));
+        for (const cid of chain) visited.add(cid);
         if (chain.length >= 2) out.push(chain);
       }
       return out;
@@ -2116,6 +2115,7 @@
     };
 
     const spawnChromaBurst = (cx, cy, count = 12, gentle = false) => {
+      if (isWindowBlurred()) return;
       for (let i = 0; i < count; i++) {
         if (chromaSparks.length >= 48) chromaSparks.shift();
         const ang = gentle
@@ -2450,7 +2450,7 @@
         type: 'chase', start: tickIdx + 1,
         segs: [mkSeg(approach, x0, tx, 'walk'), mkSeg(6, tx, tx, 'wave', { face: -catDir }), mkSeg(flee, tx, x0, 'walk', { hop: true })],
       };
-      const serial = (crabSerial += 1), t0 = (approach + 1) * TICK;
+      const serial = ++crabSerial, t0 = (approach + 1) * TICK;
       const alive = () => serial === crabSerial && !disposed && !reducedMotion && actors[cat.id] === cat && !cat.dragging && !cat.stackedOn && !dozing;
       later(t0, () => { if (alive()) { startClip(cat, 'wow', 500, { sym: 'bang' }); renderAllFrames(); } });
       later(t0 + 500, () => { if (alive()) startClip(cat, 'walk', 1200, { patrolDir: catDir, mirror: catDir > 0, sym: 'spark', symDurationMs: 600 }); });
@@ -2537,7 +2537,7 @@
         fxCanvas.height = th;
         if (fxCanvas.style) { fxCanvas.style.width = `${wCss}px`; fxCanvas.style.height = `${hCss}px`; }
       }
-      const ctx = fxCanvas._ctx || (fxCanvas._ctx = fxCanvas.getContext('2d'));
+      const ctx = canvasCtx(fxCanvas);
       if (!ctx) { chromaSparks.length = 0; releaseFxCanvas(); return; }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, wCss, hCss);
@@ -2589,6 +2589,7 @@
             startClip(a, 'write', twRem, { face: 'left', sym: 'note' });
           }
         }
+        if (a.y < -0.4 && !a.dragging && !a.ballisticActive && !a.leap && !a.stackedOn) startEntityBallistic(a, 0, 0, { noSnap: true });
         let pose = resolvePoseFor(a, now);
         const st = seqStep(a);
 
@@ -3073,7 +3074,7 @@
     const DUETS = [['chatGreet', 0.4], ['lookNod', 0.25], ['catRub', 0.2], ['readAlong', 0.15]];
     const pickDuet = () => {
       let r = random();
-      for (const [k, w] of DUETS) if ((r -= w) < 0) return k;
+      for (const [k, w] of DUETS) { r -= w; if (r < 0) return k; }
       return 'chatGreet';
     };
 
@@ -3147,7 +3148,7 @@
       }
       const specFn = THEATER_SCRIPTS[name] || THEATER_SCRIPTS.chatGreet;
       const spec = specFn({ mains, now });
-      const serial = (duetSerial += 1);
+      const serial = ++duetSerial;
       duetUntil = now + (spec.dur || 2500);
       const alive = () => serial === duetSerial && !disposed && !stageBusy() && !reducedMotion && !isHostSleeping() && !isWindowBlurred();
       const exec = (step) => {
@@ -3234,6 +3235,11 @@
       }
       return false;
     };
+    const flightEnded = (ent, id) => {
+      if (!disposed && id === ent.flying && !ent.dragging) return false;
+      if (ent.flightOwner === id) ent.ballisticActive = false;
+      return true;
+    };
     const startGravitySettle = (subRoot, targetHolderId) => {
       if (!subRoot) return;
       const subLen = getTowerMembers(subRoot.id).length;
@@ -3255,12 +3261,13 @@
         landSettle(holder && !holder.dragging && getTowerMembers(holder.id).length + subLen <= maxTowerDepthAllowed() ? holder : null, false);
         renderAllFrames(); return;
       }
-      const settleId = (subRoot.flying += 1);
+      const settleId = ++subRoot.flying;
+      subRoot.flightOwner = settleId;
       subRoot.ballisticActive = true;
       syncDirectMotionDomAttr(subRoot, isMiniEnt(subRoot) ? subRoot.canvas : subRoot.el);
       let vy = 0.65, prev = nowMs();
       const step = (now) => {
-        if (disposed || settleId !== subRoot.flying || subRoot.dragging) { if (disposed || subRoot.dragging) subRoot.ballisticActive = false; return; }
+        if (flightEnded(subRoot, settleId)) return;
         const k = max(0.5, min(2.5, (now - prev) / 16.6667)); prev = now;
         let holder = targetHolderId ? getEnt(targetHolderId) : null;
         if (holder && (holder.dragging || getTowerMembers(holder.id).includes(subRoot.id) || getTowerMembers(holder.id).length + subLen > maxTowerDepthAllowed())) holder = null;
@@ -3344,7 +3351,8 @@
 
     // 统一主宠 + 迷你蟹弹道物理循环
     const launchEntity = (ent, vx0, vy0, bopts = {}) => {
-      const mini = isMiniEnt(ent), flightId = (ent.flying += 1);
+      const mini = isMiniEnt(ent), flightId = ++ent.flying;
+      ent.flightOwner = flightId;
       const hasReboundTarget = !mini && typeof bopts.reboundTargetX === 'number' && isFin(bopts.reboundTargetX);
       const vLim = mini ? 14 : 18, maxVx = hasReboundTarget ? 64 : vLim;
       let vx = clamp(vx0, -maxVx, maxVx), vy = clamp(vy0, -vLim, vLim), bounces = 0, scattered = false;
@@ -3354,7 +3362,7 @@
       syncDirectMotionDomAttr(ent, mini ? ent.canvas : ent.el);
       let prev = nowMs();
       const step = (now) => {
-        if (disposed || flightId !== ent.flying || ent.dragging) { if (disposed || ent.dragging) ent.ballisticActive = false; return; }
+        if (flightEnded(ent, flightId)) return;
         if (isDocHidden() || isHostSleeping() || parked) {
           if (hasReboundTarget) {
             const { minAx, maxAx } = actorBoundsX();
@@ -3449,7 +3457,7 @@
         return;
       }
       if (!mini && bopts.anticipate && ent.y === 0 && !ent.stackedOn) {
-        const prepId = (ent.flying += 1);
+        const prepId = ++ent.flying;
         ent.ballisticActive = false;
         playSeq(ent, [['squash', 2, 2, -1]]);
         later(TICK * 2, () => { if (ent.flying === prepId && !ent.dragging) launchEntity(ent, vx0, vy0, bopts); });
@@ -3569,7 +3577,7 @@
         evt.stopPropagation?.();
         const now = nowMs(), dt = max(4, now - lastMoveT), prevY = justStarted ? startY : (ent.y || 0), nextY = clamp(startY + dyTotal, -180, 0);
         const nextX = clamp(startX + dxTotal, cachedA, cachedB), prevX = justStarted ? startX : mini ? ent.px : ent.x;
-        const vx = (ent.vx = ent.vx * 0.4 + ((nextX - prevX) / dt) * 9.6);
+        const vx = ent.vx * 0.4 + ((nextX - prevX) / dt) * 9.6; ent.vx = vx;
         ent.vy = ent.vy * 0.4 + ((nextY - prevY) / dt) * 9.6;
         ent.rot = clamp(-vx * 0.7, -14, 14);
         lastMoveT = now; ent.y = nextY;
@@ -3682,7 +3690,7 @@
     };
 
     for (const a of activeMainActors()) bindEntityPointer(a);
-    if (miniPileEnabled) miniCrabs.forEach((mc) => mc.el && bindEntityPointer(mc));
+    if (miniPileEnabled) for (const mc of miniCrabs) if (mc.el) bindEntityPointer(mc);
 
     const hasDozeTransition = (now) =>
       activeMainActors().some((a) => a.overridePose && now < a.overrideUntil);
@@ -3693,7 +3701,7 @@
     const canDrawNow = () => !isVramSleepState() && !isWindowBlurred() && !isPpOpen();
     const syncPwr = () => {
       if (disposed) return;
-      if (isHostDetached() || parked || isDocHidden() || isHostSleeping()) { syncHeartbeat(); reclaimStageVram(); return; }
+      if (isVramSleepState()) return syncHeartbeat();
       if (!isAttrB()) { wb = false; if (dozing) { wakeUp(); return; } }
       syncHeartbeat();
       if (!theaterTimer && currentTickMs > 0 && !dozing && !reducedMotion) scheduleTheater();
@@ -3751,11 +3759,12 @@
     const faceToward = (from, to) => (!from || !to || to.x >= from.x ? 'right' : 'left');
 
     const isQS = (now = nowMs()) => dozing && !stageBusy() && !hasDozeTransition(now) && dAt > 0 && now - dAt >= qMs;
-    const isHbPaused = (now = nowMs()) => isHostDetached() || parked || isDocHidden() || isHostSleeping() || isPpOpen() || (isWindowBlurred() && (dozing || !inTrans())) || (reducedMotion && !inTrans()) || (isQS(now) && !inTrans());
+    const isHbPaused = (now = nowMs()) => isVramSleepState() || isPpOpen() ||
+      ((isWindowBlurred() || reducedMotion || isQS(now)) && !inTrans());
     const onHeartbeat = () => {
       if (disposed) return;
       const now = nowMs();
-      if (isHbPaused(now)) { syncHeartbeat(now); if (isVramSleepState()) reclaimStageVram(); return; }
+      if (isHbPaused(now)) return syncHeartbeat(now);
       tickIdx += 1; updateBalance(); ecoTick(now); renderAllFrames(now); syncHeartbeat(now);
     };
     function syncHeartbeat(now = nowMs()) {
@@ -3764,6 +3773,7 @@
       else if (dozing && !stageBusy() && !hasDozeTransition(now)) targetMs = DOZE_TICK;
       if (targetMs === 0 || dozing || reducedMotion) { clearTimeout(theaterTimer); theaterTimer = 0; }
       else if (!theaterTimer) scheduleTheater();
+      if (isWindowBlurred() && (chromaSparks.length || !fxCanvasCleared)) { chromaSparks.length = 0; releaseFxCanvas(); }
       if (isVramSleepState()) reclaimStageVram();
       if (targetMs === currentTickMs) return;
       if (tickTimer !== null) { clearInterval(tickTimer); tickTimer = null; }
@@ -3940,17 +3950,17 @@
         w.symUntil = now + 1500;
       }
       if (reducedMotion) {
-        mains.forEach((a) =>
+        for (const a of mains) {
           startClip(
             a,
             workerSet.has(a) ? 'happy' : a.kind === 'whale' ? 'whaleSpout' : 'happy',
             900,
             workerSet.has(a) ? { sym: 'heart' } : {}
-          )
-        );
+          );
+        }
         return;
       }
-      mains.forEach((a) => hop(a, 'jiggle'));
+      for (const a of mains) hop(a, 'jiggle');
     };
 
     // ── 9 大 Slash 指令专属微剧场（2.4~2.8s，演完归零 0fps）──────────────────
@@ -4073,21 +4083,21 @@
           else if (a.kind === 'cat') startClip(a, 'happy', 2000, { face: clawd ? faceToward(a, clawd) : 'left', sym: 'spark' });
           else startClip(a, 'happy', 2000, { face: cat ? faceToward(a, cat) : 'right', sym: 'heart' });
         }
-        if (!reducedMotion) mains.forEach((a) => hop(a, 'happy'));
+        if (!reducedMotion) for (const a of mains) hop(a, 'happy');
         recordInteraction('aura-complete', mains.length > 2 ? 'multi' : 'clawd-cat', now);
       },
       campSwitch() { campHandoff(); },
       'model-shift'() { chromaGates.tuned = true; for (const w of workingActors()) gaze(w, 'left', 800, true, 'spark'); },
-      'vial-opened'() { chromaGates.tuned = true; activeMainActors().forEach((a) => gaze(a, 'left', 820, false, 'spark')); },
+      'vial-opened'() { chromaGates.tuned = true; for (const a of activeMainActors()) gaze(a, 'left', 820, false, 'spark'); },
       'code-copied'() {
         chromaGates.forged = true; const now = nowMs();
         for (const w of workingActors()) { w.nodY = PX; w.nodUntil = now + 180; w.sym = 'note'; w.symUntil = now + 850; }
       },
       'files-changed'() { chromaGates.forged = true; for (const w of workingActors()) startClip(w, 'salute', 780, { sym: 'spark' }); },
       complete() { chromaGates.forged = true; celebrateDone(); },
-      orchestrator(p) { orchestrator = !!p.on; if (orchestrator) activeMainActors().forEach((a) => gaze(a, 'left', 900, true, 'spark')); },
+      orchestrator(p) { orchestrator = !!p.on; if (orchestrator) for (const a of activeMainActors()) gaze(a, 'left', 900, true, 'spark'); },
       streamDone(p) {
-        if (p.error) { activeMainActors().forEach((a) => startClip(a, 'worry', 1500, { sym: 'sweat' })); return; }
+        if (p.error) { for (const a of activeMainActors()) startClip(a, 'worry', 1500, { sym: 'sweat' }); return; }
         chromaGates.forged = true; celebrateDone();
       },
       ripple(p) {
@@ -4111,7 +4121,7 @@
         for (const a of activeMainActors()) if (!a.dragging && !a.seq) startClip(a, 'squash', 240);
       },
     };
-    const syncVis = () => { syncHeartbeat(); if (isVramSleepState()) reclaimStageVram(); else if (!isWindowBlurred()) renderAllFrames(); };
+    const syncVis = () => { syncHeartbeat(); if (!isVramSleepState() && !isWindowBlurred()) renderAllFrames(); };
     const handleNotify = (event, payload) => {
       if (disposed) return;
       const fn = hasOwn(NOTIFY, event) ? NOTIFY[event] : null;
@@ -4468,11 +4478,11 @@
         for (const id of [dragRafId, typeRaf, resizeRaf]) if (id && cAF) try { cAF(id); } catch {}
         dragRafId = typeRaf = resizeRaf = 0; dragRafPending = false;
         clearTimeout(pauseTimer); clearTimeout(theaterTimer);
-        pendingTimers.forEach((t) => clearTimeout(t)); pendingTimers.clear();
+        for (const t of pendingTimers) clearTimeout(t); pendingTimers.clear();
         try { reducedMq?.removeEventListener?.('change', onReducedChange) ?? reducedMq?.removeListener?.(onReducedChange); } catch {}
         pairCooldowns.clear();
         try { reclaimStageVram(); zeroCv(fxCanvas, 1); for (const e of [...liveMains, ...miniCrabs]) if (e) { e._ctx = null; zeroCv(e.canvas, 1); } } catch {}
-        cleanups.forEach((fn) => fn());
+        for (const fn of cleanups) fn();
         for (const n of [miniGroupEl, ...liveMains.map((a) => a.el), fxCanvas, habitatEl]) rmNode(n);
         releaseHabitatStyle(doc, habStyleTok);
       },

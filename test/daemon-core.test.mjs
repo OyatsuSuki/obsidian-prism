@@ -291,6 +291,43 @@ function makeMinimalDaemon({
   return daemon;
 }
 
+test('#448 persistent version mismatch stops after three injections but keeps probing for repair', async () => {
+  const daemon = makeMinimalDaemon();
+  const logs = [];
+  daemon.log = message => logs.push(message);
+  let version = 'old', injections = 0;
+  const { entry } = makeMockEntry({ evalHandler: async expr => {
+    if (expr === daemon.injectExpr) { injections++; return { status: 'ok' }; }
+    return { ready: true, isHostDom: true, hasPrism: true, prismAttr: version,
+      hasRepoBridge: true, hasThoughtBridge: true, hasUsageBridge: true };
+  } });
+  const tick = () => daemon.verifyAndHealEntry(entry, true);
+  for (const reset of [
+    () => entry.sidebarDocument++,
+    () => { daemon.codeHash = 'new-code'; },
+    () => { daemon.cdp.PLUGIN_VERSION = 'new-version'; },
+    () => { version = 'other-runtime'; },
+  ]) {
+    const before = injections;
+    for (let i = 0; i < 3; i++) assert.equal((await tick()).ready, true);
+    logs.length = 0;
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await tick(), { alive: true, ready: false, isHostDom: true, versionMismatch: true });
+    }
+    assert.equal(injections, before + 3);
+    assert.equal(logs.filter(m => /version mismatch/i.test(m)).length, 1);
+    reset();
+  }
+  await tick();
+  version = daemon.cdp.PLUGIN_VERSION;
+  assert.equal((await tick()).ready, true);
+  assert.equal(entry.versionMismatch, null);
+  version = 'other-runtime';
+  const before = injections;
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(injections, before + 3);
+});
+
 function makeUsageRec(id, { total = 5000, calls = 2, stepCount = 12, lastModifiedSec = 1763500000, dbMtimeSec = 0, dbSize = 0, subagent = false, parentId = '' } = {}) {
   const dayKey = usageCore.homeDayKey(new Date(lastModifiedSec * 1000));
   return {

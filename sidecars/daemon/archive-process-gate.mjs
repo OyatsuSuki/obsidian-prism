@@ -6,11 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { probeWindowsStorageBusySync, probeWindowsStorageBusyAsync, probeStorageBaselineDriftSync } from './archive-storage-probe.mjs';
+import {
+  WIN_ANTIGRAVITY_EXE_RE,
+  WIN_TASKLIST_NO_MATCH_RE,
+  WIN_TASKLIST_LS_ARGS,
+  parseCsvFields,
+  decodeWindowsConsoleOutput,
+  formatProbeErrorCode,
+  queryWindowsGateCsvSync,
+  queryWindowsGateCsvAsync,
+} from './archive-win-tasklist.mjs';
+
+export { WIN_ANTIGRAVITY_EXE_RE, parseCsvFields, decodeWindowsConsoleOutput };
 
 export const WIN_HOST_PROCESS_RE = /^(?:language_server[^"]*|antigravity|agy)\.exe$/i;
 export const WIN_LS_ONLY_PROCESS_RE = /^language_server[^"]*\.exe$/i;
 export const WIN_AGY_ONLY_PROCESS_RE = /^agy\.exe$/i;
-export const WIN_ANTIGRAVITY_EXE_RE = /^antigravity\.exe$/i;
 export const POSIX_LS_RE = /(?:^|[/"'])language_server(?:[^\s/]*)?(?:\s|$)/i;
 export const POSIX_ANTIGRAVITY_APP_RE = /(?:^|[/"'])Antigravity(?:\s+Helper(?:\s+\([^)]+\))?)?\.app\/Contents\/MacOS\//i;
 export const POSIX_DESKTOP_MAIN_APP_RE = /(?:^|[/"'])Antigravity\.app\/Contents\/MacOS\/Antigravity["']?(?:\s|$)/i;
@@ -226,67 +237,6 @@ function resolveWindowsAgyCommandLinesCached(pids, resolver) {
   return map;
 }
 
-export function parseCsvFields(line) {
-  const s = String(line || '').trim();
-  if (!s) return [];
-  const fields = [];
-  let i = 0;
-  while (i < s.length) {
-    if (s[i] === '"') {
-      i += 1;
-      let val = '';
-      while (i < s.length) {
-        if (s[i] === '"') {
-          if (s[i + 1] === '"') {
-            val += '"';
-            i += 2;
-            continue;
-          }
-          i += 1;
-          break;
-        }
-        val += s[i];
-        i += 1;
-      }
-      fields.push(val);
-      while (i < s.length && s[i] !== ',') i += 1;
-      if (i < s.length && s[i] === ',') {
-        i += 1;
-        if (i === s.length) fields.push('');
-      }
-    } else {
-      const nextComma = s.indexOf(',', i);
-      if (nextComma < 0) {
-        fields.push(s.slice(i).trim());
-        break;
-      }
-      fields.push(s.slice(i, nextComma).trim());
-      i = nextComma + 1;
-      if (i === s.length) fields.push('');
-    }
-  }
-  return fields;
-}
-
-export function decodeWindowsConsoleOutput(buf) {
-  if (typeof buf === 'string') return buf;
-  if (!buf || (typeof buf.byteLength !== 'number' && !Buffer.isBuffer(buf))) return String(buf ?? '');
-  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-  if (raw.length === 0) return '';
-  const utf8 = raw.toString('utf8');
-  if (!utf8.includes('\uFFFD')) return utf8;
-  for (const enc of ['gb18030', 'big5', 'shift_jis', 'euc-kr']) {
-    try {
-      const decoded = new TextDecoder(enc, { fatal: false }).decode(raw);
-      if (!decoded.includes('\uFFFD')) return decoded;
-    } catch {}
-  }
-  try {
-    return new TextDecoder('gb18030', { fatal: false }).decode(raw);
-  } catch {}
-  return utf8;
-}
-
 export function isWindowlessTasklistTitle(title) {
   return WINDOWLESS_TITLE_RE.test(String(title || '').trim());
 }
@@ -492,7 +442,6 @@ export function probeLoopbackPortStatusAsync(port, { timeoutMs = 450, host = '12
   });
 }
 
-
 export function probeWindowsLockfileReleasedSync(lockfilePath, fsImpl = fs) {
   const target = String(lockfilePath || '').trim();
   if (!target) return { released: false, existed: false, status: 'unknown' };
@@ -633,19 +582,17 @@ function runWinGateCheck({ csvText, selfPid, hostPid, ownDaemonPid, cdpPort = 0,
 export function evaluateWindowsHostExitGateSync(opts = {}) {
   const { hostPid = 0, ownDaemonPid = 0, cdpAlreadyRefused = false, lockfilePath = resolveWindowsAntigravityLockfilePath(), selfPid = process.pid, exec = execFileSync, killFn = process.kill, tasklistCsv = null, probeLockfileFn = probeWindowsLockfileReleasedSync, queryCommandLines = null, defaultGeminiDir = path.join(os.homedir(), '.gemini'), defaultAppDataDir = '', convDir = '', probeStorageBusyFn = null, ignoreConvDirSelfMtime = false, ignoreFileNames = null, verifiedIsolatedAgyPids = null } = opts;
   try {
-    const rawCsv = tasklistCsv !== null && tasklistCsv !== undefined ? tasklistCsv : exec('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], { encoding: 'buffer', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-    const csvText = decodeWindowsConsoleOutput(rawCsv);
+    const csvText = tasklistCsv !== null && tasklistCsv !== undefined ? decodeWindowsConsoleOutput(tasklistCsv) : queryWindowsGateCsvSync(exec, selfPid);
     return runWinGateCheck({ csvText, selfPid, hostPid, ownDaemonPid, cdpAlreadyRefused, lockfilePath, killFn, probeLockfileFn, queryCommandLines, defaultGeminiDir, defaultAppDataDir, convDir, probeStorageBusyFn, ignoreConvDirSelfMtime, ignoreFileNames, verifiedIsolatedAgyPids });
   } catch (err) {
-    return { running: true, blockers: [{ imageName: `<probe-error:${String(err?.code || 'ERR')}>`, pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
+    return { running: true, blockers: [{ imageName: `<probe-error:${formatProbeErrorCode(err)}>`, pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
   }
 }
 
 export async function evaluateWindowsHostExitGateAsync(opts = {}) {
   const { hostPid = 0, ownDaemonPid = 0, cdpPort = 0, lockfilePath = resolveWindowsAntigravityLockfilePath(), selfPid = process.pid, execAsync = defaultExecFileAsync, killFn = process.kill, tasklistCsv = null, probeCdpPortFn = null, probeLockfileFn = probeWindowsLockfileReleasedSync, queryCommandLines = null, defaultGeminiDir = path.join(os.homedir(), '.gemini'), defaultAppDataDir = '', convDir = '', probeStorageBusyFn = null, ignoreConvDirSelfMtime = false, ignoreFileNames = null, verifiedIsolatedAgyPids = null } = opts;
   try {
-    const rawCsv = tasklistCsv !== null && tasklistCsv !== undefined ? tasklistCsv : await execAsync('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], { encoding: 'buffer', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024 });
-    const csvText = decodeWindowsConsoleOutput(rawCsv);
+    const csvText = tasklistCsv !== null && tasklistCsv !== undefined ? decodeWindowsConsoleOutput(tasklistCsv) : await queryWindowsGateCsvAsync(execAsync, selfPid);
     const cdpRes = cdpPort > 0 ? await probeLoopbackPortStatusAsync(cdpPort, { connectFn: probeCdpPortFn }) : { unreachable: false, status: 'unknown' };
     const sig = prepareWinGateSignals({ selfPid, hostPid, lockfilePath, killFn, probeLockfileFn });
     const baseArgs = { csvText, selfPid, hostPid, ownDaemonPid, cdpPort, cdpStatus: cdpRes.status, ...sig, queryCommandLines, defaultGeminiDir, defaultAppDataDir, convDir, ignoreConvDirSelfMtime, ignoreFileNames, verifiedIsolatedAgyPids };
@@ -660,7 +607,7 @@ export async function evaluateWindowsHostExitGateAsync(opts = {}) {
     }
     return classifyWindowsVerboseGate({ ...baseArgs, storageProbeResult });
   } catch (err) {
-    return { running: true, blockers: [{ imageName: `<probe-error:${String(err?.code || 'ERR')}>`, pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
+    return { running: true, blockers: [{ imageName: `<probe-error:${formatProbeErrorCode(err)}>`, pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
   }
 }
 
@@ -688,26 +635,32 @@ export function evaluateWindowsFastLoopGuardSync(opts = {}) {
         return { running: true, blockers: [{ imageName: 'storage', pid: 0, reason: storageRes?.reason || 'storage-busy' }], ignoredAcp: [], ignoredSidecars: [] };
       }
     }
-    if (lsCheckState && typeof lsCheckState === 'object' && lsCheckIntervalMs > 0 && (tasklistCsv === null || tasklistCsv === undefined)) {
+    const cacheable = lsCheckState && typeof lsCheckState === 'object' && lsCheckIntervalMs > 0 && tasklistCsv == null;
+    if (cacheable) {
       const now = nowFn();
       if (lsCheckState.lastCheckedAt && now >= lsCheckState.lastCheckedAt && now - lsCheckState.lastCheckedAt < lsCheckIntervalMs) {
         return { running: false, blockers: [], ignoredAcp: [], ignoredSidecars: [] };
       }
-      lsCheckState.lastCheckedAt = now;
     }
     const rawCsv = tasklistCsv !== null && tasklistCsv !== undefined
       ? tasklistCsv
-      : exec('tasklist.exe', ['/FI', 'IMAGENAME eq language_server*', '/NH', '/FO', 'CSV'], { encoding: 'buffer', windowsHide: true, timeout: 3000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-    const csvText = decodeWindowsConsoleOutput(rawCsv);
-    for (const rawLine of String(csvText || '').split(/\r?\n/)) {
+      : exec('tasklist.exe', WIN_TASKLIST_LS_ARGS, { encoding: 'buffer', windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    const csvText = decodeWindowsConsoleOutput(rawCsv).trim();
+    const lines = WIN_TASKLIST_NO_MATCH_RE.test(csvText) ? [] : csvText.split(/\r?\n/);
+    for (const rawLine of lines) {
       const fields = parseCsvFields(rawLine);
+      if (tasklistCsv == null && (fields.length !== 5 || !WIN_LS_ONLY_PROCESS_RE.test(fields[0]) || !/^[1-9]\d*$/.test(fields[1]))) {
+        return { running: true, blockers: [{ imageName: '<invalid-tasklist-csv>', pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
+      }
       if (fields.length >= 2 && WIN_LS_ONLY_PROCESS_RE.test(fields[0])) {
         return { running: true, blockers: [{ imageName: fields[0], pid: Number(fields[1]) || 0 }], ignoredAcp: [], ignoredSidecars: [] };
       }
     }
+    // Cache only a completed, clear probe. Slow queries and blockers must not consume the next interval.
+    if (cacheable) lsCheckState.lastCheckedAt = nowFn();
     return { running: false, blockers: [], ignoredAcp: [], ignoredSidecars: [] };
   } catch (err) {
-    return { running: true, blockers: [{ imageName: `<probe-error:${String(err?.code || 'ERR')}>`, pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
+    return { running: true, blockers: [{ imageName: `<probe-error:${formatProbeErrorCode(err)}>`, pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
   }
 }
 

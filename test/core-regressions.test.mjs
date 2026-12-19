@@ -2180,3 +2180,34 @@ test('BOM config survives transient parse failures and only retired keys leave r
   fs.rmdirSync(store.CONFIG_FILE);
   assert.equal(store.readConfig({ strict: true }).futureOption, undefined);
 });
+
+test('stat epochs reuse shared source stats across real hits and a missed shard only within the pass', t => {
+  const root = mkTmp('prism-stat-epoch-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cachePath = path.join(root, '.bundle-cache');
+  const opts = { cachePath };
+  const build = name => cdp.findChannel(name).build(cdp.DEFAULT_CONFIG, opts);
+  for (const name of ['omni', 'inlineDiff', 'wallpaper']) build(name);
+  fs.unlinkSync(path.join(cachePath, 'ch-inlineDiff.json'));
+  cdp.resetBundleCacheStats();
+  const shared = path.join(ROOT, 'cdp.js');
+  const stat = fs.statSync;
+  let reads = 0;
+  fs.statSync = (file, ...args) => {
+    if (file === shared) reads++;
+    return stat(file, ...args);
+  };
+  try {
+    cdp.beginStatEpoch();
+    try {
+      build('omni');
+      cdp.beginStatEpoch();
+      try { build('inlineDiff'); } finally { cdp.endStatEpoch(); }
+      build('wallpaper');
+      assert.equal(cdp.getBundleCacheStats().channelFastStatHits, 2);
+      assert.equal(reads, 1);
+    } finally { cdp.endStatEpoch(); }
+    build('omni');
+    assert.equal(reads, 2, 'a later check must read fresh stats');
+  } finally { fs.statSync = stat; }
+});

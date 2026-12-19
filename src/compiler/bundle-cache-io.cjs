@@ -7,7 +7,6 @@ const path = require('path');
 const {
   IS_WIN,
   isSymlinkPathSync,
-  getFileSig,
 } = require('../utils/fs-safe.cjs');
 const {
   STYLE_ID,
@@ -31,63 +30,7 @@ const {
   isValidChannelCacheEntry,
 } = require('./cache-validate.cjs');
 
-// 收集所有会影响打包/通道输出的自源模块（cdp.js + 工具/配置真相源 + src/compiler + src/channels）
-function listSelfFingerprintFiles(rootDir) {
-  const files = [{ rel: 'cdp.js', fullPath: path.join(rootDir, 'cdp.js'), optional: false }];
-  const fixedSrc = [
-    'src/utils/fs-safe.cjs',
-    'src/config/schema.cjs',
-  ];
-  for (const rel of fixedSrc) {
-    files.push({ rel, fullPath: path.join(rootDir, ...rel.split('/')), optional: true });
-  }
-  for (const subDir of ['src/compiler', 'src/channels']) {
-    const absDir = path.join(rootDir, ...subDir.split('/'));
-    try {
-      const names = fs.readdirSync(absDir).filter((n) => n.endsWith('.cjs') || n.endsWith('.mjs')).sort();
-      for (const name of names) {
-        files.push({ rel: `${subDir}/${name}`, fullPath: path.join(absDir, name), optional: true });
-      }
-    } catch {}
-  }
-  return files;
-}
-
-function collectFilesStatTuples(fileSpecs) {
-  const out = [];
-  for (const item of fileSpecs) {
-    if (!item || !item.fullPath) return null;
-    try {
-      const st = fs.statSync(item.fullPath);
-      out.push([item.rel, st.mtimeMs, st.size, st.ctimeMs]);
-    } catch {
-      if (item.optional) out.push([item.rel, -1, -1, -1]);
-      else return null;
-    }
-  }
-  return out;
-}
-
-function matchesCachedStatTuples(cachedStats, fileSpecs) {
-  if (!isValidSourceStatsArray(cachedStats) || cachedStats.length !== fileSpecs.length) {
-    return { ok: false, statSig: '' };
-  }
-  const sigParts = [];
-  for (let i = 0; i < fileSpecs.length; i++) {
-    const item = fileSpecs[i];
-    const exp = cachedStats[i];
-    if (!item || !item.fullPath || exp[0] !== item.rel) return { ok: false, statSig: '' };
-    try {
-      const st = fs.statSync(item.fullPath);
-      if (st.mtimeMs !== exp[1] || st.size !== exp[2] || st.ctimeMs !== exp[3]) return { ok: false, statSig: '' };
-      sigParts.push(`${item.rel}:${st.mtimeMs}:${st.size}`);
-    } catch {
-      if (!item.optional || exp[1] !== -1 || exp[2] !== -1 || exp[3] !== -1) return { ok: false, statSig: '' };
-      sigParts.push(`${item.rel}:MISSING`);
-    }
-  }
-  return { ok: true, statSig: sigParts.join(';') };
-}
+const { listSelfFingerprintFiles, collectFilesStatTuples, matchesCachedStatTuples } = require('./bundle-source-stats.cjs');
 
 function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
   let _cdpSelfHashCache = { sig: '', hash: '' };
@@ -100,13 +43,37 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
   };
   const _shardRootCache = new Map();
 
+  // Reuse source stats only inside a synchronous rebuild. Cache shards themselves
+  // always get a fresh lstat, even when another shard has just been invalidated.
+  const _selfStatMemo = new Map();
+  let _statEpochDepth = 0;
+
+  function beginStatEpoch() {
+    _statEpochDepth++;
+  }
+
+  function endStatEpoch() {
+    if (_statEpochDepth > 0 && --_statEpochDepth === 0) _selfStatMemo.clear();
+  }
+
+  function statSource(file) {
+    if (!_statEpochDepth) return fs.statSync(file);
+    if (!_selfStatMemo.has(file)) {
+      try { _selfStatMemo.set(file, { stat: fs.statSync(file) }); }
+      catch (error) { _selfStatMemo.set(file, { error }); }
+    }
+    const hit = _selfStatMemo.get(file);
+    if (hit.error) throw hit.error;
+    return hit.stat;
+  }
+
   function getCachedSelfFingerprintFiles() {
     const compDir = path.join(rootDir, 'src', 'compiler');
     const chanDir = path.join(rootDir, 'src', 'channels');
     let cMtime = -1;
     let chMtime = -1;
-    try { cMtime = fs.statSync(compDir).mtimeMs; } catch {}
-    try { chMtime = fs.statSync(chanDir).mtimeMs; } catch {}
+    try { cMtime = statSource(compDir).mtimeMs; } catch {}
+    try { chMtime = statSource(chanDir).mtimeMs; } catch {}
     if (
       _selfFilesDirCache.files &&
       _selfFilesDirCache.compilerMtime === cMtime &&
@@ -121,6 +88,7 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
 
   function invalidateBundleCacheRootCache(targetPath = null) {
     if (!targetPath) {
+      _selfStatMemo.clear();
       _bundleCacheRootCache = { resolved: '', sig: '', cachedAt: 0, parsed: null };
       _shardRootCache.clear();
       return;
@@ -150,7 +118,7 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
   }
 
   function getBundleSourceStatsMeta(sourceHash) {
-    const stats = collectFilesStatTuples(getBundleSourceFiles());
+    const stats = collectFilesStatTuples(getBundleSourceFiles(), statSource);
     if (!stats || !sourceHash || !SHA256_HEX_RE.test(sourceHash)) return null;
     return {
       sourceStats: stats,
@@ -177,7 +145,7 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
   function getChannelSourceStatsMeta(channelName, fileEntries, extraTag, sourceHash) {
     const specs = getChannelStatFileSpecs(fileEntries);
     if (!specs || !sourceHash || !SHA256_HEX_RE.test(sourceHash)) return null;
-    const stats = collectFilesStatTuples(specs);
+    const stats = collectFilesStatTuples(specs, statSource);
     if (!stats) return null;
     const scopeKey = `ch:${channelName}:${extraTag || ''}`;
     return {
@@ -193,7 +161,7 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
     if (!isValidSourceStatsArray(parsed.sourceStats)) return { ok: false, statSig: '' };
     const expectedBinding = computeSourceStatsBinding(pluginVersion, 'ch1', parsed.sourceHash, parsed.sourceStats);
     if (expectedBinding !== parsed.statsBindingSha256) return { ok: false, statSig: '' };
-    return matchesCachedStatTuples(parsed.sourceStats, getBundleSourceFiles());
+    return matchesCachedStatTuples(parsed.sourceStats, getBundleSourceFiles(), statSource);
   }
 
   function verifyChannelFastStatSync(channelName, entry, fileEntries, extraTag = '') {
@@ -206,7 +174,7 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
     if (expectedBinding !== entry.statsBindingSha256) return false;
     const specs = getChannelStatFileSpecs(fileEntries);
     if (!specs) return false;
-    return matchesCachedStatTuples(entry.sourceStats, specs).ok;
+    return matchesCachedStatTuples(entry.sourceStats, specs, statSource).ok;
   }
 
   // 快速 stat 指纹（单次 statSync 无多余 existsSync）
@@ -214,7 +182,7 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
     const parts = [];
     for (const item of getBundleSourceFiles()) {
       try {
-        const st = fs.statSync(item.fullPath);
+        const st = statSource(item.fullPath);
         parts.push(`${item.rel}:${st.mtimeMs}:${st.size}`);
       } catch {
         parts.push(`${item.rel}:${item.optional ? 'MISSING' : '0:0'}`);
@@ -289,13 +257,14 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
   // 计算编译管线自身（cdp.js + src/config/schema.cjs + src/compiler/*.cjs + src/channels/*.cjs）统一指纹
   function getCdpSelfSourceHash() {
     try {
-      const files = listSelfFingerprintFiles(rootDir);
+      const files = getCachedSelfFingerprintFiles();
       const sigParts = [];
       for (const item of files) {
-        if (!fs.existsSync(item.fullPath)) {
+        try {
+          const st = statSource(item.fullPath);
+          sigParts.push(`${item.rel}:${st.mtimeMs}:${st.size}:${st.ctimeMs}`);
+        } catch {
           sigParts.push(`${item.rel}:MISSING`);
-        } else {
-          sigParts.push(`${item.rel}:${getFileSig(item.fullPath)}`);
         }
       }
       const sig = sigParts.join(';');
@@ -724,6 +693,8 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
   }
 
   return {
+    beginStatEpoch,
+    endStatEpoch,
     invalidateBundleCacheRootCache,
     getBundleSourceFiles,
     getBundleSourceStatsMeta,

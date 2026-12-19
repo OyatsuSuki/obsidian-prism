@@ -469,6 +469,7 @@ function createInteractiveStageHarness(opts = {}) {
   const mockDoc = {
     hidden: false,
     defaultView: {
+      ...opts.windowEvents,
       devicePixelRatio: 1,
       localStorage,
       matchMedia: () => ({ matches: false }),
@@ -654,7 +655,11 @@ test('three-stage chromaResonance state machine, diagonal spectrum flow, crystal
   assert.notEqual(cA, cB, 'Chroma coat must vary diagonally across (gx + gy)');
   assert.notEqual(cA, cShadow, 'Shadow pixels must use darkened matching hue for blocky volume');
 
-  const h1 = createInteractiveStageHarness({ miniPileEnabled: true, reducedMotion: false });
+  const events = new EventTarget();
+  const h1 = createInteractiveStageHarness({ miniPileEnabled: true, reducedMotion: false, windowEvents: {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  } });
   try {
     // 搭起 3 层塔（clawd -> cowboy -> cat），但在前置编码门禁达成前连点 4 次绝不误触发
     h1.stage.stackOnto('cowboy', 'clawd');
@@ -683,6 +688,21 @@ test('three-stage chromaResonance state machine, diagonal spectrum flow, crystal
       'Chroma cat must paint pure #FFFFFF crystal ear glints'
     );
 
+    const fx = h1.host.children.find(el => el.className === 'ag-v2-chroma-fx');
+    assert.ok(fx.width > 0 && fx.height > 0);
+    events.dispatchEvent(new Event('blur'));
+    assert.deepEqual([fx.width, fx.height], [0, 0]);
+    assert.equal(h1.stage.getLayoutSnapshot().chromaResonance.sparkCount, 0);
+    for (const id of ['clawd', 'cat']) {
+      const canvas = h1.findActorEl(id).children.find(el => el.className === 'ag-v2-mascot-canvas');
+      assert.ok(canvas.width > 0 && canvas.height > 0, 'Blur must keep the last visible frame');
+    }
+    h1.stage.stepTick(1);
+    assert.equal(h1.stage.getLayoutSnapshot().chromaResonance.sparkCount, 0, 'No new burst while blurred');
+    assert.deepEqual([fx.width, fx.height], [0, 0]);
+    events.dispatchEvent(new Event('focus'));
+    assert.ok(h1.stage.getLayoutSnapshot().chromaResonance.sparkCount <= 1, 'Only a fresh trail spark may appear');
+
     // 验证跨会话重挂载自动恢复炫彩形态，且叠塔连点 4 次可自由切回原色紫猫
     const h2 = createInteractiveStageHarness({
       miniPileEnabled: false,
@@ -702,6 +722,43 @@ test('three-stage chromaResonance state machine, diagonal spectrum flow, crystal
   } finally {
     h1.stage.dispose();
   }
+});
+
+test('#460 re-grabbing a toss and interrupting its recovery still lands the mascot', () => {
+  const queue = [];
+  const { stage, findActorEl } = createInteractiveStageHarness({
+    mascot: 'quad', miniPileEnabled: false, windowEvents: {
+      requestAnimationFrame(fn) { queue.push(fn); return queue.length; },
+    },
+  });
+  let now = performance.now();
+  const frame = () => {
+    now += 16;
+    for (const callback of queue.splice(0)) callback(now);
+  };
+  const actor = () => stage.getLayoutSnapshot().actors.find(a => a.id === 'clawd');
+  const pointer = (type, clientY) => findActorEl('clawd').dispatch(type, { clientX: 480, clientY, buttons: 1 });
+  try {
+    pointer('pointerdown', 70);
+    pointer('pointerup', 70);
+    assert.equal(actor().pokeCount, 1);
+    pointer('pointerdown', 70);
+    pointer('pointermove', 15);
+    pointer('pointerup', 15);
+    frame();
+    assert.ok(actor().footY < -10);
+    pointer('pointerdown', 20);
+    stage.stepTick(1);
+    frame();
+    assert.ok(actor().footY < -1);
+    pointer('pointerup', 20);
+    assert.equal(actor().pokeCount, 2);
+    for (let i = 0; i < 120; i++) {
+      frame();
+      if (i % 6 === 0) stage.stepTick(1);
+    }
+    assert.equal(actor().y, 0);
+  } finally { stage.dispose(); }
 });
 
 test('high-rate pointer dragging of mini-crabs and main actors disables CSS transition lag and writes subpixel GPU transforms directly', () => {
@@ -1516,6 +1573,7 @@ test('Issue #2/#4/#5 regressions: RLE fillRect batching pixel-equivalence, tier-
     const blurSnap = stage.getLayoutSnapshot();
     assert.equal(blurSnap.perf.timerIntervalMs, 0, 'data-ag-cs-win-blur="1" must stop mascot timer to 0fps');
     assert.equal(blurSnap.perf.timerPaused, true);
+    assert.equal(blurSnap.perf.vramReclaimed, false);
     const tickAtBlur = blurSnap.actors[0].tick;
     await new Promise((r) => setTimeout(r, 230));
     assert.equal(stage.getLayoutSnapshot().actors[0].tick, tickAtBlur, 'Zero ticks may fire while data-ag-cs-win-blur="1"');

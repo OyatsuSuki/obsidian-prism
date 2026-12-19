@@ -24,6 +24,22 @@ import {
 
 const EARLY_SYNC_EXCLUDED_IDS = new Set(['omni', 'hostI18n', 'settings']);
 
+// Mixed installs can acknowledge every injection while still reporting the old version.
+function versionRetriesExhausted(orch, entry, expected, actual) {
+  const key = JSON.stringify([entry.sidebarDocument, expected, orch.codeHash, actual]);
+  if (entry.versionMismatch?.key !== key) entry.versionMismatch = { key, attempts: 0, logged: false };
+  const state = entry.versionMismatch;
+  if (state.attempts < 3) {
+    state.attempts++;
+    return false;
+  }
+  if (!state.logged) {
+    state.logged = true;
+    orch.log('[!] Persistent runtime version mismatch. Retry plugin sync or reinstall the complete release.');
+  }
+  return true;
+}
+
 function anyChannelNeedsEarlySync(orch, entry, cfg, now, force = false) {
   for (const spec of CHANNEL_STATIC_SPECS) {
     if (EARLY_SYNC_EXCLUDED_IDS.has(spec.id)) continue;
@@ -110,6 +126,8 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
       if (probedScope && probedScope !== 'local') entry.detectedScopeKey = probedScope;
     }
 
+    const mismatch = probe.hasPrism && probe.prismAttr && probe.prismAttr !== cdp.PLUGIN_VERSION;
+    if (!mismatch) entry.versionMismatch = null;
     if (holdingDeferred) {
       entry.lastVerifyAt = Date.now();
       entry.verifyDirty = false;
@@ -119,6 +137,10 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
       }
       entry.healthyStreak = Math.min(8, Math.max(1, (entry.healthyStreak || 0) + 1));
       return { alive: true, ready: true, isHostDom: Boolean(probe.isHostDom), href: probe.href || '', awaitingDom: true };
+    }
+
+    if (mismatch && versionRetriesExhausted(orch, entry, cdp.PLUGIN_VERSION, probe.prismAttr)) {
+      return { alive: true, ready: false, isHostDom: Boolean(probe.isHostDom), versionMismatch: true };
     }
 
     const plan = planChannelsForHeal(orch, entry, cfg, probe, now);

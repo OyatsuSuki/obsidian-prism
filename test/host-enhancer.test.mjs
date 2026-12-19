@@ -2683,3 +2683,56 @@ test('Overview Panel oYd desync heal: repairs reserved-but-unmounted host fiber,
     ctl.destroy();
   }
 });
+
+test('#465 permission tint follows React remount, SVG replacement and history without self-triggering', async t => {
+  const { doc, win, body, createElement } = createMockEnv();
+  const bus = require('../src/runtime/dom-bus.js').createInstance(doc, win);
+  const cdp = require('../cdp.js');
+  const bundle = cdp.findChannel('workbenchEnhancer').build(
+    { ...cdp.DEFAULT_CONFIG, scrollBottomMotion: 'on', sidebarRestyle: true }, { noDiskCache: true });
+  const mounted = require('node:vm').runInNewContext(bundle, { window: win, document: doc, setTimeout, clearTimeout });
+  assert.equal(mounted.status, 'mounted', mounted.error);
+  const icons = win.__agPrismPermIcons;
+  let scans = 0;
+  win.__agPrismDomBus = bus;
+  win.__agPrismPermIcons = { ...icons, sync(...args) { scans++; icons.sync(...args); } };
+  doc.getElementById = id => doc.querySelector('#' + id);
+  const ctl = win.__agPrismHostEnhancer.createHostEnhancerController({ doc, win });
+  t.after(() => { ctl.destroy(); bus.dispose(); });
+  const delay = () => new Promise(resolve => setTimeout(resolve, 105));
+  const replay = async record => { bus.replayRecords([record]); await delay(); };
+  const trigger = createElement('button', { 'data-testid': 'permissions-selector-trigger', 'aria-label': 'Auto' });
+  const wrapper = createElement('div');
+  wrapper.appendChild(trigger);
+  body.appendChild(wrapper);
+  await replay({ type: 'childList', target: body, addedNodes: [wrapper] });
+  const preset = () => trigger.getAttribute(icons.ATTR_PRESET);
+  assert.equal(preset(), 'auto');
+  const svg = createElement('svg');
+  svg.__reactFiber$test = { memoizedProps: { preset: 'turbo' } };
+  trigger.appendChild(svg);
+  await replay({ type: 'childList', target: trigger, addedNodes: [svg] });
+  assert.equal(preset(), 'turbo');
+  svg.remove();
+  await replay({ type: 'childList', target: trigger, addedNodes: [], removedNodes: [svg] });
+  assert.equal(preset(), 'auto');
+  trigger.setAttribute('aria-label', 'Request review');
+  await replay({ type: 'attributes', target: trigger, attributeName: 'aria-label' });
+  assert.equal(preset(), 'request_review');
+  const marker = { type: 'attributes', target: trigger, attributeName: icons.ATTR_PRESET };
+  trigger.removeAttribute(icons.ATTR_PRESET);
+  await replay(marker);
+  assert.equal(preset(), 'request_review');
+  const before = scans;
+  await replay(marker);
+  assert.equal(scans, before);
+  trigger.setAttribute('aria-label', 'Default');
+  win.dispatchEvent({ type: 'popstate' });
+  await delay();
+  assert.equal(preset(), 'default');
+  ctl.destroy();
+  win.dispatchEvent({ type: 'popstate' });
+  await replay(marker);
+  assert.equal(preset(), null);
+  assert.equal(scans, before + 1);
+});

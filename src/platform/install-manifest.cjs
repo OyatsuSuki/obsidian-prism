@@ -385,7 +385,12 @@ function publicationOrder(plan) {
   // entire new set first, then replace existing modules in dependency order.
   for (const item of plan) if (!item.existed) visit(item);
   for (const item of plan) visit(item);
-  return ordered;
+  // Stable sort preserves the dependency order while delaying version announcements.
+  function versionRank({ entry }) {
+    if (entry.path === 'package.json') return 2;
+    return entry.path === 'plugin.json' || entry.path === INSTALL_MANIFEST_FILENAME ? 1 : 0;
+  }
+  return ordered.sort((a, b) => versionRank(a) - versionRank(b));
 }
 
 /**

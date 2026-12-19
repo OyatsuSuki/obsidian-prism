@@ -4224,3 +4224,41 @@ test('full teardown releases the metrics hub and preserves the active external r
     assert.equal(window.__agPrismMetricsResolve, expected);
   }
 });
+
+test('deferred writes confirm individual shards, retry failures and repair corrupt warm entries', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-shard-write-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cachePath = path.join(root, '.bundle-cache');
+  const opts = { cachePath, deferCacheWrite: true };
+  const blocked = path.join(cachePath, 'ch-inlineDiff.json');
+  const good = path.join(cachePath, 'ch-omni.json');
+  fs.mkdirSync(blocked, { recursive: true });
+  const build = id => cdp.findChannel(id).build(cdp.DEFAULT_CONFIG, opts);
+  const confirmed = id => cdp.getChannelMemCache(id).cachedPaths.has(cachePath);
+  const original = build('omni');
+  build('inlineDiff');
+  assert.equal(cdp.flushPendingBundleCache(), true);
+  assert.equal(confirmed('omni'), true);
+  assert.equal(confirmed('inlineDiff'), false);
+  fs.rmdirSync(blocked);
+  const valid = JSON.parse(fs.readFileSync(good));
+  const corrupt = structuredClone(valid);
+  corrupt.entry.minCode += 'broken';
+  fs.writeFileSync(good, JSON.stringify(corrupt));
+  assert.equal(build('omni'), original);
+  assert.equal(confirmed('omni'), false);
+  build('inlineDiff');
+  assert.equal(cdp.flushPendingBundleCache(), true);
+  assert.equal(confirmed('inlineDiff'), true);
+  assert.equal(confirmed('omni'), true);
+  assert.ok(fs.statSync(blocked).isFile());
+  assert.equal(JSON.parse(fs.readFileSync(good)).entry.minCode, valid.entry.minCode);
+
+  const partial = path.join(root, 'partial', '.bundle-cache');
+  fs.mkdirSync(path.join(partial, 'ch1.json'), { recursive: true });
+  const partialOpts = { ...opts, cachePath: partial };
+  cdp.buildInjectExpression(cdp.DEFAULT_CONFIG, partialOpts);
+  cdp.findChannel('omni').build(cdp.DEFAULT_CONFIG, partialOpts);
+  assert.equal(cdp.flushPendingBundleCache(), true, 'a successful channel write survives Ch1 failure');
+  assert.ok(cdp.getChannelMemCache('omni').cachedPaths.has(partial));
+});

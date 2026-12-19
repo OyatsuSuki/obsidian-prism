@@ -421,17 +421,23 @@ export class ChannelOrchestrator {
         : { cachePath: bundleCachePath }
       : null;
 
-    this.injectExpr = cacheOpts ? cdp.buildInjectExpression(cfg || undefined, cacheOpts) : cdp.buildInjectExpression(cfg || undefined);
-    const m = typeof this.injectExpr === 'string' ? this.injectExpr.match(/"codeHash":"([^"]+)"/) : null;
-    this.codeHash = m ? m[1] : '';
+    const batchStats = cacheOpts && typeof cdp.beginStatEpoch === 'function' && typeof cdp.endStatEpoch === 'function';
+    if (batchStats) cdp.beginStatEpoch();
+    try {
+      this.injectExpr = cacheOpts ? cdp.buildInjectExpression(cfg || undefined, cacheOpts) : cdp.buildInjectExpression(cfg || undefined);
+      const m = typeof this.injectExpr === 'string' ? this.injectExpr.match(/"codeHash":"([^"]+)"/) : null;
+      this.codeHash = m ? m[1] : '';
 
-    // 表驱动统一预编译全部 precompileOnBoot 通道，按需通道（settings）清空延后编译
-    for (const spec of CHANNEL_STATIC_SPECS) {
-      if (!spec.precompileOnBoot) {
-        this.setChannelExpr(spec.id, '');
-        continue;
+      // 表驱动统一预编译全部 precompileOnBoot 通道，按需通道（settings）清空延后编译
+      for (const spec of CHANNEL_STATIC_SPECS) {
+        if (!spec.precompileOnBoot) {
+          this.setChannelExpr(spec.id, '');
+          continue;
+        }
+        this.buildChannelExpr(spec, cfg, cacheOpts);
       }
-      this.buildChannelExpr(spec, cfg, cacheOpts);
+    } finally {
+      if (batchStats) cdp.endStatEpoch();
     }
 
     if (bundleCachePath) {
