@@ -295,18 +295,15 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           const sr = await usageBridge.listSummaries(8000);
           if (typeof sr?.scopeKey === 'string') bridgeScopeKey = normalizeScopeKey(sr.scopeKey);
           bridgeRecs = Array.isArray(sr?.records) ? sr.records : null;
-          const bs = sr?.summaries, bList = Array.isArray(bs) ? bs : bs && typeof bs === 'object' ? Object.entries(bs).map(([k, v]) => ({ id: k, ...v })) : [];
-          canPrune = !!(sr && sr.ok !== false && !sr.degraded && (bList.length || bridgeRecs?.length || !sumsMap.size));
+          const bs = sr?.summaries;
+          const validSummaries = Array.isArray(bs) || (!!bs && typeof bs === 'object');
+          const bList = Array.isArray(bs) ? bs : validSummaries ? Object.entries(bs).map(([k, v]) => ({ id: k, ...v })) : [];
+          canPrune = !!(sr && sr.ok === true && !sr.degraded && validSummaries && (bList.length || bridgeRecs?.length || !sumsMap.size));
           for (const it of bList) {
             const sid = pickStr(it?.id, it?.cascadeId);
             if (!sid) continue;
             if (!sumsMap.has(sid)) sumsMap.set(sid, it);
-            else {
-              const cur={...sumsMap.get(sid)},im=extractMeta(it,sid),cm=extractMeta(cur,sid);
-              if(it.workspace&&!cur.workspaces)cur.workspace||=it.workspace;if(im.u.length)cur.workspaces||=im.u;if(im.parentId&&!cm.parentId)cur.parentId=im.parentId;
-              if(it.dbMtimeSec>0)cur.dbMtimeSec||=it.dbMtimeSec;if(it.dbSize>0)cur.dbSize||=it.dbSize;if(it.diskUnchanged)cur.diskUnchanged=true;if(!cm.stepCount&&im.stepCount>0)cur.stepCount=im.stepCount;
-              sumsMap.set(sid,cur);
-            }
+            else sumsMap.set(sid, getStoreApi().mergeSummaryMeta(sumsMap.get(sid), it, extractMeta, sid));
           }
         } catch {}
       } else if (!quotaSnap) { try { await liveSnapProm; } catch {} }

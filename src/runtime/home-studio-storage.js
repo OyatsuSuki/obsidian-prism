@@ -253,7 +253,21 @@
     return applyHl;
   };
 
-  const pub = { isColdId, createScopeCacheStore, resolveHomeModelColours, bindModelHighlight };
+  const mergeSummaryMeta = (existing, incoming, extractMeta, sid) => {
+    const merged = { ...existing };
+    const incomingMeta = extractMeta(incoming, sid);
+    const existingMeta = extractMeta(merged, sid);
+    if (incoming.workspace && !merged.workspaces) merged.workspace ||= incoming.workspace;
+    if (incomingMeta.u.length) merged.workspaces ||= incomingMeta.u;
+    if (incomingMeta.parentId && !existingMeta.parentId) merged.parentId = incomingMeta.parentId;
+    if (incoming.dbMtimeSec > 0) merged.dbMtimeSec ||= incoming.dbMtimeSec;
+    if (incoming.dbSize > 0) merged.dbSize ||= incoming.dbSize;
+    if (incoming.diskUnchanged) merged.diskUnchanged = true;
+    if (!existingMeta.stepCount && incomingMeta.stepCount > 0) merged.stepCount = incomingMeta.stepCount;
+    return merged;
+  };
+
+  const pub = { isColdId, createScopeCacheStore, resolveHomeModelColours, bindModelHighlight, mergeSummaryMeta };
   if (typeof module === 'object' && module.exports) module.exports = { ...pub, LS_CHAR_BUDGET, COLD_PREFIX, compactRecord, buildTieredLocalPayload, idbReadScope: (k) => idbOp(k), idbWriteScope: (k, full) => idbOp(k, full || []), resetIdbHandle: () => { dbP = null; } };
   G.__agPrismHomeStorage = pub;
 })(typeof globalThis < 'u' ? globalThis : window);

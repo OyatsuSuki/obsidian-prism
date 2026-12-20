@@ -3439,15 +3439,21 @@ test('cold-boot list-summaries retries renderer_context_replaced once and report
 
   failMode = 'offline';
   const entry2 = {
-    pageId: 'offline-main', sidebarDocument: 1, quotaAccountHash: null, _usageScopeVerified: false,
+    pageId: 'offline-main', sidebarDocument: 1, quotaAccountHash: null, _usageScopeVerified: true,
     session: { closed: false, async evaluate() { return { ok: false, error: 'offline' }; } },
   };
   const tel2 = new TelemetrySubsystem({ rootDir: ROOT, usageCachePath: tmpCache, getSessions: () => [entry2] });
   t.after(() => tel2.disposeAll());
+  tel2._discoverLocalAppConversations = async () => ({ conversations: [] });
+  tel2.putUsageDiskCache(archivedId, 12, nowSec - 3600, {
+    cascadeId: archivedId, stepCount: 12, lastModifiedSec: nowSec - 3600, calls: 3,
+    days: { '2026-12-19': { total: 42000, calls: 3 } },
+  }, 'local');
   const failed = await tel2.fetchUsageRollupBatch([], { entry: entry2, action: 'list-summaries' });
   assert.equal(failed.ok, false);
   assert.equal(failed.degraded, true);
   assert.deepEqual(failed.summaries, []);
+  assert.ok(failed.records.some((r) => r.id === archivedId && r.archived !== true), 'degraded list-summaries must return cached record without archived: true');
   assert.equal(failed.records.some((r) => r.archived === true), false, 'degraded list-summaries must not label disk records archived');
 });
 
@@ -3532,6 +3538,55 @@ test('home-studio-panel refuses to prune, drop cold cache, or flip archived flag
     assert.equal(agg.tokens, 103000);
     assert.equal(agg.archivedSessions, 2);
     assert.equal(!!saved[CID_1]?.archived, false);
+    ctl.dispose();
+  } finally {
+    if (prev.ls === undefined) delete globalThis.localStorage; else globalThis.localStorage = prev.ls;
+    if (prev.win === undefined) delete globalThis.window; else globalThis.window = prev.win;
+    if (prev.doc === undefined) delete globalThis.document; else globalThis.document = prev.doc;
+  }
+});
+
+test('home-studio-panel refuses to prune cache on empty {} listSummaries response when sumsMap is empty', async () => {
+  const coldKey = `${homeStorage.COLD_PREFIX}0`;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const existingRec = {
+    cascadeId: CID_1, stepCount: 4, lastModifiedSec: nowSec, calls: 1,
+    days: { '2026-12-20': { total: 5000, calls: 1 } },
+  };
+  const coldBucket = {
+    cascadeId: coldKey, lastModifiedSec: nowSec - 86400, subagent: true, workspace: '', calls: 2, _cold: 1, _sc: 1,
+    days: { '2026-11-25': { total: 9000, calls: 2 } },
+  };
+  const ls = createMemoryStorage({ 'ag-prism:trajRollup.v1': JSON.stringify({ [CID_1]: existingRec, [coldKey]: coldBucket }) });
+  const prev = { ls: globalThis.localStorage, win: globalThis.window, doc: globalThis.document };
+  let listCalls = 0;
+  try {
+    globalThis.localStorage = ls;
+    globalThis.document = { title: 'obsidian-prism - Antigravity', body: null, head: null, querySelector: () => null, getElementById: () => null };
+    globalThis.window = {
+      document: globalThis.document,
+      location: { href: 'http://127.0.0.1:12345/' },
+      __agPrismUsageBridge: {
+        isOnline: () => true,
+        listSummaries: async () => { listCalls += 1; return {}; },
+        fetchBatch: async () => ({ ok: true, scopeKey: 'local', records: [] }),
+      },
+    };
+    const ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore, storageUsageCacheKey: 'ag-prism:trajRollup.v1',
+      getHomeLayout: () => 'studio', getLang: () => 'en', uiText: () => ({}), getDisplayName: () => '',
+      ensureHooks: () => ({ store: { getState: () => ({ trajectorySummaries: { summaries: {} } }) }, svc: {} }),
+      canMountRealCanvas: () => false, setAttrIfChanged: () => {}, runGuardedMut: (fn) => fn(),
+    });
+    await ctl.refreshUsageRollup(false);
+    assert.equal(listCalls, 1);
+    ctl.flushUsageCacheNow();
+    const afterEmpty = JSON.parse(ls.getItem('ag-prism:trajRollup.v1'));
+    assert.ok(afterEmpty[coldKey], 'empty {} response must not prune cold cache buckets');
+    assert.ok(afterEmpty[CID_1], 'empty {} response must not prune existing records');
+    assert.equal(!!afterEmpty[CID_1]?.archived, false);
+    await ctl.refreshUsageRollup(false);
+    assert.equal(listCalls, 2, 'empty {} response must not stamp lastUsageFetchAt cooldown');
     ctl.dispose();
   } finally {
     if (prev.ls === undefined) delete globalThis.localStorage; else globalThis.localStorage = prev.ls;
