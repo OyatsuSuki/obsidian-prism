@@ -5,6 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.8] - 2026-12-20
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.8`**：修复 Orchestrator 推理等级滑动条拖动导致的模型选择器浮层宽度抖动，以及冷启动配额/会话并发竞态与 1,200 条缓存硬上限造成的主界面 Token 用量统计及热力图数据丢失。
+
+### 界面稳定与用量统计修复
+- **消除 Orchestrator 推理等级滑条宽度抖动**：在 `vendor/effort-slider/upstream-client.js` 中为模型选择器宿主 `.agy-overlay`（排除二级菜单与 `body`）加注 `data-ces-panel-host="1"`，并在 `@layer utilities` 内覆盖 Tailwind v4 `.!w-max`（以 `min(410px, var(--available-width, calc(100vw - 16px)))` 配合宿主 `max-w-80` / `max-w-[410px]` 锁定稳定宽度），在 `vendor/effort-slider/slider-coexist.js` 与 `src/channels/teardown.cjs` 补齐卸载清理，并补充 `test/css-and-layout.test.mjs` 回归测试。
+- **修复冷启动 `list-summaries` 竞态与降级态缓存保护**：在 `src/daemon/telemetry-service.mjs` 中为 `renderer_context_replaced` / `rendererCacheOwner` 竞态增加受控重试并在仍失败时如实返回 `ok: false, degraded: true`（降级态不给磁盘缓存误标 `archived: true`）；在 `src/frontend/home-studio-panel.js` 中对降级响应跳过冷缓存修剪、跳过覆盖已有真实用量与错误归档标记，且不锁死刷新冷却窗口，同时补充 `test/telemetry-and-usage.test.mjs` 回归测试。
+- **放宽用量缓存条数硬上限**：在 `src/daemon/constants.mjs` 将 `USAGE_CACHE_MAX_PER_SCOPE` 提升至 `4000`、`USAGE_CACHE_MAX_TOTAL_RECORDS` 提升至 `8000`（维持 `4 MiB` 磁盘体积硬预算），并在 `src/runtime/home-studio-storage.js` 将默认 `maxRecords` 提升至 `4000`（维持 `72 KB` `localStorage` 预算），避免活跃 + 归档会话超过 1,200 条时持续淘汰历史记录。
+
 ## [1.2.0-oyatsu.7] - 2026-12-20
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.7`**：全面适配 **Antigravity `2.42.0-1`**、完成全仓死代码清理与架构加固、并精选移植上游 **`v1.1.0-beta.6`** 的全部高价值修复（`#448`/PR #461、`#460`/PR #459、`#437`、`#453`/PR #454、分片编译缓存恢复与 `#465`），完整保留本分支精简 12 通道架构与个人定制。
