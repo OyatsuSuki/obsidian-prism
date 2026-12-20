@@ -5162,4 +5162,24 @@ test('Forked conversation scroll stage uses flex-column so .agy-scroll-bottom ne
   assert.equal(stageRule.includes(':has('), false, 'Must not use :has()');
 });
 
+test('Maximized side-panel tabs stay clickable by clearing overlaid pane app-region drag and marking tab strip no-drag', () => {
+  const css = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'frontend', 'style.css'), 'utf8');
+  const lines = css.split('\n');
+  const overlaidRule = lines.find((l) => l.includes('[data-split-overlaid="true"] :is(')) || '';
+  assert.ok(overlaidRule.includes('[data-main-content-header]'), 'Must reset overlaid main-content-header app-region');
+  assert.ok(overlaidRule.includes('[data-main-content-header]>div'), 'Must reset overlaid header child container app-region');
+  assert.ok(overlaidRule.includes('[style*="app-region"]'), 'Must reset overlaid inline app-region elements');
+  assert.ok(overlaidRule.includes('-webkit-app-region:none!important;app-region:none!important'), 'Must clear overlaid pane drag region to none');
+  assert.equal(overlaidRule.includes(':has('), false, 'Must not use :has()');
+  assert.equal(/(?:^|[\s,>:(])\*(?:$|[\s,):{])/.test(overlaidRule), false, 'Must not use a bare universal * selector');
+
+  const noDragRule = lines.find((l) => l.includes('-webkit-app-region:no-drag!important;app-region:no-drag!important')) || '';
+  assert.ok(noDragRule.includes('.agy-aux-tab'), 'Must mark .agy-aux-tab as no-drag');
+  assert.ok(noDragRule.includes('[data-side-panel-strip] [data-testid="side-panel-tab-strip-scroller"]'), 'Must mark tab strip scroller as no-drag');
+  assert.ok(noDragRule.includes('[data-side-panel-strip] [data-testid="side-panel-custom-extra-header"]'), 'Must mark custom extra header as no-drag');
+  assert.ok(noDragRule.includes('[data-side-panel-strip] [data-testid="side-panel-custom-trailing-tabs"]'), 'Must mark custom trailing tabs as no-drag');
+  assert.equal(noDragRule.includes('side-panel-drag-spacer'), false, 'Must preserve side-panel-drag-spacer as draggable');
+  assert.equal(noDragRule.includes('[data-side-panel-strip]{'), false, 'Must not mark the entire side-panel strip as no-drag');
+});
+
 
