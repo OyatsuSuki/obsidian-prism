@@ -5,6 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.9] - 2026-12-20
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.9`**：收紧 `listSummaries` 缓存修剪准入条件并抽离摘要元数据合并逻辑，补齐离线降级磁盘缓存与空响应回归测试。
+
+### 稳定性与可维护性加固
+- **收紧 `listSummaries` 缓存修剪准入**：在 `src/frontend/home-studio-panel.js` 中要求 `sr.ok === true`、`!sr.degraded` 且 `summaries` 为合法数组/对象后才允许修剪缓存与写入刷新冷却，防止空响应 `{}` 在空列表状态下误清冷/热缓存。
+- **抽离 `mergeSummaryMeta` 辅助函数**：将摘要元数据合并迁移至 `src/runtime/home-studio-storage.js`（逐行单条件与可读变量名），保持 `home-studio-panel.js` 位于 Law 2 单体预算内。
+- **增强降级态与空响应回归测试**：在 `test/telemetry-and-usage.test.mjs` 中为离线降级用例写入磁盘缓存并验证返回记录不带 `archived: true`，并新增空 `{}` 响应保缓存与不锁冷却测试。
+
 ## [1.2.0-oyatsu.8] - 2026-12-20
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.8`**：修复 Orchestrator 推理等级滑动条拖动导致的模型选择器浮层宽度抖动，以及冷启动配额/会话并发竞态与 1,200 条缓存硬上限造成的主界面 Token 用量统计及热力图数据丢失。
