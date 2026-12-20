@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.2.0-oyatsu.10] - 2026-12-20
+
+> **Oyatsu 精选维护版 `v1.2.0-oyatsu.10`**：修复最大化侧边 Pane 后第二个及后续标签页被底层标题栏 `app-region: drag` 拦截导致无法点击与误拖窗口的问题，并加固 `listSummaries` 畸形载荷校验与冷分桶防重复统计保护。
+
+### 交互与稳定性修复
+- **修复最大化侧边 Pane 标签页无法点击**：在 `src/frontend/style.css` 中对 `[data-split-overlaid="true"]` 内遗留的 `[data-main-content-header]` 与 `[style*="app-region"]` 强制复位 `app-region: none`（消除底层隐藏主标题栏向 Chromium 泄漏原生窗口拖拽区），同时将 `.agy-aux-tab`、`[data-testid="side-panel-tab-strip-scroller"]`、`[data-testid="side-panel-custom-extra-header"]` 与 `[data-testid="side-panel-custom-trailing-tabs"]` 显式设为 `no-drag`（保留 `side-panel-drag-spacer` 空白拖拽区），并补充 `test/css-and-layout.test.mjs` 回归测试。
+- **加固 `listSummaries` 载荷校验与冷分桶防重复计数**：在 `src/frontend/home-studio-panel.js` 中校验每条摘要记录均含有效 `id`/`cascadeId` 后才允许修剪缓存，并在降级态仍保留冷分桶时暂缓插入缺失记录以避免与冷分桶重复计入 Token；补齐 `test/telemetry-and-usage.test.mjs` 回归覆盖。
+
 ## [1.2.0-oyatsu.9] - 2026-12-20
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.9`**：收紧 `listSummaries` 缓存修剪准入条件并抽离摘要元数据合并逻辑，补齐离线降级磁盘缓存与空响应回归测试。
