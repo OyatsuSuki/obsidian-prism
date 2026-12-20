@@ -5086,6 +5086,70 @@ describe("model-selector-resilience", () => {
     assert.equal(l2Pos3.hasAttribute('data-ag-cs-model-submenu'), false);
     assert.equal(sharedL3.hasAttribute('data-ag-cs-orch-l3'), false);
   });
+
+  test('Orchestrator effort slider stabilizes model-selector host overlay width (data-ces-panel-host) against !w-max jitter and cleans up symmetrically', () => {
+    const env = createSimEnv();
+    const orchOpt = { label: 'Orchestrator (Neon)', modelId: 'gemini-pro-orchestrator-neon', value: 1537 };
+    const neonLow = { label: 'Gemini Neon (Low)', modelId: 'gemini-neon-low', value: 1534 };
+    const neonMed = { label: 'Gemini Neon (Medium)', modelId: 'gemini-neon-medium', value: 1533 };
+    const neonHigh = { label: 'Gemini Neon (High)', modelId: 'gemini-neon-high', value: 1532 };
+    const neonXHigh = { label: 'Gemini Neon (Extra)', modelId: 'gemini-neon-xhigh', value: 1535 };
+    const planners = [neonLow, neonMed, neonHigh, neonXHigh];
+    const plannerIdx = new Map([['gemini-neon', new Map([['low', neonLow], ['medium', neonMed], ['high', neonHigh], ['xhigh', neonXHigh]])]]);
+    const selectorCtx = {
+      effortIndex: plannerIdx,
+      modelOptions: [...planners, orchOpt],
+      selectedModel: orchOpt,
+      orchestratorPlanners: planners,
+      orchestratorPlannerIndex: plannerIdx,
+      orchestratorDefaultPlanner: neonXHigh,
+      orchestratorPick: { model: neonXHigh.value, select(v) { this.model = v; } },
+      setSelectedModel: () => {},
+      setIsOpen: () => {},
+    };
+    const globalModelCtx = {
+      setModelConfigByLabelForConversation: () => {},
+    };
+
+    const trigger = env.makeTrigger('Orchestrator', 'Extra High');
+    env.body.appendChild(trigger);
+    const panelOverlay = env.makeEl('div', { className: 'agy-overlay min-w-64 max-w-80 !w-max', attrs: { role: 'menu' } });
+    const { panel, listWrap } = env.makePanel();
+    const orchRow = env.makeEl('div', { attrs: { role: 'menuitem', 'data-testid': 'model-selector-orchestrator' }, text: 'Orchestrator Gemini Neon Extra High' });
+    listWrap.appendChild(orchRow);
+    panelOverlay.appendChild(panel);
+    env.body.appendChild(panelOverlay);
+    env.attachFiberChain(panel, { selectorCtx, convId: 'conv-orch-width-lock', globalModelCtx });
+
+    const l2Menu = env.makeEl('div', { className: 'agy-overlay', attrs: { role: 'menu', 'data-side': 'right' } });
+    l2Menu.appendChild(env.makeEl('div', { attrs: { role: 'menuitemradio', 'data-testid': 'orchestrator-picker-row' }, text: 'Gemini Neon Extra High' }));
+    env.body.appendChild(l2Menu);
+
+    const agObs = upstreamLib.installAntigravityObserver({ document: env.doc, window: env.win, MutationObserver: env.win.MutationObserver });
+
+    const css = env.doc.getElementById('ag-codex-effort-slider-styles').textContent;
+    assert.equal(/:has\(/.test(css), false, 'SLIDER_CSS must remain free of :has()');
+    assert.ok(
+      css.includes("@layer utilities{html[data-ces-slider-ready='1'] [data-ces-panel-host='1']{width:min(410px,var(--available-width,calc(100vw - 16px)))!important}}"),
+      'SLIDER_CSS must override Tailwind v4 @layer utilities !w-max on the model-selector host overlay while respecting host max-w-* and --available-width'
+    );
+    assert.equal(panelOverlay.getAttribute('data-ces-panel-host'), '1', 'Model-selector .agy-overlay must receive data-ces-panel-host=1');
+    assert.equal(panel.hasAttribute('data-ces-panel-host'), false, 'Inner model-selector-panel must not be tagged data-ces-panel-host');
+    assert.equal(env.body.hasAttribute('data-ces-panel-host'), false, 'document.body must never be tagged data-ces-panel-host');
+    assert.equal(l2Menu.hasAttribute('data-ces-panel-host'), false, 'Orchestrator L2 submenu overlay must not be tagged data-ces-panel-host');
+
+    // Removing the panel cleans up data-ces-panel-host symmetrically
+    panelOverlay.removeChild(panel);
+    agObs.rescan();
+    assert.equal(panelOverlay.hasAttribute('data-ces-panel-host'), false, 'Closing model-selector-panel must clear data-ces-panel-host');
+
+    // Re-mounting restores it, and stop() clears it cleanly
+    panelOverlay.appendChild(panel);
+    agObs.rescan();
+    assert.equal(panelOverlay.getAttribute('data-ces-panel-host'), '1');
+    agObs.stop();
+    assert.equal(panelOverlay.hasAttribute('data-ces-panel-host'), false, 'stop() must clear data-ces-panel-host');
+  });
 });
 
 test('Forked conversation scroll stage uses flex-column so .agy-scroll-bottom never overflows behind composer', () => {

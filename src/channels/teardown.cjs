@@ -444,6 +444,7 @@ const REMOVE_EXPRESSION = `(() => {
     'data-ag-row-stagger',
     'data-ces-orch-b',
     'data-ces-orch-tunable',
+    'data-ces-panel-host',
     'data-pv-warn',
     'data-ag-inline-diff-open',
     'data-ag-inline-diff-host',
