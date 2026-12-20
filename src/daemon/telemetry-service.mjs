@@ -508,6 +508,7 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
     const diskCache = allowDiskCache ? getUsageDiskCacheScope(tel, scopeKey, false) : new Map();
 
     if (action === 'list-summaries') {
+      const degraded = Boolean(!allowDiskCache || backendPack?.failed || backendPack?.replaced || backendPack?.deferred);
       const cachedRecords = [];
       const presentIds = new Set();
       for (const s of backendPack.list) {
@@ -524,10 +525,9 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
         if (presentIds.has(key)) continue;
         if (hit?.record?.days && hasRealUsageRecord(hit.record)) {
           const cleanArchived = sanitizeUsageRecord(hit.record.cascadeId || key, hit.record);
-          cachedRecords.push({ id: cleanArchived.cascadeId || key, mode: 'full', archived: true, record: cleanArchived });
+          cachedRecords.push({ id: cleanArchived.cascadeId || key, mode: 'full', ...(degraded ? {} : { archived: true }), record: cleanArchived });
         }
       }
-      const degraded = Boolean(!allowDiskCache || backendPack?.failed || backendPack?.replaced || backendPack?.deferred);
       return { ok: !degraded, scopeKey, records: cachedRecords, summaries: backendPack.list, ...(degraded ? { degraded: true } : {}) };
     }
 

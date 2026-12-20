@@ -302,27 +302,23 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             if (!sid) continue;
             if (!sumsMap.has(sid)) sumsMap.set(sid, it);
             else {
-              const cur = { ...sumsMap.get(sid) }, im = extractMeta(it, sid), cm = extractMeta(cur, sid);
-              if (it.workspace && !cur.workspaces) cur.workspace ||= it.workspace;
-              if (im.u.length) cur.workspaces ||= im.u;
-              if (im.parentId && !cm.parentId) cur.parentId = im.parentId;
-              if (it.dbMtimeSec > 0) cur.dbMtimeSec ||= it.dbMtimeSec; if (it.dbSize > 0) cur.dbSize ||= it.dbSize;
-              if (it.diskUnchanged) cur.diskUnchanged = true; if (!cm.stepCount && im.stepCount > 0) cur.stepCount = im.stepCount;
-              sumsMap.set(sid, cur);
+              const cur={...sumsMap.get(sid)},im=extractMeta(it,sid),cm=extractMeta(cur,sid);
+              if(it.workspace&&!cur.workspaces)cur.workspace||=it.workspace;if(im.u.length)cur.workspaces||=im.u;if(im.parentId&&!cm.parentId)cur.parentId=im.parentId;
+              if(it.dbMtimeSec>0)cur.dbMtimeSec||=it.dbMtimeSec;if(it.dbSize>0)cur.dbSize||=it.dbSize;if(it.diskUnchanged)cur.diskUnchanged=true;if(!cm.stepCount&&im.stepCount>0)cur.stepCount=im.stepCount;
+              sumsMap.set(sid,cur);
             }
           }
         } catch {}
       } else if (!quotaSnap) { try { await liveSnapProm; } catch {} }
-
-      const resolvedScope = detectScope([...sumsMap], st, bridgeScopeKey);
+      const resolvedScope=detectScope([...sumsMap],st,bridgeScopeKey);
       if (switchScope(resolvedScope)) void refreshQuota(force);
-      if (cacheStore?.c(bridgeRecs)) seededCache = true;
-      for (const hit of bridgeRecs || []) {
-        if (!hit?.id || !hit.record?.days) continue;
-        const cur = usageRecords.get(hit.id);
-        let cr = fixRec(hit.id, hit.record);
-        if (!!hit.archived !== !!cr.archived) cr = setArch(cr, !!hit.archived);
-        if (!cur || fixRec(hit.id, cur) !== cur || !!cur.archived !== !!cr.archived || ((cur._do || !hasRealUsage(cur)) && hasRealUsage(cr))) { putRec(hit.id, cr); seededCache = true; }
+      if (canPrune && cacheStore?.c(bridgeRecs)) seededCache=true;
+      for (const h of bridgeRecs||[]) {
+        const id=h?.id,rc=h?.record;if(!id||!rc?.days)continue;
+        const c=usageRecords.get(id),a=canPrune?!!h.archived:!!c?.archived;
+        if(!canPrune&&c&&hasRealUsage(c))continue;
+        let r=fixRec(id,rc);if(a!==!!r.archived)r=setArch(r,a);
+        if(!c||fixRec(id,c)!==c||(canPrune&&!!c.archived!==a)||((c._do||!hasRealUsage(c))&&hasRealUsage(r))){putRec(id,r);seededCache=true;}
       }
 
       for (const c of (curScope === 'local' && quotaSnap?.conversations) || []) if (c?.id && !sumsMap.has(c.id)) sumsMap.set(c.id, { stepCount: toNum(c.steps), subagent: !!c.subagent, parentId: c.parentConversationId || '', rootId: c.rootConversationId || '', workspace: c.workspace || '', modifiedAt: c.modifiedAt || '' });

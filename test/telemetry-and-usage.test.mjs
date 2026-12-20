@@ -3448,16 +3448,31 @@ test('cold-boot list-summaries retries renderer_context_replaced once and report
   assert.equal(failed.ok, false);
   assert.equal(failed.degraded, true);
   assert.deepEqual(failed.summaries, []);
+  assert.equal(failed.records.some((r) => r.archived === true), false, 'degraded list-summaries must not label disk records archived');
 });
 
-test('home-studio-panel refuses to prune or advance cooldown on degraded listSummaries and recovers on next refresh', async () => {
+test('home-studio-panel refuses to prune, drop cold cache, or flip archived flags on degraded listSummaries and recovers on next refresh', async () => {
   const archivedId = '44444444-5555-4666-8777-888888888888';
+  const missingId = '55555555-6666-4777-8888-999999999999';
+  const coldKey = `${homeStorage.COLD_PREFIX}0`;
   const nowSec = Math.floor(Date.now() / 1000);
+  const activeRec = {
+    cascadeId: CID_1, stepCount: 4, lastModifiedSec: nowSec, calls: 1,
+    days: { '2026-12-20': { total: 5000, calls: 1 } },
+  };
   const archRec = {
     cascadeId: archivedId, stepCount: 9, lastModifiedSec: nowSec - 7200, calls: 2, archived: true,
     days: { '2026-12-18': { total: 91000, calls: 2 } },
   };
-  const ls = createMemoryStorage({ 'ag-prism:trajRollup.v1': JSON.stringify({ [archivedId]: archRec }) });
+  const missingRec = {
+    cascadeId: missingId, stepCount: 3, lastModifiedSec: nowSec - 1800, calls: 1,
+    days: { '2026-12-19': { total: 7000, calls: 1 } },
+  };
+  const coldBucket = {
+    cascadeId: coldKey, lastModifiedSec: nowSec - 86400, subagent: true, workspace: '', calls: 4, _cold: 1, _sc: 2,
+    days: { '2026-11-25': { total: 12000, calls: 4 } },
+  };
+  const ls = createMemoryStorage({ 'ag-prism:trajRollup.v1': JSON.stringify({ [CID_1]: activeRec, [archivedId]: archRec, [coldKey]: coldBucket }) });
   const prev = { ls: globalThis.localStorage, win: globalThis.window, doc: globalThis.document };
   let listCalls = 0;
   let recover = false;
@@ -3471,17 +3486,26 @@ test('home-studio-panel refuses to prune or advance cooldown on degraded listSum
         isOnline: () => true,
         listSummaries: async () => {
           listCalls += 1;
-          if (!recover) return { ok: false, degraded: true, scopeKey: 'local', records: [], summaries: [] };
+          if (!recover) {
+            return {
+              ok: false, degraded: true, scopeKey: 'local',
+              records: [
+                { id: CID_1, mode: 'full', archived: true, record: { ...activeRec, archived: true } },
+                { id: missingId, mode: 'full', archived: true, record: { ...missingRec, archived: true } },
+              ],
+              summaries: [],
+            };
+          }
           return {
             ok: true, scopeKey: 'local',
-            records: [{ id: archivedId, mode: 'full', archived: true, record: { ...archRec, days: { '2026-12-18': { total: 91000, calls: 2 } } } }],
+            records: [
+              { id: archivedId, mode: 'full', archived: true, record: { ...archRec, days: { '2026-12-18': { total: 91000, calls: 2 } } } },
+              { id: missingId, mode: 'full', archived: true, record: { ...missingRec, days: { '2026-12-19': { total: 7000, calls: 1 } } } },
+            ],
             summaries: [{ id: CID_1, stepCount: 4, lastModifiedSec: nowSec }],
           };
         },
-        fetchBatch: async () => ({
-          ok: true, scopeKey: 'local',
-          records: [{ id: CID_1, mode: 'full', record: { cascadeId: CID_1, stepCount: 4, lastModifiedSec: nowSec, calls: 1, days: { '2026-12-20': { total: 5000, calls: 1 } } } }],
-        }),
+        fetchBatch: async () => ({ ok: true, scopeKey: 'local', records: [{ id: CID_1, mode: 'full', record: activeRec }] }),
       },
     };
     const ctl = homeStudioPanel.createHomeStudioPanelController({
@@ -3492,7 +3516,12 @@ test('home-studio-panel refuses to prune or advance cooldown on degraded listSum
     });
     await ctl.refreshUsageRollup(false);
     assert.equal(listCalls, 1);
-    assert.equal(ctl.getUsageRecordsCount(), 2, 'degraded listSummaries must retain cached archived record alongside active Redux record');
+    ctl.flushUsageCacheNow();
+    const afterDeg = JSON.parse(ls.getItem('ag-prism:trajRollup.v1'));
+    assert.ok(afterDeg[coldKey], 'degraded listSummaries must not clear cold cache buckets');
+    assert.equal(!!afterDeg[CID_1]?.archived, false, 'degraded listSummaries must not mark active record archived');
+    assert.ok(afterDeg[missingId], 'degraded listSummaries should still fill missing usage records');
+    assert.equal(!!afterDeg[missingId]?.archived, false, 'missing record filled from degraded response must not be marked archived');
 
     recover = true;
     await ctl.refreshUsageRollup(false);
@@ -3500,8 +3529,9 @@ test('home-studio-panel refuses to prune or advance cooldown on degraded listSum
     ctl.flushUsageCacheNow();
     const saved = JSON.parse(ls.getItem('ag-prism:trajRollup.v1'));
     const agg = usageCore.aggregateUsageRollup(Object.values(saved), 'all', 0.07, 'en', new Date(), { includeArchived: true });
-    assert.equal(agg.tokens, 96000);
-    assert.equal(agg.archivedSessions, 1);
+    assert.equal(agg.tokens, 103000);
+    assert.equal(agg.archivedSessions, 2);
+    assert.equal(!!saved[CID_1]?.archived, false);
     ctl.dispose();
   } finally {
     if (prev.ls === undefined) delete globalThis.localStorage; else globalThis.localStorage = prev.ls;
