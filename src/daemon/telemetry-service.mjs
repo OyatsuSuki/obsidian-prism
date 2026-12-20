@@ -453,7 +453,7 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
       list.sort((a, b) => (b.lastModifiedSec || 0) - (a.lastModifiedSec || 0));
     }
 
-    if (owner !== rendererCacheOwner(tel, entry)) return { list: [], byId: new Map(), scopeKey };
+    if (owner !== rendererCacheOwner(tel, entry)) return { list: [], byId: new Map(), scopeKey, failed: true, replaced: true };
     const pack = { list, byId, scopeKey };
     if (!(tel._backendSummariesCache instanceof Map)) {
       tel._backendSummariesCache = new Map();
@@ -466,8 +466,8 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
     }
     tel._backendSummariesAt = now;
     return pack;
-  } catch {
-    return { list: [], byId: new Map(), scopeKey };
+  } catch (err) {
+    return { list: [], byId: new Map(), scopeKey, failed: true, replaced: /renderer_context_replaced/.test(String(err?.message || '')) };
   }
 }
 
@@ -491,10 +491,11 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
         ? createScopedRendererClient(tel, entry, scopeKey, { strictEntry: true })
         : await tel.ensureLsClient();
 
-    const backendPack = await fetchBackendTrajectorySummaries(tel, client, usageCore, action === 'list-summaries', {
-      entry,
-      scopeKey,
-    });
+    let backendPack;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      backendPack = await fetchBackendTrajectorySummaries(tel, client, usageCore, action === 'list-summaries', { entry, scopeKey });
+      if (!backendPack?.replaced || (entry && entry.session?.closed)) break;
+    }
     const resolvedScope = normalizeUsageScopeKey(backendPack?.scopeKey || '') || scopeKey;
     if (resolvedScope !== scopeKey) {
       scopeKey = resolvedScope;
@@ -526,7 +527,8 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
           cachedRecords.push({ id: cleanArchived.cascadeId || key, mode: 'full', archived: true, record: cleanArchived });
         }
       }
-      return { ok: true, scopeKey, records: cachedRecords, summaries: backendPack.list };
+      const degraded = Boolean(!allowDiskCache || backendPack?.failed || backendPack?.replaced || backendPack?.deferred);
+      return { ok: !degraded, scopeKey, records: cachedRecords, summaries: backendPack.list, ...(degraded ? { degraded: true } : {}) };
     }
 
     const list = Array.isArray(rawItems) ? rawItems.slice(0, 16) : [];

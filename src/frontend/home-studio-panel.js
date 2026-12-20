@@ -288,7 +288,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
 
       const sumsMap = new Map();
       for (const id in reduxSums) if (reduxSums[id]) sumsMap.set(id, reduxSums[id]);
-      let seededCache = false, bridgeScopeKey = '', bridgeRecs = null;
+      let seededCache = false, bridgeScopeKey = '', bridgeRecs = null, canPrune = false;
       const bridgeOnline = !!usageBridge?.isOnline?.();
       if (bridgeOnline && isFn(usageBridge.listSummaries)) {
         try {
@@ -296,19 +296,18 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           if (typeof sr?.scopeKey === 'string') bridgeScopeKey = normalizeScopeKey(sr.scopeKey);
           bridgeRecs = Array.isArray(sr?.records) ? sr.records : null;
           const bs = sr?.summaries, bList = Array.isArray(bs) ? bs : bs && typeof bs === 'object' ? Object.entries(bs).map(([k, v]) => ({ id: k, ...v })) : [];
+          canPrune = !!(sr && sr.ok !== false && !sr.degraded && (bList.length || bridgeRecs?.length || !sumsMap.size));
           for (const it of bList) {
-            const sid = String(it?.id || it?.cascadeId || '').trim();
+            const sid = pickStr(it?.id, it?.cascadeId);
             if (!sid) continue;
             if (!sumsMap.has(sid)) sumsMap.set(sid, it);
             else {
               const cur = { ...sumsMap.get(sid) }, im = extractMeta(it, sid), cm = extractMeta(cur, sid);
-              if (it.workspace && !cur.workspace && !cur.workspaces) cur.workspace = it.workspace;
-              if (im.u.length && !cur.workspaces) cur.workspaces = im.u;
+              if (it.workspace && !cur.workspaces) cur.workspace ||= it.workspace;
+              if (im.u.length) cur.workspaces ||= im.u;
               if (im.parentId && !cm.parentId) cur.parentId = im.parentId;
-              if (it.dbMtimeSec > 0) cur.dbMtimeSec ||= it.dbMtimeSec;
-              if (it.dbSize > 0) cur.dbSize ||= it.dbSize;
-              if (it.diskUnchanged) cur.diskUnchanged = true;
-              if (!cm.stepCount && im.stepCount > 0) cur.stepCount = im.stepCount;
+              if (it.dbMtimeSec > 0) cur.dbMtimeSec ||= it.dbMtimeSec; if (it.dbSize > 0) cur.dbSize ||= it.dbSize;
+              if (it.diskUnchanged) cur.diskUnchanged = true; if (!cm.stepCount && im.stepCount > 0) cur.stepCount = im.stepCount;
               sumsMap.set(sid, cur);
             }
           }
@@ -327,7 +326,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       }
 
       for (const c of (curScope === 'local' && quotaSnap?.conversations) || []) if (c?.id && !sumsMap.has(c.id)) sumsMap.set(c.id, { stepCount: toNum(c.steps), subagent: !!c.subagent, parentId: c.parentConversationId || '', rootId: c.rootConversationId || '', workspace: c.workspace || '', modifiedAt: c.modifiedAt || '' });
-      const entries = [...sumsMap], canPrune = bridgeOnline, rawTitle = String((getDoc() || win?.document)?.title || '').trim();
+      const entries = [...sumsMap], rawTitle = String((getDoc() || win?.document)?.title || '').trim();
       localSaveBlocked = curScope === 'local' && !!(usageBridge && !bridgeOnline) && (!rawTitle || /^antigravity$/i.test(rawTitle)) && !normalizeScopeKey(scOpt) && !normalizeScopeKey(win?.__agPrismScopeKey) && !bridgeScopeKey && !entries.some(([, s]) => wsUrisOf(s).some((u) => LOCAL_URI_RE.test(u)));
       detectedCurrentWorkspace = detectCurrentWorkspaceName(entries) || detectedCurrentWorkspace;
       if (!entries.length) { usageHasData = true; if (seededCache || cacheStore?.h()) { mkD(); usageDataEpoch += 1; saveUsageCache(); } if (canPrune) lastUsageFetchAt = now; renderHomePanel(); return; }

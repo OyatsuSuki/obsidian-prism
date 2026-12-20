@@ -29,7 +29,8 @@ import {
 } from '../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
 import { ensureMetricsCollector } from '../src/daemon/telemetry-cache.mjs';
 import { QuotaForceRefreshGuard } from '../src/daemon/quota-guard.mjs';
-import { createScopedRendererClient } from '../src/daemon/telemetry-scope.mjs';
+import { createScopedRendererClient, rendererCacheOwner } from '../src/daemon/telemetry-scope.mjs';
+import { USAGE_CACHE_MAX_PER_SCOPE, USAGE_CACHE_MAX_TOTAL_RECORDS } from '../src/daemon/constants.mjs';
 import { TelemetrySubsystem } from '../src/daemon/telemetry-subsystem.mjs';
 import {
   PrismDaemon,
@@ -3394,4 +3395,127 @@ test('2.42 sidebar cannot cache an agent lookup miss across conversation mount a
   card.appendChild(makeNode('span', { attrs: { 'data-testid': 'status-loading-spinner' } }));
   body.appendChild(card);
   assert.equal((await idle()).domBusy, true);
+});
+
+test('cold-boot list-summaries retries renderer_context_replaced once and reports degraded failures honestly', async t => {
+  const archivedId = '33333333-4444-4555-8666-777777777777';
+  const nowSec = Math.floor(Date.now() / 1000);
+  let calls = 0;
+  let failMode = 'race-once';
+  const entry = {
+    pageId: 'cold-main',
+    sidebarDocument: 1,
+    quotaAccountHash: null,
+    _usageScopeVerified: false,
+    session: {
+      closed: false,
+      async evaluate(expr) {
+        calls += 1;
+        if (failMode === 'race-once' && calls === 1) {
+          rendererCacheOwner(tel, entry, true);
+          return { ok: true, data: { scopeHint: 'local', trajectorySummaries: { [CID_1]: { stepCount: 5, lastModifiedTime: { seconds: String(nowSec) } } } } };
+        }
+        if (failMode === 'offline') return { ok: false, error: 'offline' };
+        return { ok: true, data: { scopeHint: 'local', trajectorySummaries: { [CID_1]: { stepCount: 5, lastModifiedTime: { seconds: String(nowSec) } } } } };
+      },
+    },
+  };
+  const tmpCache = path.join(os.tmpdir(), `prism-cold-list-${process.pid}-${Date.now()}.json`);
+  const tel = new TelemetrySubsystem({ rootDir: ROOT, usageCachePath: tmpCache, getSessions: () => [entry] });
+  t.after(async () => { await tel.disposeAll(); try { fs.unlinkSync(tmpCache); } catch {} });
+  tel._discoverLocalAppConversations = async () => ({ conversations: [] });
+  tel.putUsageDiskCache(archivedId, 12, nowSec - 3600, {
+    cascadeId: archivedId, stepCount: 12, lastModifiedSec: nowSec - 3600, calls: 3,
+    days: { '2026-12-19': { total: 42000, calls: 3 } },
+  }, 'local');
+
+  const recovered = await tel.fetchUsageRollupBatch([], { entry, action: 'list-summaries' });
+  assert.equal(calls, 2, 'list-summaries must retry after cold-boot renderer_context_replaced');
+  assert.equal(entry._usageScopeVerified, true);
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.degraded, undefined);
+  assert.ok(recovered.summaries.some((s) => s.id === CID_1));
+  assert.ok(recovered.records.some((r) => r.id === archivedId && r.archived === true));
+
+  failMode = 'offline';
+  const entry2 = {
+    pageId: 'offline-main', sidebarDocument: 1, quotaAccountHash: null, _usageScopeVerified: false,
+    session: { closed: false, async evaluate() { return { ok: false, error: 'offline' }; } },
+  };
+  const tel2 = new TelemetrySubsystem({ rootDir: ROOT, usageCachePath: tmpCache, getSessions: () => [entry2] });
+  t.after(() => tel2.disposeAll());
+  const failed = await tel2.fetchUsageRollupBatch([], { entry: entry2, action: 'list-summaries' });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.degraded, true);
+  assert.deepEqual(failed.summaries, []);
+});
+
+test('home-studio-panel refuses to prune or advance cooldown on degraded listSummaries and recovers on next refresh', async () => {
+  const archivedId = '44444444-5555-4666-8777-888888888888';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const archRec = {
+    cascadeId: archivedId, stepCount: 9, lastModifiedSec: nowSec - 7200, calls: 2, archived: true,
+    days: { '2026-12-18': { total: 91000, calls: 2 } },
+  };
+  const ls = createMemoryStorage({ 'ag-prism:trajRollup.v1': JSON.stringify({ [archivedId]: archRec }) });
+  const prev = { ls: globalThis.localStorage, win: globalThis.window, doc: globalThis.document };
+  let listCalls = 0;
+  let recover = false;
+  try {
+    globalThis.localStorage = ls;
+    globalThis.document = { title: 'obsidian-prism - Antigravity', body: null, head: null, querySelector: () => null, getElementById: () => null };
+    globalThis.window = {
+      document: globalThis.document,
+      location: { href: 'http://127.0.0.1:12345/' },
+      __agPrismUsageBridge: {
+        isOnline: () => true,
+        listSummaries: async () => {
+          listCalls += 1;
+          if (!recover) return { ok: false, degraded: true, scopeKey: 'local', records: [], summaries: [] };
+          return {
+            ok: true, scopeKey: 'local',
+            records: [{ id: archivedId, mode: 'full', archived: true, record: { ...archRec, days: { '2026-12-18': { total: 91000, calls: 2 } } } }],
+            summaries: [{ id: CID_1, stepCount: 4, lastModifiedSec: nowSec }],
+          };
+        },
+        fetchBatch: async () => ({
+          ok: true, scopeKey: 'local',
+          records: [{ id: CID_1, mode: 'full', record: { cascadeId: CID_1, stepCount: 4, lastModifiedSec: nowSec, calls: 1, days: { '2026-12-20': { total: 5000, calls: 1 } } } }],
+        }),
+      },
+    };
+    const ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore, storageUsageCacheKey: 'ag-prism:trajRollup.v1',
+      getHomeLayout: () => 'studio', getLang: () => 'en', uiText: () => ({}), getDisplayName: () => '',
+      ensureHooks: () => ({ store: { getState: () => ({ trajectorySummaries: { summaries: { [CID_1]: { stepCount: 4, lastModifiedTime: { seconds: String(nowSec) } } } } }) }, svc: {} }),
+      canMountRealCanvas: () => false, setAttrIfChanged: () => {}, runGuardedMut: (fn) => fn(),
+    });
+    await ctl.refreshUsageRollup(false);
+    assert.equal(listCalls, 1);
+    assert.equal(ctl.getUsageRecordsCount(), 2, 'degraded listSummaries must retain cached archived record alongside active Redux record');
+
+    recover = true;
+    await ctl.refreshUsageRollup(false);
+    assert.equal(listCalls, 2, 'degraded listSummaries must not stamp lastUsageFetchAt cooldown');
+    ctl.flushUsageCacheNow();
+    const saved = JSON.parse(ls.getItem('ag-prism:trajRollup.v1'));
+    const agg = usageCore.aggregateUsageRollup(Object.values(saved), 'all', 0.07, 'en', new Date(), { includeArchived: true });
+    assert.equal(agg.tokens, 96000);
+    assert.equal(agg.archivedSessions, 1);
+    ctl.dispose();
+  } finally {
+    if (prev.ls === undefined) delete globalThis.localStorage; else globalThis.localStorage = prev.ls;
+    if (prev.win === undefined) delete globalThis.window; else globalThis.window = prev.win;
+    if (prev.doc === undefined) delete globalThis.document; else globalThis.document = prev.doc;
+  }
+});
+
+test('usage cache caps retain >1200 records without eviction while staying inside localStorage budget', () => {
+  assert.ok(USAGE_CACHE_MAX_PER_SCOPE >= 4000);
+  assert.ok(USAGE_CACHE_MAX_TOTAL_RECORDS >= 8000);
+  const recs = makeBloatedLegacyRecords(1500, { daysPerRecord: 1, modelsPerDay: 1, baseDate: new Date('2026-12-20T00:00:00Z') });
+  const tiered = homeStorage.buildTieredLocalPayload(recs);
+  assert.equal(tiered.evictedIds.length, 0);
+  assert.equal(tiered.fullEntries.length, 1500);
+  assert.ok(tiered.json.length <= homeStorage.LS_CHAR_BUDGET);
 });
