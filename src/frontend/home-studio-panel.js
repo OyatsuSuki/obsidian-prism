@@ -296,8 +296,9 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           if (typeof sr?.scopeKey === 'string') bridgeScopeKey = normalizeScopeKey(sr.scopeKey);
           bridgeRecs = Array.isArray(sr?.records) ? sr.records : null;
           const bs = sr?.summaries;
-          const validSummaries = Array.isArray(bs) || (!!bs && typeof bs === 'object');
-          const bList = Array.isArray(bs) ? bs : validSummaries ? Object.entries(bs).map(([k, v]) => ({ id: k, ...v })) : [];
+          const rawSums = Array.isArray(bs) ? bs : bs && typeof bs === 'object' ? Object.entries(bs).map(([k, v]) => (v && typeof v === 'object' ? { id: k, ...v } : null)) : null;
+          const bList = rawSums ? rawSums.filter((it) => it && typeof it === 'object' && pickStr(it.id, it.cascadeId)) : [];
+          const validSummaries = !!rawSums && bList.length === rawSums.length;
           canPrune = !!(sr && sr.ok === true && !sr.degraded && validSummaries && (bList.length || bridgeRecs?.length || !sumsMap.size));
           for (const it of bList) {
             const sid = pickStr(it?.id, it?.cascadeId);
@@ -310,10 +311,11 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const resolvedScope=detectScope([...sumsMap],st,bridgeScopeKey);
       if (switchScope(resolvedScope)) void refreshQuota(force);
       if (canPrune && cacheStore?.c(bridgeRecs)) seededCache=true;
+      const hasCold = !canPrune && [...usageRecords].some(([k, v]) => isColdRec(k, v));
       for (const h of bridgeRecs||[]) {
         const id=h?.id,rc=h?.record;if(!id||!rc?.days)continue;
         const c=usageRecords.get(id),a=canPrune?!!h.archived:!!c?.archived;
-        if(!canPrune&&c&&hasRealUsage(c))continue;
+        if(!canPrune&&((c&&hasRealUsage(c))||(!c&&hasCold)))continue;
         let r=fixRec(id,rc);if(a!==!!r.archived)r=setArch(r,a);
         if(!c||fixRec(id,c)!==c||(canPrune&&!!c.archived!==a)||((c._do||!hasRealUsage(c))&&hasRealUsage(r))){putRec(id,r);seededCache=true;}
       }

@@ -3526,8 +3526,7 @@ test('home-studio-panel refuses to prune, drop cold cache, or flip archived flag
     const afterDeg = JSON.parse(ls.getItem('ag-prism:trajRollup.v1'));
     assert.ok(afterDeg[coldKey], 'degraded listSummaries must not clear cold cache buckets');
     assert.equal(!!afterDeg[CID_1]?.archived, false, 'degraded listSummaries must not mark active record archived');
-    assert.ok(afterDeg[missingId], 'degraded listSummaries should still fill missing usage records');
-    assert.equal(!!afterDeg[missingId]?.archived, false, 'missing record filled from degraded response must not be marked archived');
+    assert.equal(afterDeg[missingId], undefined, 'degraded listSummaries must defer missing records while cold buckets remain');
 
     recover = true;
     await ctl.refreshUsageRollup(false);
@@ -3546,7 +3545,7 @@ test('home-studio-panel refuses to prune, drop cold cache, or flip archived flag
   }
 });
 
-test('home-studio-panel refuses to prune cache on empty {} listSummaries response when sumsMap is empty', async () => {
+test('home-studio-panel refuses to prune cache on empty {} or malformed [null] listSummaries response', async () => {
   const coldKey = `${homeStorage.COLD_PREFIX}0`;
   const nowSec = Math.floor(Date.now() / 1000);
   const existingRec = {
@@ -3559,6 +3558,7 @@ test('home-studio-panel refuses to prune cache on empty {} listSummaries respons
   };
   const ls = createMemoryStorage({ 'ag-prism:trajRollup.v1': JSON.stringify({ [CID_1]: existingRec, [coldKey]: coldBucket }) });
   const prev = { ls: globalThis.localStorage, win: globalThis.window, doc: globalThis.document };
+  const payloads = [{}, { ok: true, summaries: [null] }, { ok: true, summaries: [{ stepCount: 1 }] }, { ok: true, summaries: { bad: null } }];
   let listCalls = 0;
   try {
     globalThis.localStorage = ls;
@@ -3568,7 +3568,7 @@ test('home-studio-panel refuses to prune cache on empty {} listSummaries respons
       location: { href: 'http://127.0.0.1:12345/' },
       __agPrismUsageBridge: {
         isOnline: () => true,
-        listSummaries: async () => { listCalls += 1; return {}; },
+        listSummaries: async () => payloads[Math.min(listCalls++, payloads.length - 1)],
         fetchBatch: async () => ({ ok: true, scopeKey: 'local', records: [] }),
       },
     };
@@ -3578,15 +3578,15 @@ test('home-studio-panel refuses to prune cache on empty {} listSummaries respons
       ensureHooks: () => ({ store: { getState: () => ({ trajectorySummaries: { summaries: {} } }) }, svc: {} }),
       canMountRealCanvas: () => false, setAttrIfChanged: () => {}, runGuardedMut: (fn) => fn(),
     });
-    await ctl.refreshUsageRollup(false);
-    assert.equal(listCalls, 1);
-    ctl.flushUsageCacheNow();
-    const afterEmpty = JSON.parse(ls.getItem('ag-prism:trajRollup.v1'));
-    assert.ok(afterEmpty[coldKey], 'empty {} response must not prune cold cache buckets');
-    assert.ok(afterEmpty[CID_1], 'empty {} response must not prune existing records');
-    assert.equal(!!afterEmpty[CID_1]?.archived, false);
-    await ctl.refreshUsageRollup(false);
-    assert.equal(listCalls, 2, 'empty {} response must not stamp lastUsageFetchAt cooldown');
+    for (let i = 0; i < payloads.length; i += 1) {
+      await ctl.refreshUsageRollup(false);
+      assert.equal(listCalls, i + 1, `malformed payload #${i} must not stamp lastUsageFetchAt cooldown`);
+      ctl.flushUsageCacheNow();
+      const after = JSON.parse(ls.getItem('ag-prism:trajRollup.v1'));
+      assert.ok(after[coldKey], `malformed payload #${i} must not prune cold cache buckets`);
+      assert.ok(after[CID_1], `malformed payload #${i} must not prune existing records`);
+      assert.equal(!!after[CID_1]?.archived, false);
+    }
     ctl.dispose();
   } finally {
     if (prev.ls === undefined) delete globalThis.localStorage; else globalThis.localStorage = prev.ls;
