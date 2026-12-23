@@ -59,6 +59,19 @@ function parseTopLevelRules(cssText) {
 
 const flatRules = parseTopLevelRules(flatCss);
 
+test('Maximized side-panel tabs stay clickable without disabling the titlebar drag spacer', () => {
+  const header = '[data-main-content-header]';
+  const reset = flatRules.find((r) => r.selector.startsWith('html[data-ag-cs-style] [data-split-overlaid="true"] :is('));
+  assert.equal(reset?.selector, 'html[data-ag-cs-style] [data-split-overlaid="true"] :is(' +
+    `${header},${header}>div,${header} [style*="app-region: drag" i],${header} [style*="app-region:drag" i])`);
+  assert.equal(reset.body, '-webkit-app-region:none!important;app-region:none!important');
+
+  const tabs = flatRules.find((r) => r.selector.includes('.agy-aux-tab') && r.body.includes('app-region:no-drag'));
+  assert.equal(tabs?.selector, 'html[data-ag-cs-style] :is(.agy-aux-tab,[data-testid="side-panel-tab-strip-scroller"],' +
+    '[data-testid="side-panel-custom-extra-header"],[data-testid="side-panel-custom-trailing-tabs"])');
+  assert.equal(tabs.body, '-webkit-app-region:no-drag!important;app-region:no-drag!important');
+});
+
 test('style.css hygiene: <= 856 lines, UTF-8 no-BOM + LF, pure ASCII, 0 :has(, balanced braces, clean flattening', () => {
   assertFileHygiene([STYLE_PATH]);
   assertCssHygiene(rawCss, 'style.css');
