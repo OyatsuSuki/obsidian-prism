@@ -80,7 +80,18 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
   }
   try {
     const listBody = client?.server?.mode === 'renderer-proxy' ? { maxEntries: 4096 } : {};
-    const raw = await client.call('GetAllCascadeTrajectories', listBody);
+    // Cold boot can replace the renderer document while list-summaries is in flight.
+    let raw;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        raw = await client.call('GetAllCascadeTrajectories', listBody);
+        break;
+      } catch (err) {
+        if (!force || attempt >= 3 || entry?.session?.closed || !/renderer_(?:context|document)_replaced/.test(err?.message)) throw err;
+        await new Promise(resolve => setTimeout(resolve, 50 * attempt));
+        if (entry?.session?.closed) throw err;
+      }
+    }
     const mapOrList = raw?.trajectorySummaries;
     if (!mapOrList || typeof mapOrList !== 'object') throw new Error('missing summaries');
     const entries = Array.isArray(mapOrList)
