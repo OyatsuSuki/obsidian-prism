@@ -1,4 +1,4 @@
-// 声明式多通道微内核注册表（全仓 12 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
+// 声明式多通道微内核注册表（全仓 11 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
 'use strict';
 
 const { reconcileConfigAliases } = require('../config/schema.cjs');
@@ -84,23 +84,6 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     },
     defaultShouldEnable: (cfg) => cfg?.omniModule !== 'off' && cfg?.omniModule !== false,
     cfgSig: (cfg) => (cfg?.omniModule === 'off' || cfg?.omniModule === false ? 'off' : String(cfg?.omniModule || 'on')),
-  }),
-  defineSpec({
-    id: 'hostI18n', cacheFormat: 'runtimeAndDict', channelNumber: 4, order: 40, tier: 'i18n',
-    label: 'Host UI Localization', configKeys: ['hostLocalization', 'language'],
-    files: ['vendor/host-i18n/reverse-patterns.js', 'vendor/host-i18n/host-i18n-runtime.js', 'vendor/host-i18n/zh-CN.json'],
-    mountGlobal: '__agPrismHostI18n', respectSkippedByLiveCfg: true, budgetBytes: 560 * 1024,
-    probeLines: [
-      'hasHostI18n: Boolean(window.__agPrismHostI18n)',
-      "hostI18nMode: String(window.__agPrismHostI18n?.getStatus?.()?.mode || '')",
-      "hostI18nCodeHash: String(window.__agPrismHostI18n?.__prismCodeHash || '')",
-    ],
-    fieldOverrides: {
-      hashField: '', hashSrcField: '', cdpShouldFn: 'shouldEnableHostI18n',
-      cdpBuildFn: 'buildHostI18nExpression', cdpRemoveConst: 'HOST_I18N_REMOVE_EXPRESSION',
-    },
-    defaultShouldEnable: () => false,
-    cfgSig: (cfg) => `${cfg?.hostLocalization || 'auto'}:${cfg?.language || cfg?.lang || 'auto'}`,
   }),
   defineSpec({
     id: 'thought', cacheFormat: 'clientAndUi', channelNumber: 5, order: 50, tier: 'addon', topLevelPack: true,
@@ -222,7 +205,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'homeStudio', channelNumber: 12, order: 120, tier: 'studio',
-    label: 'Home Studio Dashboard', configKeys: ['homeLayout'], files: ['src/frontend/usage-core.js', 'src/runtime/home-studio-storage.js', 'src/frontend/home-studio-panel.js'],
+    label: 'Home Studio Dashboard', configKeys: ['homeLayout'], files: ['src/frontend/usage-core.js', 'src/runtime/home-studio-storage.js', 'src/frontend/home-studio-panel.js', 'src/frontend/i18n-locales.js'],
     mountGlobal: '__agPrismHomeStudioPanel', probeExtraKeys: ['needsHomeStudioChannel'],
     respectSkippedByLiveCfg: true, budgetBytes: 64 * 1024,
     probeLines: [
@@ -390,7 +373,6 @@ function createChannelRegistry({ builders, readConfig }) {
       builders.buildOmniClientExpression,
       (_cfg, opts) => builders.buildOmniClientExpression(null, null, opts)
     ),
-    bindEntry('hostI18n', builders.shouldEnableHostI18n, builders.buildHostI18nExpression, (cfg, opts) => builders.buildHostI18nExpression(cfg, null, opts)),
     bindEntry('thought', builders.shouldEnableThought, builders.buildThoughtExpression),
     bindEntry('inlineDiff', alwaysEnabled, builders.buildInlineDiffInjectExpression),
     bindEntry('wallpaper', alwaysEnabled, builders.buildWallpaperExpression),

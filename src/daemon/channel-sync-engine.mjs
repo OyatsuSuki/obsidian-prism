@@ -1,4 +1,4 @@
-// Obsidian Prism 全 12 通道表驱动挂载、3 级关键路径流水线、配置广播收敛与拆卸引擎（消费 CHANNEL_REGISTRY）
+// Obsidian Prism 全 11 通道表驱动挂载、3 级关键路径流水线、配置广播收敛与拆卸引擎（消费 CHANNEL_REGISTRY）
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import {
   THOUGHT_BINDING,
@@ -32,7 +32,7 @@ const PERSISTENT_SPECS = Object.freeze(
 );
 
 function isTier2PipelineSpec(spec) {
-  return spec.tier === 'core' || spec.tier === 'i18n' || spec.id === 'telemetry' || spec.id === 'homeStudio';
+  return spec.tier === 'core' || spec.id === 'telemetry' || spec.id === 'homeStudio';
 }
 
 function isAlwaysOnTrackable(spec) {
@@ -44,7 +44,7 @@ function isPersistentChannelEnabled(orch, spec, cfg) {
   const id = spec.id;
   return (
     orch.isChannelEnabled(spec, cfg) &&
-    (id === 'omni' || id === 'hostI18n' || id === 'thought' || orch.hasChannelFile(spec))
+    (id === 'omni' || id === 'thought' || orch.hasChannelFile(spec))
   );
 }
 
@@ -78,7 +78,6 @@ function resetEntryChannelState(entry, spec, markSkipped = false) {
   if (f.sigField) entry[f.sigField] = '';
   if (f.scriptSigField) entry[f.scriptSigField] = '';
   if (f.skippedField) entry[f.skippedField] = Boolean(markSkipped);
-  if (spec.id === 'hostI18n') entry.hostI18nSkippedByLiveCfg = false;
   recordChannelOff(entry, spec.id);
 }
 
@@ -222,20 +221,6 @@ async function recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash,
   } else if (id === 'omni') {
     if (evalRes && evalRes.ok !== false) recordChannelSuccess(entry, 'omni', { scriptId });
     else recordChannelEvalFailure(orch, entry, 'omni', evalRes, { now, stage });
-  } else if (id === 'hostI18n') {
-    if (evalRes?.skippedByLiveCfg) {
-      entry.hostI18nMounted = false;
-      entry.hostI18nSkippedByLiveCfg = true;
-      entry.lastHostI18nSig = chSig;
-      recordChannelSkipped(entry, 'hostI18n', { codeHash: chSig });
-    } else if (evalRes && evalRes.ok) {
-      entry.hostI18nMounted = true;
-      entry.hostI18nSkippedByLiveCfg = false;
-      entry.lastHostI18nSig = chSig;
-      recordChannelSuccess(entry, 'hostI18n', { codeHash: chSig, scriptId });
-    } else {
-      recordChannelEvalFailure(orch, entry, 'hostI18n', evalRes, { now, stage });
-    }
   } else if (evalRes && evalRes.ok) {
     if (spec.respectSkippedByLiveCfg && evalRes.skippedByLiveCfg) {
       entry[f.mountedField] = false;
@@ -355,9 +340,6 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
   if (f.skippedField && typeof entry[f.skippedField] !== 'boolean') entry[f.skippedField] = false;
   const hadBefore = Boolean((f.scriptField && entry[f.scriptField]) || (f.mountedField && entry[f.mountedField]) || (id === 'omni' && entry.lastOmniExpr));
 
-  if (id === 'hostI18n' && cfgNow?.hostLocalization === 'off' && !entry.session.closed) {
-    await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, true);
-  }
   if (f.scriptField) await replaceEntryNewDocScript(entry, f.scriptField, '');
 
   const enabledNow = isPersistentChannelEnabled(orch, spec, cfgNow);
@@ -388,10 +370,6 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
     await cleanupChannelOnEntry(orch, entry, spec, { timeoutMs: 0 });
   } else {
     resetEntryChannelState(entry, spec, false);
-  }
-
-  if (id === 'hostI18n' && cfgNow?.hostLocalization !== 'off' && entry.isolatedHostI18nPaused && !entry.session.closed) {
-    await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, false);
   }
 }
 
@@ -484,7 +462,7 @@ export async function applyAllChannelsToEntry(orch, entry) {
       });
     };
 
-    // Tier 2：核心可见交互通道（core / i18n / telemetry / homeStudio）并发注入
+    // Tier 2：核心可见交互通道（core / telemetry / homeStudio）并发注入
     const tier2Specs = PERSISTENT_SPECS.filter(isTier2PipelineSpec);
     const tier3Specs = PERSISTENT_SPECS.filter((s) => !isTier2PipelineSpec(s));
     if (!entry.session.closed && tier2Specs.length > 0) {
@@ -559,7 +537,7 @@ export async function runBroadcastConfigRefresh(orch) {
         const id = spec.id;
         const enabled = isPersistentChannelEnabled(orch, spec, currentCfg);
         let snap = orch.getChannelExpr(id);
-        if (enabled && id !== 'omni' && id !== 'hostI18n') {
+        if (enabled && id !== 'omni') {
           snap = orch.ensureChannelExpr(spec, currentCfg);
         }
         const hash = snap ? orch.getChannelExprHash(spec, snap) : '';
@@ -586,11 +564,6 @@ export async function runBroadcastConfigRefresh(orch) {
               }
               return entry.session.closed;
             };
-            if (abortIfStale()) return;
-
-            const hostI18nOffNow = currentCfg?.hostLocalization === 'off';
-            let isoPauseRes = null;
-            if (hostI18nOffNow && !entry.session.closed) isoPauseRes = await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, true);
             if (abortIfStale()) return;
 
             const refreshExpr =
@@ -622,32 +595,6 @@ export async function runBroadcastConfigRefresh(orch) {
                   (f.mountedField && entry[f.mountedField]) ||
                   (id === 'omni' && entry.lastOmniExpr)
               );
-
-              if (id === 'hostI18n') {
-                const skippedSameSig = Boolean(entry.hostI18nSkippedByLiveCfg && entry.lastHostI18nSig === sig);
-                const changed = Boolean(
-                  enabled && snap && !skippedSameSig &&
-                    (forceFullConvergence || entry.lastHostI18nSig !== sig || !entry.hostI18nScriptId || !entry.hostI18nMounted)
-                );
-                if (enabled && snap) {
-                  let evaluatedFresh = false;
-                  if (!skippedStale && !entry.session.closed && (!refreshedFast || changed)) {
-                    const evalRes = await evalChannelExpressionSafe(entry.session, snap, 0);
-                    evaluatedFresh = Boolean(evalRes && evalRes.ok && !evalRes.skippedByLiveCfg && !evalRes.reused);
-                    await recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash: hash, chSig: sig, scriptId: entry.hostI18nScriptId, stage: 'broadcast' });
-                  }
-                  if (hostI18nOffNow && isoPauseRes && isoPauseRes.newlyPaused && !evaluatedFresh && !skippedStale && !entry.session.closed) {
-                    await orch.isolatedHostI18n.forceMainWorldHostI18nOffRescan(entry);
-                  }
-                } else if (hadBefore && !skippedStale && !entry.session.closed) {
-                  await evalFireAndForgetSafe(entry.session, buildEffectiveCleanupExpr(orch, spec), 0);
-                  resetEntryChannelState(entry, spec, false);
-                }
-                if (!hostI18nOffNow && entry.isolatedHostI18nPaused && !skippedStale && !entry.session.closed) {
-                  await orch.isolatedHostI18n.syncIsolatedHostI18n(entry, false);
-                }
-                continue;
-              }
 
               const isSkipped = Boolean(spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]);
               const changed = Boolean(

@@ -31,7 +31,6 @@ const {
 } = require('./src/compiler/bundle-cache.cjs');
 const teardown = require('./src/channels/teardown.cjs');
 const { createCoreChannelBuilders } = require('./src/channels/builders-core.cjs');
-const { createI18nChannelBuilders } = require('./src/channels/builders-i18n.cjs');
 const { createStudioChannelBuilders } = require('./src/channels/builders-studio.cjs');
 const { createAddonChannelBuilders } = require('./src/channels/builders-addons.cjs');
 const { createRuntimeChannelBuilders } = require('./src/channels/builders-runtime.cjs');
@@ -81,13 +80,8 @@ const coreBuilders = createCoreChannelBuilders({
   readConfig: configStore.readConfig,
   bundleCache,
 });
-const i18nBuilders = createI18nChannelBuilders({
-  rootDir: ROOT_DIR,
-  readConfig: configStore.readConfig,
-  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
-  bundleCache,
-});
 const studioBuilders = createStudioChannelBuilders({
+  loadLocalesModuleFresh: ch1Templates.loadLocalesModuleFresh,
   rootDir: ROOT_DIR,
   readConfig: configStore.readConfig,
   bundleCache,
@@ -99,7 +93,7 @@ const addonBuilders = createAddonChannelBuilders({
 });
 const runtimeBuilders = createRuntimeChannelBuilders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
 const channelRegistry = createChannelRegistry({
-  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders },
+  builders: { ...coreBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders },
   readConfig: configStore.readConfig,
 });
 
@@ -226,7 +220,6 @@ module.exports = {
   buildInjectExpression: bundleCache.buildInjectExpression,
   ...publicBundleCache,
   ...coreBuilders,
-  ...i18nBuilders,
   ...studioBuilders,
   ...addonBuilders,
   readWindowsPreferredUiLanguage: localeDialog.readWindowsPreferredUiLanguage,

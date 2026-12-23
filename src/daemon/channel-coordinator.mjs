@@ -131,9 +131,6 @@ export function computeSpecCfgSig(spec, cfg, exprHash = '') {
       const base = typeof spec.cfgSig === 'function' ? spec.cfgSig(cfg) : '';
       return base ? `${base}:${exprHash}` : '';
     }
-    if (spec.id === 'hostI18n') {
-      return typeof spec.cfgSig === 'function' ? spec.cfgSig(cfg) : `${cfg?.hostLocalization || 'auto'}:${cfg?.language || cfg?.lang || 'auto'}`;
-    }
     if (spec.tracksSkippedNonHost) {
       return exprHash;
     }

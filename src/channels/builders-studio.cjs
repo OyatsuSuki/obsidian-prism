@@ -24,7 +24,17 @@ const {
 const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
-function createStudioChannelBuilders({ rootDir, readConfig, bundleCache }) {
+const HOME_UI_KEYS = [
+  'cacheRead', 'cacheShort', 'fiveHourLabel',
+  'kpiCacheHit', 'kpiCalls', 'kpiDays', 'kpiFavModel', 'kpiSessions', 'kpiTokens',
+  'noModelUsage',
+  'quotaEmptyHint', 'quotaJustNow', 'quotaLoading', 'quotaPoolsTitle', 'refreshBtnTitle', 'sessionsUnit',
+  'showLess', 'subagentsUnit', 'swarmBadge',
+  'tabModels', 'tabOverview', 'tabQuotas', 'thinkingEllipsis', 'tokenUnit', 'tokensInShort', 'tokensOutShort',
+  'weeklyLabel', 'workspaceAll', 'workspaceFilterAria',
+];
+
+function createStudioChannelBuilders({ rootDir, readConfig, bundleCache, loadLocalesModuleFresh }) {
   function readCompiledWallpaperAssets(opts = null) {
     const fsmPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-fsm.js');
     const clientPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-client.js');
@@ -206,6 +216,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function readCompiledHomeStudioAssets(opts = null) {
+    const localesPath = path.join(rootDir, 'src', 'frontend', 'i18n-locales.js');
     const studioPath = path.join(rootDir, 'src', 'frontend', 'home-studio-panel.js');
     const storagePath = path.join(rootDir, 'src', 'runtime', 'home-studio-storage.js');
     const usagePath = path.join(rootDir, 'src', 'frontend', 'usage-core.js');
@@ -223,6 +234,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (hasStorage) {
       sigParts.push(getFileSig(storagePath));
       fileEntries.push({ rel: 'src/runtime/home-studio-storage.js', fullPath: storagePath });
+    }
+    if (fs.existsSync(localesPath)) {
+      sigParts.push(getFileSig(localesPath));
+      fileEntries.push({ rel: 'src/frontend/i18n-locales.js', fullPath: localesPath });
     }
     sigParts.push(getFileSig(studioPath));
     fileEntries.push({ rel: 'src/frontend/home-studio-panel.js', fullPath: studioPath });
@@ -262,6 +277,12 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
             'const getStoreApi = () => G.__agPrismHomeStorage || null;'
           )
         );
+        const locales = loadLocalesModuleFresh();
+        if (locales) {
+          const rows = Object.fromEntries(HOME_UI_KEYS.map(key => [key, locales.UI_TABLE[key]]));
+          parts.push(`G.__agPrismHomeStudioPanel.uiByLang = Object.fromEntries(${serializeJsonForEval(locales.LANG_IDS)}.map((lang, i) =>
+            [lang, Object.fromEntries(Object.entries(${serializeJsonForEval(rows)}).map(([key, values]) => [key, values[i]]))]));`);
+        }
         const combinedParts = parts.join('\n;\n').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '\n');
         let packedParts = '';
         try {

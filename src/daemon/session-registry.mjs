@@ -272,10 +272,6 @@ export class SessionRegistry {
           _usageScopeVerified: false,
           session,
           scriptId: null,
-          hostI18nSkippedByLiveCfg: false,
-          isolatedHostI18nPaused: false,
-          isolatedHostI18nNoExtCtxs: new Set(),
-          _isoPauseTimers: new Set(),
           sidebarHostVerified: false,
           sidebarVerifiedDocument: -1,
           sidebarHostContextId: null,
@@ -347,32 +343,6 @@ export class SessionRegistry {
           }
         }
         entry.contextFrames.set(ctx.id, { frameId, isDefault, type, docGen: entry.sidebarDocument });
-        const isMainIsolated = Boolean(entry.mainFrameId && frameId === entry.mainFrameId && !isDefault && type === 'isolated');
-        if (isMainIsolated) {
-          const liveCdp = this._deps.getCdp();
-          const cfgOnCtx = typeof liveCdp?.readConfig === 'function' ? liveCdp.readConfig() : null;
-          if (cfgOnCtx?.hostLocalization === 'off' && this._deps.isRunning() && !entry.session.closed) {
-            const targetCtxId = ctx.id;
-            const pauseIsoCtx = () => {
-              if (!this._deps.isRunning() || entry.session.closed || !entry.contextFrames.has(targetCtxId)) return;
-              const liveCfgNow = typeof this._deps.getCdp()?.readConfig === 'function' ? this._deps.getCdp().readConfig() : null;
-              if (liveCfgNow?.hostLocalization !== 'off') return;
-              void this._deps
-                .onSyncIsolatedHostI18n(entry, true, { contextIds: [targetCtxId] })
-                .then((r) => {
-                  if (r && r.newlyPaused && !entry.session.closed) return this._deps.onForceMainWorldHostI18nOffRescan(entry);
-                })
-                .catch(() => {});
-            };
-            pauseIsoCtx();
-            const retryTid = setTimeout(() => {
-              entry._isoPauseTimers?.delete(retryTid);
-              pauseIsoCtx();
-            }, 350);
-            if (typeof retryTid.unref === 'function') retryTid.unref();
-            entry._isoPauseTimers?.add(retryTid);
-          }
-        }
       });
 
       session.on('Runtime.executionContextDestroyed', (params) => {
@@ -380,7 +350,6 @@ export class SessionRegistry {
           const destroyedId = params.executionContextId;
           const destroyedMeta = entry.contextFrames.get(destroyedId);
           entry.contextFrames.delete(destroyedId);
-          entry.isolatedHostI18nNoExtCtxs?.delete(destroyedId);
           const wasMainDefault = Boolean(
             destroyedMeta &&
               destroyedMeta.isDefault === true &&
@@ -398,8 +367,6 @@ export class SessionRegistry {
 
       session.on('Runtime.executionContextsCleared', () => {
         entry.contextFrames.clear();
-        entry.isolatedHostI18nNoExtCtxs?.clear();
-        entry.isolatedHostI18nPaused = false;
         revokeSidebarHost();
         entry.pendingAckEpoch = 0;
       });
@@ -510,13 +477,6 @@ export class SessionRegistry {
           await this._deps.onTeardownEntry(entry, entry.session, { removeBindings: true });
           if (cleanPageDom && !entry.session.closed && removeExpr) {
             await entry.session.evaluate(removeExpr).catch(() => {});
-          }
-          if (entry._isoPauseTimers) {
-            for (const tid of entry._isoPauseTimers) clearTimeout(tid);
-            entry._isoPauseTimers.clear();
-          }
-          if (entry.isolatedHostI18nPaused && !entry.session.closed) {
-            await this._deps.onSyncIsolatedHostI18n(entry, false).catch(() => {});
           }
         } catch {}
         transitionEntryState(entry, ENTRY_FSM_STATES.DETACHED, 'detachAll');

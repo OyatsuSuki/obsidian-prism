@@ -528,7 +528,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
         .map((b) => b.getAttribute('data-ag-cs-key'))
         .filter(Boolean)
     );
-    assert.equal(settingKeys.size, 35);
+    assert.equal(settingKeys.size, 34);
     assert.ok(settingKeys.has('darkAura'), 'Expected darkAura setting key in Appearance panel');
     assert.ok(settingKeys.has('darkAuraStyle'), 'Expected darkAuraStyle setting key in Appearance panel');
     for (const expectedKey of [
@@ -542,7 +542,6 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
       'convRipple',
       'logoInk',
       'language',
-      'hostLocalization',
       'effortMemory',
       'composerRestyle',
       'placeholderStyle',
@@ -567,7 +566,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
       assert.ok(settingKeys.has(expectedKey), `Missing settings control for ${expectedKey}`);
     }
 
-    // Verify all 5 language buttons (auto + 4 locales) switch dashboard, greeting, placeholder & settings copy + emit CDP binding
+    // Verify all 4 language buttons switch dashboard, greeting, placeholder & settings copy + emit CDP binding
     const bindingCalls = [];
     sandbox[cdp.SETTING_BINDING] = (payload) => bindingCalls.push(JSON.parse(payload));
     const getLangBtns = () =>
@@ -858,6 +857,35 @@ test('buildInjectExpression defers cleanly when documentElement is null at docum
     assert.equal(sandbox.window.__agClaudeStyle, undefined);
   } finally {
     for (const id of timers) clearTimeout(id);
+  }
+});
+
+test('hot reinjection and removal destroy legacy host localization and clear its globals and root marker', () => {
+  for (const expression of [cdp.buildInjectExpression(), cdp.REMOVE_EXPRESSION]) {
+    for (const shared of [true, false]) {
+      const attrs = new Set(['data-ag-prism-host-i18n']);
+      const document = {
+        readyState: 'loading', addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+        documentElement: { getAttribute: key => attrs.has(key) ? "on" : null, removeAttribute: key => attrs.delete(key) },
+      };
+      const window = { document };
+      window.top = window;
+      const globalThis = shared ? window : {};
+      let destroyed = 0;
+      for (const root of [window, globalThis]) {
+        root.__agPrismHostI18n = { destroy() { destroyed++; } };
+        root.__agPrismHostI18nFactory = {};
+        root.__agPrismHostI18nReversePatterns = {};
+      }
+      vm.runInNewContext(expression, { window, document, globalThis, clearTimeout, setTimeout });
+      assert.equal(destroyed, shared ? 1 : 2);
+      assert.equal(attrs.size, 0);
+      for (const root of [window, globalThis]) {
+        for (const key of ['__agPrismHostI18n', '__agPrismHostI18nFactory', '__agPrismHostI18nReversePatterns']) {
+          assert.equal(Object.hasOwn(root, key), false, key);
+        }
+      }
+    }
   }
 });
 

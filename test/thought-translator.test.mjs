@@ -4285,7 +4285,7 @@ test('Issue #99: thought-client + tool-step-verbs translates v2.35 tool steps be
   assert.equal(groupTitle.textContent, '正在检查 Antigravity 浏览器文档部分');
   assert.equal(sumSearched.textContent, '在应用市场中搜索 "computer use"');
 
-  // File chip, worked-for trigger (owned by host-i18n), and data-markdown-root prose untouched
+  // File chip, worked-for trigger, and data-markdown-root prose untouched
   assert.equal(fileChip.textContent, 'SKILL.md');
   assert.equal(workedTrig.textContent, 'Worked for 54s');
   assert.equal(proseText.textContent, 'Analyzed');

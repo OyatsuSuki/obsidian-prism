@@ -495,13 +495,6 @@ export class DaemonLoop {
           if (!entry.session.closed) {
             await ch.teardownAllEntryChannelScripts(entry, entry.session, { removeBindings: true });
             await evalFireAndForgetSafe(entry.session, cdp.REMOVE_EXPRESSION, 0);
-            if (entry._isoPauseTimers) {
-              for (const tid of entry._isoPauseTimers) clearTimeout(tid);
-              entry._isoPauseTimers.clear();
-            }
-            if (entry.isolatedHostI18nPaused) {
-              await ch.isolatedHostI18n.syncIsolatedHostI18n(entry, false).catch(() => {});
-            }
           }
           transitionEntryState(entry, ENTRY_FSM_STATES.DETACHED, 'target-gone');
           entry.session.close();

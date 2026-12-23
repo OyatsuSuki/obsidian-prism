@@ -1146,7 +1146,7 @@ test('Windows C# InstallerI18n priority, WinForms button fit, and bilingual E2E 
   }
 });
 
-test('Windows C# CdpClient 54-key schema runtime parity: defaults, validators, tolerance & zero silent key drop', { skip: process.platform !== 'win32' ? 'Windows-only csc runtime verification' : false }, () => {
+test('Windows C# CdpClient 53-key schema runtime parity: defaults, validators, tolerance & zero silent key drop', { skip: process.platform !== 'win32' ? 'Windows-only csc runtime verification' : false }, () => {
   const csc = findWindowsCsc();
   const tmpDir = mkTmp('ag-prism-cs-schema54-');
   try {
@@ -1854,7 +1854,7 @@ test('installPlugin / uninstallPlugin Linux branch, managed launcher, watcher de
       assert.ok(text.includes('tools/install-plugin.cjs'));
     }
     assert.ok(byName.get(`${ARCHIVE_ROOT_PREFIX}/uninstall.sh`).data.toString('utf8').includes('remove.js'));
-    for (const required of ['native-plugin/cdp.js', 'native-plugin/src/frontend/style.css', 'native-plugin/remove.js', 'native-plugin/plugin.json', 'native-plugin/tools/install-plugin.cjs', 'native-plugin/sidecars/daemon/main.mjs', 'native-plugin/sidecars/daemon/conversation-archive.mjs', 'native-plugin/assets/logo.svg', 'assets/obsidian-prism-256.png', INSTALL_MANIFEST_FILENAME, `native-plugin/${INSTALL_MANIFEST_FILENAME}`]) {
+    for (const required of ['native-plugin/cdp.js', 'native-plugin/src/frontend/style.css', 'native-plugin/src/frontend/step-expand.css', 'native-plugin/remove.js', 'native-plugin/plugin.json', 'native-plugin/tools/install-plugin.cjs', 'native-plugin/sidecars/daemon/main.mjs', 'native-plugin/sidecars/daemon/conversation-archive.mjs', 'native-plugin/assets/logo.svg', 'assets/obsidian-prism-256.png', INSTALL_MANIFEST_FILENAME, `native-plugin/${INSTALL_MANIFEST_FILENAME}`]) {
       assert.ok(byName.get(`${ARCHIVE_ROOT_PREFIX}/${required}`)?.size > 0, `Missing tarball entry: ${required}`);
     }
     for (const excluded of ['native-plugin/tools/patch-asar.cjs', 'native-plugin/vendor/pulse-dashboard/sidecars/panel/sdk.mjs', 'native-plugin/vendor/pulse-dashboard/sidecars/panel/format.mjs', 'native-plugin/vendor/pulse-dashboard/compat/inline-widget.cjs', 'native-plugin/vendor/pulse-dashboard/compat/usage-ui.cjs', 'native-plugin/vendor/pulse-dashboard/compat/runtime-ui.mjs']) {
@@ -1928,7 +1928,7 @@ test('AGY Dock manifest, prerelease guard, module adapters, configureManagedDaem
     assert.equal(res.sha256.length, 64);
     const entries = parseZipEntries(fs.readFileSync(res.outputPath));
 
-    for (const requiredRel of ['agy-plugin.json', 'agy-dock-entry.mjs', 'cdp.js', 'config.json', 'sidecars/daemon/main.mjs', 'sidecars/daemon/update-service.mjs', ...cdp.RUNTIME_PARTS, ...cdp.DEFERRED_ROOT_MODULES, 'src/runtime/home-studio-storage.js', 'src/utils/install-summary-i18n.cjs', 'src/utils/service-locale.cjs', 'src/daemon/index.mjs', 'src/daemon/isolated-host-i18n.mjs', 'src/channels/registry.cjs', 'src/compiler/ch1-bundle.cjs', 'src/frontend/style.css', 'src/frontend/settings-panel.js', 'vendor/pulse-dashboard/telemetry-bar.js', 'vendor/effort-slider/effort-i18n.js', 'assets/brand-mark-svg.js', 'assets/logo.svg']) {
+    for (const requiredRel of ['agy-plugin.json', 'agy-dock-entry.mjs', 'cdp.js', 'config.json', 'sidecars/daemon/main.mjs', 'sidecars/daemon/update-service.mjs', ...cdp.RUNTIME_PARTS, ...cdp.DEFERRED_ROOT_MODULES, 'src/runtime/home-studio-storage.js', 'src/utils/install-summary-i18n.cjs', 'src/utils/service-locale.cjs', 'src/daemon/index.mjs', 'src/channels/registry.cjs', 'src/compiler/ch1-bundle.cjs', 'src/frontend/style.css', 'src/frontend/settings-panel.js', 'vendor/pulse-dashboard/telemetry-bar.js', 'vendor/effort-slider/effort-i18n.js', 'assets/brand-mark-svg.js', 'assets/logo.svg']) {
       assert.equal(entries.has(requiredRel), true, `Missing in zip: ${requiredRel}`);
     }
     for (const ch of cdp.CHANNEL_REGISTRY) {
@@ -2143,7 +2143,7 @@ test('Cross-platform sync parity: PURGE_DATA_FILES, DEFAULT_OBSOLETE_PATHS, tool
   assert.deepEqual(nativeEntries.filter((e) => e.name.startsWith('native-plugin/tools/')).map((e) => e.name), ['native-plugin/tools/install-plugin.cjs']);
   assert.deepEqual(nativeEntries.filter((e) => e.name.startsWith('native-plugin/workbench/')).map((e) => e.name), ['native-plugin/workbench/app.js']);
 
-  for (const rel of ['tools/install-plugin.cjs', 'README.en.md', 'CHANGELOG.md', 'workbench/app.js']) {
+  for (const rel of ['tools/install-plugin.cjs', 'README.en.md', 'CHANGELOG.md', 'workbench/app.js', 'src/frontend/step-expand.css']) {
     assert.equal(isSafeManagedRelPath(rel), true);
     assert.equal(isProtectedUserPath(rel, PROTECTED_USER_PATHS), false);
     assert.equal(shouldExcludeSyncRelPath(rel), false);
@@ -2154,10 +2154,14 @@ test('Cross-platform sync parity: PURGE_DATA_FILES, DEFAULT_OBSOLETE_PATHS, tool
   const manifestPayload = createInstallManifestPayload({ version: cdp.PLUGIN_VERSION, installEntries: [], pluginEntries: nativeEntries });
   assert.equal(manifestPayload.manifest.schemaVersion, 2);
   assert.equal(manifestPayload.manifest.layoutVersion, 2);
-  const toolManifestEntry = manifestPayload.manifest.files.find((f) => f.path === 'tools/install-plugin.cjs');
-  assert.equal(toolManifestEntry?.sha256, computeFileSha256(path.join(ROOT_DIR, 'tools', 'install-plugin.cjs')));
+  for (const rel of ['tools/install-plugin.cjs', 'src/frontend/step-expand.css']) {
+    const entry = manifestPayload.manifest.files.find((f) => f.path === rel);
+    assert.equal(entry?.sha256, computeFileSha256(path.join(ROOT_DIR, rel)));
+  }
 
   const expectedRetired = [
+    'vendor/host-i18n/host-i18n-runtime.js', 'vendor/host-i18n/reverse-patterns.js', 'vendor/host-i18n/zh-CN.json',
+    'src/channels/builders-i18n.cjs', 'src/daemon/isolated-host-i18n.mjs',
     'vendor/swarm-prism/index.js', 'vendor/swarm-prism/swarm-assets.js', 'vendor/swarm-prism/swarm-i18n.js',
     'vendor/swarm-prism/swarm-prism.css', 'vendor/swarm-prism/swarm-runtime.js',
     'vendor/wallpaper/studio-ui/index.html', 'vendor/wallpaper/studio-ui/studio.css', 'vendor/wallpaper/studio-ui/studio.js',
@@ -2239,7 +2243,7 @@ test('Cross-platform sync parity: PURGE_DATA_FILES, DEFAULT_OBSOLETE_PATHS, tool
     assert.equal(sawInstallStage && sawInstallVerify, true);
     assert.equal(fs.existsSync(path.join(pluginTarget, 'assets', 'screenshots')), false);
     assert.equal(fs.existsSync(path.join(pluginTarget, 'CONTRIBUTORS.md')), false);
-    for (const rel of ['tools/install-plugin.cjs', 'README.en.md', 'CHANGELOG.md', 'workbench/app.js']) {
+    for (const rel of ['tools/install-plugin.cjs', 'README.en.md', 'CHANGELOG.md', 'workbench/app.js', 'src/frontend/step-expand.css']) {
       assert.equal(computeFileSha256(path.join(pluginTarget, ...rel.split('/'))), computeFileSha256(path.join(ROOT_DIR, ...rel.split('/'))));
     }
 
@@ -2479,6 +2483,7 @@ test('upgrade links the baseline daemon at every publication and rollback', asyn
     'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
     'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
     'sidecars/daemon/archive-win-tasklist.mjs', 'src/compiler/bundle-source-stats.cjs',
+    'src/frontend/step-expand.css',
     'src/daemon/telemetry-cache-reader.mjs', 'vendor/pulse-dashboard/sidecars/panel/renderer-rpc-normalizers.mjs',
   ];
   assert.deepEqual(new Set(published.slice(0, newModules.length)), new Set(newModules));

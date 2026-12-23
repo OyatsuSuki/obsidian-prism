@@ -32,18 +32,23 @@ const LEGACY_GFM_CLEANUP = `try {
   }
 } catch {}`;
 
+// Remove the previous host translator before even a same-version refresh.
+const LEGACY_HOST_CLEANUP = `{
+  const k = '__agPrismHostI18n', a = window[k], b = globalThis[k];
+  try { a?.destroy?.(); } catch {}
+  try { if (b !== a) b?.destroy?.(); } catch {}
+  for (const root of [window, globalThis]) for (const s of ['', 'Factory', 'ReversePatterns']) {
+    try { delete root[k + s]; } catch {}
+  }
+  try { document.documentElement?.removeAttribute?.('data-ag-prism-host-i18n'); } catch {}
+}`;
+
 // Channel 1 自身实际消费的最小运行时 key 集（Omni / InlineDiff 均在各自独立通道内自带完整 8 语表，无需重复打入 Channel 1 bootCfg）
 const CH1_RUNTIME_UI_KEYS = Object.freeze([
-  'cacheRead', 'cacheShort', 'effortTitle', 'fiveHourLabel',
+  'effortTitle', 'studioPlaceholder',
   'homeLocalOnlyTag', 'homeLocalScopeNote', 'homeScopeActive', 'homeScopeActiveCount', 'homeScopeAll', 'homeScopeArchivedCount',
-  'kpiCacheHit', 'kpiCalls', 'kpiDays', 'kpiFavModel', 'kpiSessions', 'kpiTokens',
-  'noModelUsage',
   'optHost', 'optLightAlabaster', 'optLightCrystal', 'optMotionOff', 'optMotionStandard', 'optMotionSubtle',
   'optMotionUltra', 'optObsidian', 'optThoughtBilingual', 'optThoughtImmersive', 'optWarm',
-  'quotaEmptyHint', 'quotaJustNow', 'quotaLoading', 'quotaPoolsTitle', 'refreshBtnTitle', 'sessionsUnit',
-  'showLess', 'sidebarLessLabel', 'sidebarMoreLabel', 'studioPlaceholder', 'subagentsUnit', 'swarmBadge',
-  'tabModels', 'tabOverview', 'tabQuotas', 'thinkingEllipsis', 'tokenUnit', 'tokensInShort', 'tokensOutShort',
-  'weeklyLabel', 'workspaceAll', 'workspaceFilterAria',
 ]);
 
 function normalizeLangIdNode(rawLang, fallback = 'en') {
@@ -172,18 +177,19 @@ function createCh1Templates({
     return normalizeLangIdNode(stripped, 'en');
   }
 
-  // 为 Channel 1 bootCfg 生成当前活跃语言（及 auto 模式下的 en 兜底）迷你运行时词典（列式编码消除双语重复键名）
+  // Auto can change before Settings loads. Dashboard strings travel with Home Studio.
   function buildRuntimeUiSlicePayload(config) {
     const mod = loadLocalesModuleFresh();
     if (!mod) return null;
     const rawLang = (config && (config.language || config.lang)) || 'auto';
     const isAuto = String(rawLang).trim().toLowerCase() === 'auto';
     const primary = isAuto ? resolveSystemLangNode() : normalizeLangIdNode(rawLang, 'en');
-    const pObj = extractSingleLangRuntimeSlice(mod, primary);
-    const enObj = isAuto && primary !== 'en' ? extractSingleLangRuntimeSlice(mod, 'en') : null;
-    const keys = CH1_RUNTIME_UI_KEYS.filter((k) => typeof pObj[k] === 'string' || typeof enObj?.[k] === 'string');
-    const vals = { [primary]: keys.map((k) => pObj[k] ?? '') };
-    if (enObj) vals.en = keys.map((k) => enObj[k] ?? '');
+    const keys = CH1_RUNTIME_UI_KEYS;
+    const vals = {};
+    for (const lang of isAuto ? mod.LANG_IDS : [primary]) {
+      const strings = extractSingleLangRuntimeSlice(mod, lang);
+      vals[lang] = keys.map((k) => strings[k] ?? '');
+    }
     const pmAuto = resolvePerfModeAutoTag(config);
     return pmAuto ? { active: primary, keys, vals, pmAuto } : { active: primary, keys, vals };
   }
@@ -208,13 +214,6 @@ function createCh1Templates({
         T(() => P('Thought')?.sync?.(e));
         T(() => P('InlineDiff')?.sync?.(e));
         T(() => (e?.omniModule === 'off' ? P('Omni')?.destroy?.() : P('Omni')?.sync?.(e, P('OmniServerMeta') || null)));
-        T(() => {
-          const m = e?.hostLocalization, l = e?.language, hi = W.__agPrismHostI18n;
-          const navL = String((typeof navigator !== 'undefined' && (navigator.languages?.[0] || navigator.language)) || '').trim();
-          if (m === 'off' || m === 'on') hi?.setMode?.(m);
-          else if ((l && l !== 'zh-CN' && l !== 'auto') || ((!l || l === 'auto') && navL && !/^zh(?:$|-(?:cn|hans|sg)(?:-|$))/i.test(navL))) hi?.destroy?.();
-          else hi?.setMode?.('auto');
-        });
         if (off(e?.mascot)) {
           T(() => W.__agDualMascotRig?.dispose?.()); T(() => api.sync?.());
           T(() => qa('.ag-cs-crab,.ag-cs-dual-stage,.ag-cs-crab-stage,.ag-cs-mascot-stage,.ag-v2-mascot-stage,.ag-v2-habitat-prop').forEach((n) => { T(() => n.__agMascotApi?.dispose?.()); n.remove?.(); }));
@@ -281,6 +280,7 @@ function createCh1Templates({
       const V = ${JSON.stringify(pluginVersion)}, I = ${JSON.stringify(STYLE_ID)}, L = ${JSON.stringify(LEGACY_STYLE_ID)}, U = 'Sidecar daemon offline';
       // Release the previous runtime's DOM-bus subscription before refresh or replacement.
       ${LEGACY_GFM_CLEANUP}
+      ${LEGACY_HOST_CLEANUP}
       const legacyGuard = '__agPrismStGuard';
       if (W[legacyGuard] || G[legacyGuard]) {
         T(() => (W[legacyGuard] || G[legacyGuard]).destroy?.(D));
@@ -456,10 +456,10 @@ function createCh1Templates({
         j('__agPrismTelemetry,__agPrismEffortSlider,__agPrismThought,__agPrismOmni,__agPrismContextMenu' + (e ? ',' + e : ''), (k) => T(() => W[k]?.destroy?.()));
       };
       const s = () => {
-        m('__agPrism,__agPrismInlineDiff,__agPrismHostI18n,__agPrismPeriodicStub,__agPrismPeriodicPicker,__agPrismProjectPartitions,__agPrismCssMgr');
+        m('__agPrism,__agPrismInlineDiff,__agPrismPeriodicStub,__agPrismPeriodicPicker,__agPrismProjectPartitions,__agPrismCssMgr');
         T(() => {
           const e = D.documentElement;
-          j('data-ag-prism-host-i18n,data-ag-prism-periodic-picker,data-ag-pp-open,data-ag-cs-model-menu', (a) => e?.removeAttribute?.(a));
+          j('data-ag-prism-periodic-picker,data-ag-pp-open,data-ag-cs-model-menu', (a) => e?.removeAttribute?.(a));
           j('data-ag-cs-aux-dual,data-ag-cs-model-overlay', (a) => Q('[' + a + ']').forEach((n) => n.removeAttribute(a)));
           Q('[data-testid="prism-thought-ai-config"],[data-testid="prism-thought-general-config"],.ag-cs-ctx-menu,.ag-cs-ctx-toast,.ag-cs-inline-diff-box,.ag-cs-diff-ctx-menu,.ag-pp-hold-ring,.ag-pp-mini-keycap').forEach((n) => n.remove());
         });
@@ -548,6 +548,7 @@ function createCh1Templates({
 
 module.exports = {
   LEGACY_GFM_CLEANUP,
+  LEGACY_HOST_CLEANUP,
   CH1_RUNTIME_UI_KEYS,
   normalizeLangIdNode,
   extractSingleLangRuntimeSlice,

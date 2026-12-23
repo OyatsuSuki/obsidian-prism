@@ -45,7 +45,6 @@
   "thoughtView": "immersive",
   "omniModule": "on",
   "linkTarget": "builtin",
-  "hostLocalization": "auto",
   "autoUpdate": "on",
   "updateChannel": "stable",
   "autoArchiveOnExit": false,

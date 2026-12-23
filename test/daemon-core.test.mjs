@@ -208,7 +208,6 @@ function makeMinimalDaemon({
   daemon.injectExpr = injectExpr;
   daemon.omniExpr = '';
   daemon.sidebarExpr = '';
-  daemon.hostI18nExpr = '';
   daemon.thoughtExpr = '';
   daemon.inlineDiffExpr = '';
   daemon.wallpaperExpr = '';
@@ -241,7 +240,6 @@ function makeMinimalDaemon({
     ...cdp.DEFAULT_CONFIG,
     omniModule: 'off',
     sidebarStudio: 'off',
-    hostLocalization: 'off',
     thoughtTranslate: 'off',
     inlineDiff: 'off',
     wallpaper: 'off',
@@ -264,7 +262,6 @@ function makeMinimalDaemon({
     reconcileConfigAliases: cdp.reconcileConfigAliases,
     shouldEnableOmni: () => false,
     shouldEnableSidebarStudio: () => false,
-    shouldEnableHostI18n: () => false,
     shouldEnableThought: () => false,
     shouldEnableInlineDiff: () => false,
     shouldEnableWallpaper: () => false,
@@ -767,7 +764,6 @@ test('FSM 2: Per-Channel circuit breaker trips to cooldown after 3 consecutive f
       ...cdp.DEFAULT_CONFIG,
       omniModule: 'off',
       sidebarStudio: 'off',
-      hostLocalization: 'off',
       thoughtTranslate: 'on',
       inlineDiff: 'off',
       wallpaper: 'off',
@@ -969,7 +965,6 @@ test('FSM 5: broadcastConfigRefresh converges all windows cleanly without half-t
     language: 'zh-CN',
     omniModule: 'off',
     sidebarStudio: 'off',
-    hostLocalization: 'off',
     thoughtTranslate: 'off',
     inlineDiff: 'off',
     wallpaper: 'off',
@@ -1183,7 +1178,6 @@ test('Phase 4D: all channel builders wrap execution in structured try/catch erro
     ...cdp.DEFAULT_CONFIG,
     omniModule: 'on',
     sidebarStudio: 'on',
-    hostLocalization: 'on',
     language: 'zh-CN',
     thoughtTranslate: 'ai',
     periodicModelPicker: 'on',
@@ -1236,7 +1230,6 @@ test('Phase 4D: all channel builders wrap execution in structured try/catch erro
       __agPrismOmni: trapExisting,
       __agPrismSidebar: trapExisting,
       __agPrismInlineDiff: trapExisting,
-      __agPrismHostI18n: trapExisting,
       __agPrismSwarmI18n: trapExisting,
       __agPrismWallpaper: trapExisting,
       __agPrismPeriodicPicker: trapExisting,
@@ -4498,13 +4491,13 @@ test('persistent channel hashes round-trip through the renderer with no healthy 
   const { verifyAndHealEntryUnlocked } = await import('../src/daemon/session-heal.mjs');
   const { PAGE_HEALTH_PROBE_EXPRESSION } = await import('../src/daemon/session-heal-channels.mjs');
   const daemon = new PrismDaemon({ rootDir: ROOT, silent: true, bundleCachePath: false });
-  const cfg = { ...cdp.DEFAULT_CONFIG, language: 'zh-CN', hostLocalization: 'on', omniModule: 'on',
+  const cfg = { ...cdp.DEFAULT_CONFIG, language: 'zh-CN', omniModule: 'on',
     thoughtTranslate: 'ai', mascot: 'crab', homeLayout: 'studio', telemetryModule: 'on',
     effortSliderModule: 'on', workbenchEnhancer: 'on' };
   daemon.cdp = { ...cdp, readConfig: () => cfg };
   const orch = daemon.channelOrchestrator;
   const probe = { ready: true, isHostDom: true, hasPrism: true, hasRepoBridge: true, hasThoughtBridge: true,
-    hasUsageBridge: true, prismAttr: cdp.PLUGIN_VERSION, omniMode: 'on', hostI18nMode: 'on',
+    hasUsageBridge: true, prismAttr: cdp.PLUGIN_VERSION, omniMode: 'on',
     hasOmniBridge: true, hasOmniServerMeta: true };
   let probes = 0, evaluations = 0;
   const entry = { mainFrameId: 'main', sidebarHostVerified: true, session: {

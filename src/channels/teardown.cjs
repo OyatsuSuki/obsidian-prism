@@ -3,7 +3,7 @@
 
 const { STYLE_ID, LEGACY_STYLE_ID } = require('../config/schema.cjs');
 const channelTeardowns = require('./channel-teardowns.cjs');
-const { LEGACY_GFM_CLEANUP } = require('../compiler/ch1-templates.cjs');
+const { LEGACY_GFM_CLEANUP, LEGACY_HOST_CLEANUP } = require('../compiler/ch1-templates.cjs');
 
 // 与 src/platform/install-manifest.cjs 中 PURGE_DATA_FILES 保持完全一致
 const PURGE_DATA_FILES = Object.freeze([
@@ -29,6 +29,7 @@ const REMOVE_EXPRESSION = `(() => {
     });
   } catch (e) {}
   ${LEGACY_GFM_CLEANUP}
+  ${LEGACY_HOST_CLEANUP}
   try { (window.__agPrismStGuard || globalThis.__agPrismStGuard)?.destroy?.(document); } catch {}
   try { delete window.__agPrismStGuard; } catch {}
   try { delete globalThis.__agPrismStGuard; } catch {}
@@ -62,9 +63,6 @@ const REMOVE_EXPRESSION = `(() => {
     }
   } catch (e) {}
   try {
-    if (window.__agPrismHostI18n && typeof window.__agPrismHostI18n.destroy === 'function') {
-      window.__agPrismHostI18n.destroy();
-    }
     document.querySelectorAll?.('[data-prism-anchor="appearance"]')?.forEach?.((n) => n.removeAttribute?.('data-prism-anchor'));
   } catch (e) {}
   try {
@@ -200,8 +198,6 @@ const REMOVE_EXPRESSION = `(() => {
   try { delete window.__agPrismSuggesterBridge; } catch {}
   try { delete window.__agPrismSuggesterResolve; } catch {}
   delete window.__agPrismBrandLogoSvg;
-  delete window.__agPrismHostI18n;
-  delete window.__agPrismHostI18nFactory;
   delete window.__agPrismPeriodicPicker;
   delete window.__agPrismPeriodicPickerFactory;
   delete window.__agPrismKeyboard3D;
@@ -222,9 +218,6 @@ const REMOVE_EXPRESSION = `(() => {
   delete globalThis.__agSP;
   delete globalThis.__agM;
   delete globalThis.__agPrismBrandLogoSvg;
-  delete globalThis.__agPrismHostI18n;
-  delete globalThis.__agPrismHostI18nFactory;
-  delete globalThis.__agPrismHostI18nReversePatterns;
   delete globalThis.__agPrismPeriodicPicker;
   delete globalThis.__agPrismPeriodicPickerFactory;
   delete globalThis.__agPrismKeyboard3D;
@@ -341,7 +334,6 @@ const REMOVE_EXPRESSION = `(() => {
       'data-ag-prism-omni',
       'data-ag-prism-link-target',
       'data-ag-prism-sidebar-studio',
-      'data-ag-prism-host-i18n',
       'data-ag-prism-periodic-picker',
       'data-ag-prism-project-partitions',
       'data-ag-pp-open',

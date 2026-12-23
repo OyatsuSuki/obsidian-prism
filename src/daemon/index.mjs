@@ -73,7 +73,6 @@ import {
   resolveTrustedBroadcastContextId,
 } from './rpc-dispatcher.mjs';
 import { DaemonLoop } from './daemon-loop.mjs';
-import { IsolatedHostI18nCoordinator } from './isolated-host-i18n.mjs';
 import { PrismDaemonCompatBase } from './daemon-compat-props.mjs';
 
 const require = createRequire(import.meta.url);
@@ -159,8 +158,6 @@ export class PrismDaemon extends PrismDaemonCompatBase {
       log: (m) => this.log(m),
       redact: (t) => this._redactSensitiveText(t),
       isOmniEnabled: () => this._isOmniEnabled(),
-      onSyncIsolatedHostI18n: (e, p, o) => this.channelOrchestrator.isolatedHostI18n.syncIsolatedHostI18n(e, p, o),
-      onForceMainWorldHostI18nOffRescan: (e) => this.channelOrchestrator.isolatedHostI18n.forceMainWorldHostI18nOffRescan(e),
       onBindingCall: (e, p) => this.handleBindingCall(e, p),
       onApplyEntry: (e) => this.applyToEntry(e),
       onVerifyAndHealEntry: (e, f) => this.verifyAndHealEntry(e, f),
@@ -334,7 +331,6 @@ export class PrismDaemon extends PrismDaemonCompatBase {
   _hasMascotClientFile() { return this._s().channelOrchestrator.hasChannelFile('mascot'); }
   _hasHomeStudioClientFile() { return this._s().channelOrchestrator.hasChannelFile('homeStudio'); }
   _isOmniEnabled(cfg) { return this._s().channelOrchestrator.isChannelEnabled('omni', cfg); }
-  _isHostI18nEnabled(cfg) { return this._s().channelOrchestrator.isChannelEnabled('hostI18n', cfg); }
   _isThoughtEnabled(cfg) { return this._s().channelOrchestrator.isChannelEnabled('thought', cfg); }
   _isInlineDiffEnabled(cfg) { return this._s().channelOrchestrator.isChannelEnabled('inlineDiff', cfg); }
   _isWallpaperEnabled(cfg) { return this._s().channelOrchestrator.isChannelEnabled('wallpaper', cfg); }
@@ -375,15 +371,6 @@ export class PrismDaemon extends PrismDaemonCompatBase {
   ensureThoughtService() { return this._s().channelOrchestrator.services.ensureThoughtService(); }
   ensureWallpaperService() { return this._s().channelOrchestrator.services.ensureWallpaperService(); }
   ensureSuggesterService() { return this._s().channelOrchestrator.services.ensureSuggesterService(); }
-
-  _getMainFrameIsolatedContextIds(entry, filterIds) {
-    if (typeof this._s === 'function') return this._s().channelOrchestrator.isolatedHostI18n.getMainFrameIsolatedContextIds(entry, filterIds);
-    return new IsolatedHostI18nCoordinator({ getCdp: () => this.cdp }).getMainFrameIsolatedContextIds(entry, filterIds);
-  }
-  _syncIsolatedHostI18n(e, p, o) {
-    if (typeof this._s === 'function') return this._s().channelOrchestrator.isolatedHostI18n.syncIsolatedHostI18n(e, p, o);
-    return new IsolatedHostI18nCoordinator({ getCdp: () => this.cdp }).syncIsolatedHostI18n(e, p, o);
-  }
 
   _isTelemetryDisabled(cfg) { return this._s().telemetrySubsystem.isDisabled(cfg); }
   _releaseIdleTelemetry(force) { return this._s().telemetrySubsystem.releaseIdle(force); }

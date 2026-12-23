@@ -1,4 +1,4 @@
-// Obsidian Prism 通道编排子系统（ChannelOrchestrator：唯一消费 CHANNEL_REGISTRY，封装 12 通道编译态、盘缓存、配置广播、自愈与后端服务）
+// Obsidian Prism 通道编排子系统（ChannelOrchestrator：唯一消费 CHANNEL_REGISTRY，封装 11 通道编译态、盘缓存、配置广播、自愈与后端服务）
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -23,7 +23,6 @@ import {
   computeSpecCfgSig,
 } from './channel-coordinator.mjs';
 import { ChannelServiceManager } from './channel-services.mjs';
-import { IsolatedHostI18nCoordinator } from './isolated-host-i18n.mjs';
 import {
   ensureChannelBinding,
   removeChannelBinding,
@@ -86,10 +85,6 @@ export class ChannelOrchestrator {
           if (opts && this.isRunning()) this.scheduleBundleCacheFlush();
         }
       },
-    });
-
-    this.isolatedHostI18n = new IsolatedHostI18nCoordinator({
-      getCdp: () => this.getCdp(),
     });
   }
 
@@ -332,16 +327,6 @@ export class ChannelOrchestrator {
       const expr = opts ? buildFn(meta, null, opts) : buildFn(meta);
       if (cacheOpts === undefined && opts && this.isRunning()) this.scheduleBundleCacheFlush();
       return this.setChannelExpr('omni', expr);
-    }
-
-    if (id === 'hostI18n') {
-      if (typeof cdp?.buildHostI18nExpression !== 'function' || !this.isChannelEnabled(spec, cfg)) {
-        return this.setChannelExpr('hostI18n', '');
-      }
-      const opts = cacheOpts !== undefined ? cacheOpts : this.getChannelCacheOpts(true);
-      const expr = opts ? buildFn(cfg, null, opts) : buildFn(cfg);
-      if (cacheOpts === undefined && opts && this.isRunning()) this.scheduleBundleCacheFlush();
-      return this.setChannelExpr('hostI18n', expr);
     }
 
     if (typeof cdpBuildFn !== 'function') {

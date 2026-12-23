@@ -18,11 +18,6 @@ const {
   buildInjectExpression,
   buildConfigRefreshExpression,
   buildOmniClientExpression,
-  shouldEnableHostI18n,
-  buildHostI18nExpression,
-  HOST_I18N_REMOVE_EXPRESSION,
-  ISOLATED_HOST_I18N_PAUSE_EXPRESSION,
-  ISOLATED_HOST_I18N_RESUME_EXPRESSION,
   shouldEnableThought,
   buildThoughtExpression,
   THOUGHT_REMOVE_EXPRESSION,
@@ -90,7 +85,7 @@ async function syncRuntimeChannelScriptsOnEntry(entry, items) {
 async function clearAllEntryScripts(entry, mod = cdpMod) {
   const regKeys = Array.isArray(mod?.CHANNEL_REGISTRY)
     ? mod.CHANNEL_REGISTRY.map((c) => c?.fields?.scriptField).filter(Boolean)
-    : ['omniScriptId', 'hostI18nScriptId', 'thoughtScriptId', 'inlineDiffScriptId', 'mascotScriptId'];
+    : ['omniScriptId', 'thoughtScriptId', 'inlineDiffScriptId', 'mascotScriptId'];
   for (const key of ['scriptId', ...regKeys]) {
     if (entry[key]) {
       await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry[key] }).catch(() => {});
@@ -156,42 +151,12 @@ function updateConfigSetting(key, value) {
   return updateConfigBatch({ [key]: value });
 }
 
-async function syncIsolatedHostI18nOnEntry(entry, shouldPause) {
-  if (!entry || !entry.session || entry.session.closed) return { pausedAny: false, newlyPaused: false };
-  if (!(entry.contextFrames instanceof Map) || !entry.mainFrameId) return { pausedAny: false, newlyPaused: false };
-  const expr = shouldPause ? ISOLATED_HOST_I18N_PAUSE_EXPRESSION : ISOLATED_HOST_I18N_RESUME_EXPRESSION;
-  if (!expr) return { pausedAny: false, newlyPaused: false };
-  if (!shouldPause && !entry.isolatedHostI18nPaused) return { pausedAny: false, newlyPaused: false };
-  let pausedAny = false;
-  let newlyPaused = false;
-  for (const [ctxId, meta] of entry.contextFrames.entries()) {
-    if (!meta || meta.frameId !== entry.mainFrameId || meta.isDefault === true || meta.type !== 'isolated') continue;
-    const res = await entry.session
-      .send('Runtime.evaluate', { contextId: ctxId, expression: expr, returnByValue: true })
-      .catch(() => null);
-    const val = res && res.result ? res.result.value : null;
-    if (shouldPause && val && val.ok && val.paused) {
-      pausedAny = true;
-      if (!val.alreadyPaused) newlyPaused = true;
-    }
-  }
-  if (shouldPause) {
-    if (pausedAny) entry.isolatedHostI18nPaused = true;
-  } else {
-    entry.isolatedHostI18nPaused = false;
-  }
-  return { pausedAny, newlyPaused };
-}
-
 function createFastConfigRefreshBroadcaster({
   attached,
   readConfig: readCfg = readConfig,
   buildInjectExpression: buildInj = buildInjectExpression,
   buildConfigRefreshExpression: buildRefresh = buildConfigRefreshExpression,
   buildOmniClientExpression: buildOmni = buildOmniClientExpression,
-  shouldEnableHostI18n: shouldHostI18n = shouldEnableHostI18n,
-  buildHostI18nExpression: buildHostI18n = buildHostI18nExpression,
-  hostI18nRemoveExpression = HOST_I18N_REMOVE_EXPRESSION,
   getThoughtHooks = () => ({
     shouldEnable: shouldEnableThought,
     buildExpression: buildThoughtExpression,
@@ -237,11 +202,6 @@ function createFastConfigRefreshBroadcaster({
       omniEnabled && typeof buildOmni === 'function'
         ? buildOmni(getOmniServerInfo())
         : '';
-    const hostI18nEnabled = typeof shouldHostI18n === 'function' ? shouldHostI18n(cfgNow) : false;
-    const hostI18nExpr =
-      hostI18nEnabled && typeof buildHostI18n === 'function'
-        ? buildHostI18n(cfgNow)
-        : '';
     const thoughtHooks = getThoughtHooks() || {};
     const thoughtEnabled = isThoughtEnabledForConfig(cfgNow, thoughtHooks.shouldEnable);
     const thoughtExpr =
@@ -265,15 +225,13 @@ function createFastConfigRefreshBroadcaster({
     const rtCdp = typeof resolveRuntimeCdp === 'function' ? resolveRuntimeCdp() : null;
     const runtimeChannelItems = rtCdp ? buildRuntimeChannelBundleMap(rtCdp, cfgNow, BUNDLE_CACHE_OPTS) : [];
     if (typeof onExpressionsUpdated === 'function') {
-      onExpressionsUpdated({ expr, omniExpr, hostI18nExpr, thoughtExpr, inlineDiffExpr, mascotExpr });
+      onExpressionsUpdated({ expr, omniExpr, thoughtExpr, inlineDiffExpr, mascotExpr });
     }
     const canFastRefresh = typeof buildRefresh === 'function';
     const baseRefreshExpr = canFastRefresh ? buildRefresh() : null;
     for (const entry of attached.values()) {
       if (!entry || entry.session.closed) continue;
       try {
-        const hostI18nOffNow = cfgNow?.hostLocalization === 'off';
-        const isoPauseRes = hostI18nOffNow ? await syncIsolatedHostI18nOnEntry(entry, true) : null;
         const entryAck = perEntryAck.get(entry) || 0;
         const refreshExpr =
           canFastRefresh && entryAck > 0
@@ -281,14 +239,6 @@ function createFastConfigRefreshBroadcaster({
             : baseRefreshExpr;
         const syncAfterApplication = async (reinject) => {
           if (omniEnabled && omniExpr) await entry.session.evaluate(omniExpr).catch(() => {});
-          let hiRes = null;
-          if (hostI18nExpr && hostI18nEnabled) hiRes = await entry.session.evaluate(hostI18nExpr).catch(() => null);
-          else if (hostI18nRemoveExpression) await entry.session.evaluate(hostI18nRemoveExpression).catch(() => {});
-          if (hostI18nOffNow && isoPauseRes && isoPauseRes.newlyPaused && (!hiRes || hiRes.reused)) {
-            await entry.session.evaluate("(() => { try { window.__agPrismHostI18n?.setMode?.('off', true); (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {} return true; })()").catch(() => {});
-          } else if (!hostI18nOffNow && entry.isolatedHostI18nPaused) {
-            await syncIsolatedHostI18nOnEntry(entry, false);
-          }
           if (thoughtExpr && thoughtEnabled) {
             const thRes = await entry.session.evaluate(thoughtExpr).catch(() => null);
             if (thRes && thRes.ok) entry.thoughtMounted = true;
@@ -350,7 +300,6 @@ function createFastConfigRefreshBroadcaster({
         }
         await syncEntryNewDocScript(entry, 'scriptId', expr);
         await syncEntryNewDocScript(entry, 'omniScriptId', omniEnabled && omniExpr ? omniExpr : '');
-        await syncEntryNewDocScript(entry, 'hostI18nScriptId', hostI18nExpr && hostI18nEnabled ? hostI18nExpr : '');
         await syncEntryNewDocScript(entry, 'thoughtScriptId', thoughtExpr && thoughtEnabled ? thoughtExpr : '');
         if (await syncEntryNewDocScript(entry, 'inlineDiffScriptId', inlineDiffExpr || '')) {
           entry.lastInlineDiffHash = inlineDiffHash;
@@ -381,10 +330,6 @@ async function injectOnce() {
   const omniEnabled = cfgNow?.omniModule !== 'off';
   const expr = buildInjectExpression();
   const omniExpr = omniEnabled && typeof buildOmniClientExpression === 'function' ? buildOmniClientExpression(null) : '';
-  const hostI18nExpr =
-    typeof buildHostI18nExpression === 'function'
-      ? buildHostI18nExpression()
-      : '';
   const thoughtExpr =
     isThoughtEnabledForConfig(cfgNow) && typeof buildThoughtExpression === 'function'
       ? buildThoughtExpression(cfgNow)
@@ -419,11 +364,6 @@ async function injectOnce() {
       }
       if (omniExpr) {
         await session.evaluate(omniExpr).catch(() => {});
-      }
-      if (hostI18nExpr) {
-        await session.evaluate(hostI18nExpr).catch(() => {});
-      } else if (HOST_I18N_REMOVE_EXPRESSION) {
-        await session.evaluate(HOST_I18N_REMOVE_EXPRESSION).catch(() => {});
       }
       if (thoughtExpr) {
         await session.evaluate(thoughtExpr).catch(() => {});
@@ -505,10 +445,6 @@ async function watch() {
     initCfg?.omniModule !== 'off' && typeof buildOmniClientExpression === 'function'
       ? buildOmniClientExpression(omniServer ? omniServer.getServerInfo() : null)
       : '';
-  let hostI18nExpr =
-    typeof buildHostI18nExpression === 'function'
-      ? buildHostI18nExpression()
-      : '';
   let activeShouldEnableThought = shouldEnableThought;
   let activeBuildThoughtExpression = buildThoughtExpression;
   let activeThoughtRemoveExpression = THOUGHT_REMOVE_EXPRESSION || FALLBACK_THOUGHT_REMOVE_EXPRESSION;
@@ -556,9 +492,6 @@ async function watch() {
     buildInjectExpression,
     buildConfigRefreshExpression,
     buildOmniClientExpression,
-    shouldEnableHostI18n,
-    buildHostI18nExpression,
-    hostI18nRemoveExpression: HOST_I18N_REMOVE_EXPRESSION,
     getThoughtHooks: () => ({
       shouldEnable: activeShouldEnableThought,
       buildExpression: activeBuildThoughtExpression,
@@ -576,7 +509,6 @@ async function watch() {
     onExpressionsUpdated: (next) => {
       expr = next.expr;
       omniExpr = next.omniExpr;
-      hostI18nExpr = next.hostI18nExpr;
       thoughtExpr = next.thoughtExpr;
       inlineDiffExpr = next.inlineDiffExpr;
     },
@@ -612,12 +544,6 @@ async function watch() {
     const omniEnabled = cfgNow?.omniModule !== 'off';
     await syncEntryNewDocScript(entry, 'omniScriptId', omniEnabled && omniExpr ? omniExpr : '');
     if (omniEnabled && omniExpr) await entry.session.evaluate(omniExpr).catch(() => {});
-
-    if (cfgNow?.hostLocalization === 'off') await syncIsolatedHostI18nOnEntry(entry, true);
-    await syncEntryNewDocScript(entry, 'hostI18nScriptId', hostI18nExpr || '');
-    if (hostI18nExpr) await entry.session.evaluate(hostI18nExpr).catch(() => {});
-    else if (HOST_I18N_REMOVE_EXPRESSION) await entry.session.evaluate(HOST_I18N_REMOVE_EXPRESSION).catch(() => {});
-    if (cfgNow?.hostLocalization !== 'off' && entry.isolatedHostI18nPaused) await syncIsolatedHostI18nOnEntry(entry, false);
 
     const hadThought = Boolean(entry.thoughtScriptId || entry.thoughtMounted);
     const thoughtEnabledNow = isThoughtEnabledForConfig(readConfig(), activeShouldEnableThought);
@@ -693,7 +619,6 @@ async function watch() {
         session,
         scriptId: null,
         omniScriptId: null,
-        hostI18nScriptId: null,
         thoughtScriptId: null,
         thoughtMounted: false,
         inlineDiffScriptId: null,
@@ -941,10 +866,6 @@ async function watch() {
         omniExpr =
           freshCfg?.omniModule !== 'off' && typeof freshCdp.buildOmniClientExpression === 'function'
             ? freshCdp.buildOmniClientExpression(omniServer ? omniServer.getServerInfo() : null)
-            : '';
-        hostI18nExpr =
-          typeof freshCdp.buildHostI18nExpression === 'function'
-            ? freshCdp.buildHostI18nExpression()
             : '';
         activeShouldEnableThought = freshCdp.shouldEnableThought;
         activeBuildThoughtExpression = freshCdp.buildThoughtExpression;

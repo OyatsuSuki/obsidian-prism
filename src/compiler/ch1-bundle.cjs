@@ -52,12 +52,13 @@ function createCh1Compiler({
     return Boolean(_unifiedBundleCache.bundleCode);
   }
 
+  const cssFiles = ['style.css', 'step-expand.css'].map(name => path.join(rootDir, 'src', 'frontend', name));
+
   function readCss() {
-    const p = path.join(rootDir, 'src', 'frontend', 'style.css');
-    const sig = getFileSig(p);
+    const sig = cssFiles.map(getFileSig).join(';');
     if (_cssCache.sig !== sig) {
       if (stats) stats.cssMinifyRuns += 1;
-      const minCss = minifyCss(fs.readFileSync(p, 'utf8'));
+      const minCss = minifyCss(cssFiles.map(file => fs.readFileSync(file, 'utf8')).join('\n'));
       _cssCache = { sig, minCss, packedExpr: '' };
     }
     return _cssCache.minCss;

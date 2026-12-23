@@ -2182,102 +2182,6 @@ test('13-provider localization coexistence: slider bilingual effort/model parsin
   }
 });
 
-test('host-i18n v2.38 static-shell runtime skips Prism-owned UI, never mutates aria-label, and only translates whitelisted static-shell containers', () => {
-  const hostI18nMod = require(path.join(ROOT_DIR, 'vendor', 'host-i18n', 'host-i18n-runtime.js'));
-
-  const mkNode = (tag, text) => {
-    const attrs = new Map();
-    const el = {
-      nodeType: 1,
-      tagName: String(tag).toUpperCase(),
-      childNodes: [],
-      children: [],
-      parentNode: null,
-      parentElement: null,
-      isConnected: true,
-      className: '',
-      get id() { return attrs.get('id') || ''; },
-      set id(v) { attrs.set('id', String(v)); },
-      get firstChild() { return el.childNodes[0] || null; },
-      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
-      setAttribute(k, v) { attrs.set(k, String(v)); },
-      hasAttribute(k) { return attrs.has(k); },
-      removeAttribute(k) { attrs.delete(k); },
-      appendChild(child) {
-        child.parentNode = el;
-        child.parentElement = el;
-        child.isConnected = true;
-        el.childNodes.push(child);
-        if (child.nodeType === 1) el.children.push(child);
-        return child;
-      },
-    };
-    if (typeof text === 'string') {
-      const txt = { nodeType: 3, nodeValue: text, parentNode: null, parentElement: null, isConnected: true };
-      el.appendChild(txt);
-    }
-    return el;
-  };
-  const rootEl = mkNode('html');
-  const bodyEl = mkNode('body');
-  rootEl.appendChild(bodyEl);
-
-  const navShell = mkNode('div');
-  navShell.setAttribute('data-testid', 'sidebar-navigation-items');
-  const hostBtn = mkNode('button', 'Settings');
-  hostBtn.setAttribute('aria-label', 'Settings');
-  navShell.appendChild(hostBtn);
-
-  const prismWrap = mkNode('div');
-  prismWrap.className = 'ag-prism-panel';
-  const prismBtn = mkNode('button', 'Settings');
-  prismBtn.setAttribute('aria-label', 'Settings');
-  prismWrap.appendChild(prismBtn);
-  navShell.appendChild(prismWrap);
-
-  const pulseById = mkNode('div');
-  pulseById.id = 'ag-prism-pulse-bar';
-  const pulseInner = mkNode('span', 'Settings');
-  pulseById.appendChild(pulseInner);
-  navShell.appendChild(pulseById);
-
-  bodyEl.appendChild(navShell);
-  const fakeDoc = {
-    documentElement: rootEl,
-    body: bodyEl,
-    readyState: 'complete',
-    hidden: false,
-    addEventListener() {},
-    removeEventListener() {},
-    querySelectorAll(sel) { return String(sel).includes('sidebar-navigation-items') ? [navShell] : []; },
-    querySelector() { return null; },
-    getElementById() { return null; },
-  };
-  const fakeWin = {
-    document: fakeDoc,
-    navigator: { language: 'zh-CN' },
-    addEventListener() {},
-    removeEventListener() {},
-    MutationObserver: class { observe() {} disconnect() {} },
-  };
-
-  const inst = hostI18nMod.mountHostI18n({
-    root: fakeWin,
-    doc: fakeDoc,
-    mode: 'on',
-    dict: { Settings: '设置' },
-  });
-  try {
-    assert.equal(hostBtn.childNodes[0].nodeValue, '设置', 'Whitelisted static-shell button text must translate');
-    assert.equal(hostBtn.getAttribute('aria-label'), 'Settings', 'v2.38 host-i18n must NEVER mutate aria-label');
-    assert.equal(prismBtn.childNodes[0].nodeValue, 'Settings', 'Elements under ag-prism-* class prefix must NEVER be translated');
-    assert.equal(pulseInner.childNodes[0].nodeValue, 'Settings', 'Elements inside #ag-prism-pulse-bar must NEVER be translated');
-  } finally {
-    inst.destroy();
-  }
-  assert.equal(hostBtn.childNodes[0].nodeValue, 'Settings', 'destroy() must restore translated text losslessly');
-});
-
 test('Battle 5: usage-core.js full 4-locale coverage (en/de zero Han CJK fallback, yue/zh-HK->zh-CN, dropped->en)', () => {
   const usageCore = require(path.join(ROOT_DIR, 'src/frontend/usage-core.js'));
   assert.equal(usageCore.resolveLang(true), 'zh-CN');
@@ -2489,8 +2393,8 @@ test('Smoked Obsidian Wave 1: style.css hygiene (0 :has, ASCII, LF, no BOM, home
   }
 });
 
-test('Usage & Speed Monitor coexistence & zero-reflow telemetry-bar: exempts CSS/slider/omni/ui-runtime/host-i18n and hides on .agy-home with 0 getComputedStyle', () => {
-  // 1) Static exemptions in style.css (0 :has()), slider-coexist.js, omni-client.js, ui-runtime.js, and host-i18n-runtime.js
+test('Usage & Speed Monitor coexistence & zero-reflow telemetry-bar: exempts CSS/slider/omni/ui-runtime and hides on .agy-home with 0 getComputedStyle', () => {
+  // 1) Static exemptions in style.css (0 :has()), slider-coexist.js, omni-client.js, and ui-runtime.js
   const cssSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/frontend/style.css'), 'utf8');
   assert.equal(cssSrc.includes(':has('), false, 'style.css must have strictly 0 :has(');
   const footerExcl = ':not(#ag-pulse-status-bar):not(#ag-usage-monitor-capsule):not(#ag-usage-monitor-portal)';
@@ -2508,8 +2412,6 @@ test('Usage & Speed Monitor coexistence & zero-reflow telemetry-bar: exempts CSS
   const uiRtSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/frontend/ui-runtime.js'), 'utf8');
   assert.ok(uiRtSrc.includes('#antigravity-translation-audit, #ag-usage-monitor-capsule, #ag-usage-monitor-portal'), 'ui-runtime EXT_ZH_UI_SEL must exempt usage-monitor capsule/portal');
 
-  const hiSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'host-i18n', 'host-i18n-runtime.js'), 'utf8');
-  assert.ok(hiSrc.includes("'ag-usage-monitor-capsule'") && hiSrc.includes("'ag-usage-monitor-portal'"), 'host-i18n must exempt usage-monitor capsule/portal');
 
   // 2) telemetry-bar.js is strictly zero-reflow (0 getComputedStyle) and does not mount on .agy-home without conversation-view
   const telSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'telemetry-bar.js'), 'utf8');

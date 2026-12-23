@@ -590,7 +590,7 @@ test('Daemon Security 3: retired SIDEBAR_BINDING zero exposure, OMNI_BINDING laz
   try {
     delete process.env.AG_PRISM_DEV_WATCH;
     await installPluginTool.installPlugin({ targetDir: targetPluginDir, noCdp: true, skipHostConfig: true, startDaemon: false });
-    fs.writeFileSync(path.join(targetPluginDir, 'config.json'), JSON.stringify({ omniModule: 'off', hostLocalization: 'off' }, null, 2), 'utf8');
+    fs.writeFileSync(path.join(targetPluginDir, 'config.json'), JSON.stringify({ omniModule: 'off' }, null, 2), 'utf8');
 
     const watchCalls = [];
     fs.watch = (dir, opts) => {
@@ -655,7 +655,7 @@ test('Daemon Security 3: retired SIDEBAR_BINDING zero exposure, OMNI_BINDING laz
             ready: true, isHostDom: true, href: 'vscode-file://vscode-app/workbench.html', prismAttr: daemon.cdp.PLUGIN_VERSION,
             hasPrism: true, hasRepoBridge: true, hasThoughtBridge: true, hasUsageBridge: true,
             hasOmniBridge: false, hasOmniServerMeta: false, hasOmni: false, omniMode: 'off',
-            hasHostI18n: false, hasInlineDiff: true, codeHash: daemon.codeHash, hasLegacyCss: false, needsDashboardSync: false,
+            hasInlineDiff: true, codeHash: daemon.codeHash, hasLegacyCss: false, needsDashboardSync: false,
           };
         }
         return { ok: true, status: 'ok', refreshed: true };
@@ -722,7 +722,7 @@ test('Daemon Security 4: Page.getFrameTree timeout self-heal keeps sub-iframes/i
   await installPluginTool.installPlugin({ targetDir: targetPluginDir, noCdp: true, skipHostConfig: true, startDaemon: false });
   let daemon = null;
   try {
-    fs.writeFileSync(path.join(targetPluginDir, 'config.json'), JSON.stringify({ omniModule: 'off', hostLocalization: 'off', updateChannel: 'stable', telemetryModule: 'auto' }, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(path.join(targetPluginDir, 'config.json'), JSON.stringify({ omniModule: 'off', updateChannel: 'stable', telemetryModule: 'auto' }, null, 2) + '\n', 'utf8');
     daemon = new PrismDaemon({ rootDir: targetPluginDir, overridePort: 19996, pollIntervalMs: 5000, enableAutoUpdateTimer: false, silent: true });
 
     let getFrameTreeCalls = 0;
@@ -757,7 +757,7 @@ test('Daemon Security 4: Page.getFrameTree timeout self-heal keeps sub-iframes/i
           return {
             ready: true, isHostDom: true, href: 'vscode-file://vscode-app/workbench.html', prismAttr: daemon.cdp.PLUGIN_VERSION,
             hasPrism: true, hasRepoBridge: true, hasThoughtBridge: true, hasUsageBridge: true,
-            hasOmniBridge: false, hasOmni: false, omniMode: 'off', hasHostI18n: false, hasInlineDiff: true,
+            hasOmniBridge: false, hasOmni: false, omniMode: 'off', hasInlineDiff: true,
             codeHash: daemon.codeHash, hasLegacyCss: false, needsDashboardSync: false,
           };
         }
@@ -855,7 +855,7 @@ test('Daemon Security 4: Page.getFrameTree timeout self-heal keeps sub-iframes/i
             return {
               ready: true, isHostDom: domAliveIsHost, href: 'vscode-file://vscode-app/workbench.html', prismAttr: cdp.PLUGIN_VERSION,
               hasPrism: domAliveIsHost, hasRepoBridge: domAliveIsHost, hasThoughtBridge: domAliveIsHost, hasUsageBridge: domAliveIsHost,
-              hasOmniBridge: false, hasOmni: false, omniMode: 'off', hasHostI18n: false, hasInlineDiff: domAliveIsHost,
+              hasOmniBridge: false, hasOmni: false, omniMode: 'off', hasInlineDiff: domAliveIsHost,
               hasWallpaper: domAliveIsHost, hasWallpaperUi: domAliveIsHost, codeHash: '', hasLegacyCss: false, needsDashboardSync: false,
             };
           }
@@ -1763,7 +1763,6 @@ test('Sidecar Security 4: inject.js isolates injectOnce errors, preserves Channe
       listPages: async () => pages, CdpSession: { connect: connectHandler },
       buildInjectExpression: () => '/*MAIN_EXPR*/', buildConfigRefreshExpression: () => '/*FAST_REFRESH_EXPR*/',
       buildOmniClientExpression: () => '/*OMNI_EXPR*/', buildSidebarStudioExpression: () => '/*SIDEBAR_EXPR*/',
-      shouldEnableHostI18n: () => false, buildHostI18nExpression: () => '', HOST_I18N_REMOVE_EXPRESSION: '/*HOST_I18N_REMOVE*/',
       shouldEnableThought: (cfg) => Boolean(cfg?.thoughtTranslate && cfg.thoughtTranslate !== 'off'),
       buildThoughtExpression: () => '/*THOUGHT_EXPR*/', THOUGHT_REMOVE_EXPRESSION: '/*THOUGHT_REMOVE_EXPR*/',
     };
@@ -2697,30 +2696,6 @@ test('macOS memory limit clear verifies launchctl and retains failures', async t
     } });
     assert.equal(result.ok, mode === 'cleared', mode);
   }
-});
-
-test('standalone fallback injection resumes paused isolated host localization', async () => {
-  const { _createFastConfigRefreshBroadcaster } = require('../inject.js');
-  const isolated = [];
-  const entry = {
-    isolatedHostI18nPaused: true, mainFrameId: 'main',
-    contextFrames: new Map([[7, { frameId: 'main', type: 'isolated' }]]),
-    session: {
-      async evaluate(expr) { return expr === 'refresh' ? { refreshed: false } : { status: 'ok' }; },
-      async send(method, params) {
-        if (method === 'Runtime.evaluate') isolated.push(params.contextId);
-        return { identifier: 'new' };
-      },
-    },
-  };
-  await _createFastConfigRefreshBroadcaster({
-    attached: new Map([['entry', entry]]), readConfig: () => ({ omniModule: 'off', hostLocalization: 'on' }),
-    buildInjectExpression: () => 'boot', buildConfigRefreshExpression: () => 'refresh',
-    shouldEnableHostI18n: () => true, buildHostI18nExpression: () => 'localize',
-    getThoughtHooks: () => ({}), getInlineDiffHooks: () => ({}),
-  })();
-  assert.deepEqual(isolated, [7]);
-  assert.equal(entry.isolatedHostI18nPaused, false);
 });
 
 test('proxy writes invalidate readers immediately and rejected writes leave caches alone', async t => {

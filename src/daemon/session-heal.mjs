@@ -22,7 +22,7 @@ import {
   healSecondaryChannels,
 } from './session-heal-channels.mjs';
 
-const EARLY_SYNC_EXCLUDED_IDS = new Set(['omni', 'hostI18n', 'settings']);
+const EARLY_SYNC_EXCLUDED_IDS = new Set(['omni', 'settings']);
 
 // Mixed installs can acknowledge every injection while still reporting the old version.
 function versionRetriesExhausted(orch, entry, expected, actual) {

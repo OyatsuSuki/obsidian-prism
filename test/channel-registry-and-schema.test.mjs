@@ -69,10 +69,9 @@ const LEGACY_CDP_EXPORTS = [
   'computeBundleSourceHash', 'computeBundleConfigHash',
   'getBundleCacheStats', 'resetBundleCacheStats', 'flushPendingBundleCache',
   'buildOmniClientExpression',
-  'shouldEnableHostI18n', 'readWindowsPreferredUiLanguage', 'detectSystemUiLocale',
+  'readWindowsPreferredUiLanguage', 'detectSystemUiLocale',
   'resolveSystemLangNode', '_setWindowsUiLocaleReaderForTest',
-  'buildHostI18nExpression', 'buildRelaunchDialogCopy', 'HOST_I18N_REMOVE_EXPRESSION',
-  'ISOLATED_HOST_I18N_PAUSE_EXPRESSION', 'ISOLATED_HOST_I18N_RESUME_EXPRESSION',
+  'buildRelaunchDialogCopy',
   'shouldEnableThought', 'buildThoughtExpression', 'THOUGHT_REMOVE_EXPRESSION',
   'buildInlineDiffInjectExpression', 'INLINE_DIFF_REMOVE_EXPRESSION',
   'buildWallpaperExpression', 'WALLPAPER_REMOVE_EXPRESSION',
@@ -183,10 +182,9 @@ test('CONFIG_SCHEMA is the single source of truth for DEFAULT_CONFIG, VALIDATORS
   assert.equal(wbSpec.cfgSig({ sidebarRestyle: false, sidebarNavFold: false, scrollBottomMotion: 'off', motionLevel: 'minimal' }), 'off');
 });
 
-test('CHANNEL_REGISTRY contract covers all 12 delayed/on-demand channels with valid metadata and gating', () => {
+test('CHANNEL_REGISTRY contract covers all 11 delayed/on-demand channels with valid metadata and gating', () => {
   const expectedIds = [
     'omni',
-    'hostI18n',
     'thought',
     'inlineDiff',
     'wallpaper',
@@ -220,7 +218,7 @@ test('CHANNEL_REGISTRY contract covers all 12 delayed/on-demand channels with va
     assert.ok(Number.isFinite(ch.channelNumber) && ch.channelNumber >= 2);
     assert.ok(Number.isInteger(ch.order) && ch.order > prevOrder, `Channel ${id} order must be strictly ascending`);
     prevOrder = ch.order;
-    assert.ok(['core', 'i18n', 'addon', 'studio', 'runtime'].includes(ch.tier), `Channel ${id} has valid tier`);
+    assert.ok(['core', 'addon', 'studio', 'runtime'].includes(ch.tier), `Channel ${id} has valid tier`);
     assert.ok(['main-page-persistent', 'on-demand-rpc', 'oopif-swarm'].includes(ch.injectMode), `Channel ${id} has valid injectMode`);
     assert.ok(typeof ch.mountGlobal === 'string' && ch.mountGlobal.startsWith('__ag'), `Channel ${id} has valid mountGlobal`);
     assert.ok(ch.fields && typeof ch.fields === 'object', `Channel ${id} exposes structured fields metadata`);
@@ -255,7 +253,6 @@ test('CHANNEL_REGISTRY contract covers all 12 delayed/on-demand channels with va
   const gatedOffCfg = {
     ...cdp.DEFAULT_CONFIG,
     omniModule: 'off',
-    hostLocalization: 'off',
     thoughtTranslate: 'off',
     mascot: 'off',
     homeLayout: 'native',
@@ -288,14 +285,14 @@ test('CHANNEL_REGISTRY contract covers all 12 delayed/on-demand channels with va
   }
 });
 
-test('PURGE_DATA_FILES aligns 100% with src/platform/install-manifest.cjs and cdp.js Facade preserves all 139 active exports', () => {
+test('PURGE_DATA_FILES aligns 100% with src/platform/install-manifest.cjs and cdp.js Facade preserves all 134 active exports', () => {
   assert.deepEqual([...cdp.PURGE_DATA_FILES], [...MANIFEST_PURGE_DATA_FILES]);
 
   const missing = LEGACY_CDP_EXPORTS.filter((k) => !Object.prototype.hasOwnProperty.call(cdp, k));
   const undefs = LEGACY_CDP_EXPORTS.filter((k) => cdp[k] === undefined);
   assert.deepEqual(missing, [], `Missing legacy cdp.js exports: ${missing.join(', ')}`);
   assert.deepEqual(undefs, [], `Undefined legacy cdp.js exports: ${undefs.join(', ')}`);
-  assert.equal(LEGACY_CDP_EXPORTS.length, 139);
+  assert.equal(LEGACY_CDP_EXPORTS.length, 134);
 
   // Re-requiring cdp.js yields an isolated stateful instance
   const cdpPath = require.resolve(path.join(ROOT, 'cdp.js'));
@@ -507,10 +504,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 54 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 53 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 54, 'CONFIG_SCHEMA expected 54 keys');
+  assert.equal(allSchemaKeys.length, 53, 'CONFIG_SCHEMA expected 53 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -524,7 +521,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
   };
 
   const verifyNativeSchema = (label, src, patterns) => {
-    // 1) All 54 schema keys must be explicitly present in native source
+    // 1) All 53 schema keys must be explicitly present in native source
     for (const k of allSchemaKeys) {
       assert.ok(src.includes(`"${k}"`), `${label} missing explicit schema key "${k}"`);
     }
@@ -649,7 +646,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
   );
 });
 
-test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-facing keys in CONFIG_SCHEMA', () => {
+test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 44 user-facing keys in CONFIG_SCHEMA', () => {
   const settingsPanel = require(path.join(ROOT, 'src/frontend/settings-panel.js'));
   const cfgSchema = cdp.CONFIG_SCHEMA;
   const panelSchema = settingsPanel.PRISM_SETTINGS_SCHEMA;
@@ -1101,4 +1098,21 @@ test('AddonRegistry blocks symlink/junction targets, redline addonsDir, hijacked
     else process.env.OBSIDIAN_PRISM_ADDONS_LAB = prevLab;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('legacy config with hostLocalization off loads without losing current settings or rewriting the file', t => {
+  const { createConfigStore } = require('../src/config/store.cjs');
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-legacy-config-'));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const store = createConfigStore({ rootDir });
+  const raw = JSON.stringify({ hostLocalization: 'off', language: 'ja', thoughtTranslate: 'ai' });
+  fs.writeFileSync(store.CONFIG_FILE, raw);
+  for (const strict of [true, false]) {
+    const cfg = store.readConfig({ strict });
+    assert.equal(cfg.language, 'ja');
+    assert.equal(cfg.thoughtTranslate, 'ai');
+    assert.equal(cdp.validateConfigEntry('hostLocalization', 'off'), false);
+    assert.equal(require('../src/frontend/settings-panel.js').buildSanitizedConfigExport(cfg).settings.hostLocalization, undefined);
+  }
+  assert.equal(fs.readFileSync(store.CONFIG_FILE, 'utf8'), raw);
 });

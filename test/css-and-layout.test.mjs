@@ -6,8 +6,8 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { parseHtmlToReadonlyDoc } from '../scripts/probe-host-compat.mjs';
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
-import { PrismDaemon } from '../sidecars/daemon/main.mjs';
 
 describe("css-compositor-zero-has", () => {
   const require = createRequire(import.meta.url);
@@ -22,6 +22,93 @@ describe("css-compositor-zero-has", () => {
   const cdp = require(path.join(ROOT, 'cdp.js'));
   const { minifyCss, flattenNestedCss } = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
   const flatStyleCss = minifyCss(flattenNestedCss(minifyCss(styleCss)));
+
+  test('expanded tool steps wrap headers and hide empty search results', () => {
+    const scope = ':is([data-testid="conversation-view"],[data-side-panel-body]) :is([data-step-rows],[data-step-list],[data-testid="progress-updates-timeline"]) div.group[role="button"]';
+    const expanded = scope + '[aria-expanded="true"]:not([aria-haspopup])';
+    const source = fs.readFileSync(path.join(ROOT, 'src/frontend/step-expand.css'), 'utf8');
+    assert.doesNotMatch(source, /[^\x00-\x7f]|\r|:has\(|\*|\[aria-expanded="false"\]/);
+    const combined = cdp.readCss();
+    assert.ok(combined.includes(minifyCss(styleCss)));
+    assert.ok(combined.includes(minifyCss(source)));
+    const flat = minifyCss(flattenNestedCss(combined));
+    assert.ok(!flat.includes('&'));
+    assert.ok(!flat.includes(scope + '[aria-expanded="false"]'));
+    const prefix = 'html[data-ag-cs-style] ' + expanded;
+    const rules = flat.split('}').filter(rule => rule.startsWith(prefix));
+    assert.equal(rules.join('}') + '}', minifyCss(flattenNestedCss(minifyCss(source))));
+    assert.deepEqual(rules.map(rule => rule.slice(prefix.length) + '}'), [
+      '{align-items:flex-start!important}',
+      '>div:first-child{align-items:flex-start!important}',
+      '>div.shrink-0{min-height:1.45em;align-items:center}',
+      '>div:first-child>span.truncate:not(.animate-shimmer-text),' + prefix + ' .shimmer-text-content :is(.truncate,.whitespace-nowrap){white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere!important}',
+      ' .shimmer-text-content .whitespace-nowrap{align-items:flex-start!important}',
+      ' .shimmer-text-content{white-space:normal!important;overflow-wrap:anywhere!important}',
+      ' .shimmer-text-content .whitespace-nowrap>span:first-child:not(:last-child):not(.truncate){flex-shrink:0}',
+      ' .shimmer-text-content .whitespace-nowrap>.inline-flex{display:block!important;min-width:0!important}',
+      '+div .hidden-if-empty>div:only-child:empty{display:none!important}',
+    ]);
+
+    const doc = parseHtmlToReadonlyDoc(`<html data-ag-cs-style><div data-testid="conversation-view">
+      <div class="group" role="button" aria-expanded="true"></div>
+      <div data-step-rows>
+        <div class="group" role="button" aria-expanded="false"></div>
+        <div class="group" role="button" aria-expanded="true" aria-haspopup="menu"></div>
+        <button class="group" role="button" aria-expanded="true"></button>
+        <div id="step" class="group" role="button" aria-expanded="true">
+          <div><span id="title" class="truncate"><span class="shimmer-text-mask"><span class="shimmer-text-track">
+            <span id="content" class="shimmer-text-content"><span id="row" class="whitespace-nowrap">
+              <span id="icon"></span><span id="label" class="inline-flex"></span>
+            </span></span>
+          </span></span></span></div><div class="shrink-0"></div>
+        </div>
+        <div><div class="hidden-if-empty"><div id="empty"></div></div></div>
+      </div></div></html>`);
+    // The snapshot matcher has no :is() or adjacent sibling support.
+    function expandIs(selector) {
+      const group = /:is\(([^)]+)\)/.exec(selector);
+      return group ? group[1].split(',').flatMap(part => expandIs(selector.replace(group[0], part))) : [selector];
+    }
+    const selectors = rules.map(rule => rule.split('{')[0]);
+    const ids = selector => doc.querySelectorAll(expandIs(selector).join(',')).map(node => node.attrs.id);
+    assert.deepEqual(ids(selectors[0]), ['step']);
+    assert.deepEqual(ids(selectors[3]), ['title', 'row']);
+    assert.deepEqual(ids(selectors[4]), ['row']);
+    assert.deepEqual(ids(selectors[5]), ['content']);
+    assert.deepEqual(ids(selectors[6]), ['icon']);
+    assert.deepEqual(ids(selectors[7]), ['label']);
+    const step = doc.querySelector('#step');
+    const sibling = step.parent.children[step.parent.children.indexOf(step) + 1];
+    const empty = doc.querySelector(selectors[8].split('+')[1]);
+    assert.equal(empty.parent.parent, sibling);
+    assert.equal(empty.parent.children.length, 1);
+    assert.equal(empty.children.length, 0);
+  });
+
+  test('Ch1 CSS and source caches invalidate when either stylesheet changes', (t) => {
+    const { createCh1Compiler } = require('../src/compiler/ch1-bundle.cjs');
+    const { createBundleCacheIo } = require('../src/compiler/bundle-cache-io.cjs');
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-css-'));
+    t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+    for (const rel of ['cdp.js', ...cdp.RUNTIME_PARTS]) {
+      const file = path.join(rootDir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '');
+    }
+    const files = ['style.css', 'step-expand.css'].map(name => path.join(rootDir, 'src/frontend', name));
+    for (const file of files) fs.writeFileSync(file, 'a{color:red}');
+    const compiler = createCh1Compiler({ rootDir });
+    const cache = createBundleCacheIo({ rootDir, pluginVersion: cdp.PLUGIN_VERSION });
+    for (const file of files) {
+      const css = compiler.readCss();
+      const hash = cache.computeBundleSourceHash();
+      const stats = cache.getBundleSourceStatSig();
+      fs.appendFileSync(file, 'b{color:blue}');
+      assert.notEqual(compiler.readCss(), css);
+      assert.notEqual(cache.computeBundleSourceHash(), hash);
+      assert.notEqual(cache.getBundleSourceStatSig(), stats);
+    }
+  });
 
   function extractKeyframesBody(css, name) {
     const re = new RegExp(`@keyframes\\s+${name}\\s*\\{`);
@@ -1421,9 +1508,6 @@ describe("css-flatten-and-dom-bus", () => {
     assert.ok(
       fs.statSync(path.join(ROOT, 'src/frontend/motion-engine.js')).size + fs.statSync(path.join(ROOT, 'src/frontend/animated-icons.js')).size < 35840
     );
-    const hiSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'host-i18n-runtime.js'), 'utf8');
-    assert.ok(hiSrc.includes('STATIC_SHELL_SELECTORS') && hiSrc.includes('BLOCKED_SELECTORS') && hiSrc.includes('isBlockedContainer('));
-    assert.ok(hiSrc.includes("bus.subscribe('host-i18n'") && !hiSrc.includes("addEventListener('pointerenter'"));
     const omniSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'omni-viewer', 'omni-client.js'), 'utf8');
     assert.ok(omniSrc.includes('batchCache') && omniSrc.includes("addEventListener('scroll', onWindowBlurOrScroll, { capture: true, passive: true })"));
     assert.ok(uiSrc.includes('const isOwnPluginNode = (t, selfOnly) =>') && uiSrc.includes("D.getElementsByClassName('md-table-host')"));
@@ -1537,8 +1621,7 @@ describe("css-flatten-and-dom-bus", () => {
     );
 
     // 3) 真实 Ch1 VM 沙盒验证：加载期一次性展开进 adoptedStyleSheets，universal-via-:is 降至 0，总 universal 降幅 >= 85%
-    const rawStyleCss = fs.readFileSync(path.join(ROOT, 'src/frontend/style.css'), 'utf8');
-    const flatMin = cssPack.minifyCss(flattenNestedCss(cssPack.minifyCss(rawStyleCss)));
+    const flatMin = cssPack.minifyCss(flattenNestedCss(cdp.readCss()));
     const countBuckets = (css) => {
       const counts = { id: 0, class: 0, attr: 0, tag: 0, 'universal-via-:is': 0, 'universal-other': 0 };
       const walk = (src) => {
@@ -1873,7 +1956,7 @@ describe("sidebar-hover-cascade-and-css-flatten", () => {
     assert.ok(css.includes('--muted-foreground:#574F45 !important;'), 'Alabaster light muted foreground must meet WCAG AA contrast');
   });
 
-  test('PR #76 real sidebar-split, 2-level Base UI HoverCard portal isolation, host-i18n 120ms debounce & Ch4 hostI18nCodeHash hot-heal', async () => {
+  test('PR #76 real sidebar-split, 2-level Base UI HoverCard portal isolation', async () => {
     function mkEl(tag, attrs = {}) {
       const a = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
       const ch = [];
@@ -2190,129 +2273,10 @@ describe("sidebar-hover-cascade-and-css-flatten", () => {
       slCtl.destroy();
     }
 
-    // 4) host-i18n-runtime (v2.38 static-shell): registers 0 pointerenter/click/contextmenu listeners and strictly blocks HoverCard portals & sidebar rows
-    {
-      const i18nMod = require(path.join(ROOT, 'vendor/host-i18n/host-i18n-runtime.js'));
-      const attachedDocEvents = [];
-      const html = mkEl('html'), body = mkEl('body');
-      const split = mkEl('div', { 'data-testid': 'sidebar-split' });
-      const sbPane = mkEl('div');
-      const projHdr = mkEl('button', { 'data-testid': 'project-header' });
-      const convRow = mkEl('div', { 'data-testid': 'conversation-row-sidebar' });
-      sbPane.appendChild(projHdr); sbPane.appendChild(convRow); split.appendChild(sbPane);
-      const hc = mkTwoLevelHoverCard('Settings', true);
-      body.appendChild(split);
-      body.appendChild(hc.portal);
-      html.appendChild(body);
-      const doc = {
-        documentElement: html, body, hidden: false, readyState: 'complete',
-        hasFocus: () => true,
-        querySelector: (s) => html.querySelector(s),
-        querySelectorAll: (s) => html.querySelectorAll(s),
-        addEventListener(t) { attachedDocEvents.push(t); },
-        removeEventListener() {},
-      };
-      const win = {
-        document: doc, location: { pathname: '/' },
-        addEventListener() {}, removeEventListener() {},
-        requestAnimationFrame: () => 1,
-      };
-      const inst = i18nMod.mountHostI18n({
-        root: win, doc, mode: 'on',
-        dict: { Settings: '设置' },
-      });
-      assert.equal(attachedDocEvents.includes('pointerenter'), false, 'v2.38 host-i18n must register 0 pointerenter listeners');
-      assert.equal(attachedDocEvents.includes('click'), false, 'v2.38 host-i18n must register 0 click listeners');
-      assert.equal(attachedDocEvents.includes('contextmenu'), false, 'v2.38 host-i18n must register 0 contextmenu listeners');
-      assert.equal(i18nMod.isBlockedContainer(hc.popup), true, 'HoverCard popup must be strictly blocked');
-      assert.equal(i18nMod.isBlockedContainer(projHdr), true, 'project-header must be strictly blocked');
-      assert.equal(i18nMod.isBlockedContainer(convRow), true, 'conversation-row-sidebar must be strictly blocked');
-      assert.equal(hc.span.textContent, 'Settings', 'HoverCard text must never be mutated by host-i18n');
-      inst.destroy();
-    }
-
-    // 5) Vendor sidebar-split selector parity
+    // 4) Vendor sidebar-split selector parity
     for (const rel of ['vendor/omni-viewer/omni-client.js', 'vendor/prompt-suggester/suggester-client.js']) {
       const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
       assert.ok(src.includes('sidebar-split'), `${rel} must cover real [data-testid="sidebar-split"] sidebar container`);
-    }
-
-    // 6) PrismDaemon Ch4 hostI18nCodeHash hot-heal replaces stale hostI18nScriptId & re-evaluates
-    {
-      const daemon = new PrismDaemon({
-        rootDir: ROOT,
-        enableStorageGuardTimer: false,
-        enableAutoUpdateTimer: false,
-        silent: true,
-      });
-      daemon.cdp = {
-        ...cdp,
-        PLUGIN_VERSION: cdp.PLUGIN_VERSION,
-        readConfig: () => ({
-          ...cdp.DEFAULT_CONFIG,
-          mascot: 'off',
-          homeLayout: 'off',
-          periodicModelPicker: 'off',
-          telemetryModule: 'off',
-          omniModule: 'off',
-          sidebarStudio: 'off',
-          hostLocalization: 'on',
-          thoughtTranslate: 'off',
-        }),
-      };
-      daemon.codeHash = 'ch1-same-hash';
-      daemon.injectExpr = '(() => ({ status: "ok" }))()';
-      daemon.hostI18nExpr = '(() => { const targetHash = "hi-hash-new"; return { ok: true }; })()';
-      const ops = [];
-      const entry = {
-        wsUrl: 'ws://127.0.0.1/page/1',
-        pageId: 'p1',
-        title: 'Antigravity',
-        url: 'https://127.0.0.1:13605/c/1',
-        sidebarHostVerified: true,
-        inlineDiffSkipped: true,
-        wallpaperSkipped: true,
-        suggesterSkipped: true,
-        hostI18nMounted: true,
-        hostI18nScriptId: 'hi-script-old',
-        session: {
-          closed: false,
-          evaluate: async (expr) => {
-            if (typeof expr === 'string' && expr.includes('hi-hash-new')) {
-              ops.push('hi-eval');
-              return { ok: true };
-            }
-            return {
-              ready: true,
-              isHostDom: true,
-              prismAttr: cdp.PLUGIN_VERSION,
-              hasPrism: true,
-              hasRepoBridge: true,
-              hasThoughtBridge: true,
-              hasUsageBridge: true,
-              hasLegacyCss: false,
-              codeHash: 'ch1-same-hash',
-              hasHostI18n: true,
-              hostI18nMode: 'on',
-              hostI18nCodeHash: 'hi-hash-old',
-              hasSettingsPanel: false,
-              hasSettingsDialog: false,
-              settingsCodeHash: '',
-              needsSettingsChannel: false,
-            };
-          },
-          send: async (method, params) => {
-            if (method === 'Page.removeScriptToEvaluateOnNewDocument') ops.push(`rm:${params.identifier}`);
-            if (method === 'Page.addScriptToEvaluateOnNewDocument') { ops.push('add-hi'); return { identifier: 'hi-script-new' }; }
-            return { result: { value: null } };
-          },
-        },
-      };
-      await daemon.verifyAndHealEntry(entry, true);
-      assert.ok(ops.includes('rm:hi-script-old'), 'must remove stale hostI18nScriptId on hash mismatch');
-      assert.equal(entry.hostI18nScriptId, 'hi-script-new');
-      assert.ok(ops.includes('hi-eval'), 'must evaluate upgraded hostI18nExpr on hostI18nCodeHash mismatch');
-      await daemon.stop(false, { skipAutoArchive: true });
     }
   });
 });

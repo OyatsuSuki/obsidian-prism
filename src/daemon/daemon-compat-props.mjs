@@ -142,11 +142,9 @@ export class PrismDaemonCompatBase {
   get _suggesterStopped() { return this._s().channelOrchestrator.services._suggesterStopped; }
   set _suggesterStopped(v) { this._s().channelOrchestrator.services._suggesterStopped = v; }
 
-  // ---- 12 通道表达式与哈希槽位 ----
+  // ---- 11 通道表达式与哈希槽位 ----
   get omniExpr() { return this._s().channelOrchestrator.getChannelExpr('omni'); }
   set omniExpr(v) { this._s().channelOrchestrator.setChannelExpr('omni', v); }
-  get hostI18nExpr() { return this._s().channelOrchestrator.getChannelExpr('hostI18n'); }
-  set hostI18nExpr(v) { this._s().channelOrchestrator.setChannelExpr('hostI18n', v); }
   get thoughtExpr() { return this._s().channelOrchestrator.getChannelExpr('thought'); }
   set thoughtExpr(v) { this._s().channelOrchestrator.setChannelExpr('thought', v); }
   get thoughtCodeHash() { return this._s().channelOrchestrator.getChannelHash('thought'); }

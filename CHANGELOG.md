@@ -5,6 +5,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.2] - 2026-12-24
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.2`**：因 Antigravity `2.43.0` 已上线官方原生语言切换，彻底移除 Ch4 宿主界面汉化组件并升级 Prism 自动语言跟随原生 `<html lang>`；同时修复网页搜索及折叠工具步骤展开后标题文本仍被单行截断的问题。
+
+### 冗余语言组件清理与自动语言跟随
+- **彻底移除 Ch4 宿主界面汉化（`hostI18n` / `hostLocalization`）**：删除 `vendor/host-i18n/{host-i18n-runtime.js,reverse-patterns.js,zh-CN.json}`、`src/channels/builders-i18n.cjs` 与 `src/daemon/isolated-host-i18n.mjs` 并登记至 `DEFAULT_OBSOLETE_PATHS`，同步移除相关配置项、设置面板开关、守护进程与 C#/Swift 安装器引用（按需通道收敛为 **11 通道**，`CONFIG_SCHEMA` 收敛为 **53 键**，`Ch1[auto]` 保持 `384,943 B` 低于 `390,000 B` 预算）。
+- **兼容升级与平滑清理**：保留 Prism 自身 4 语言界面（`zh-CN`/`en`/`ja`/`de`）与 Ch5 思考流翻译（`thought-translator`）；旧配置中残留的 `"hostLocalization"` 字段可静默兼容加载，热重注入与卸载路径自动销毁旧版 `__agPrismHostI18n` 全局对象并刷新轻量语言 shim（`__isLiteShim`）。
+- **Prism `language: 'auto'` 动态跟随宿主原生 `<html lang>`**：自动识别宿主在运行时通过原生语言设置切换的 `<html lang>`（初始英文壳层保留 `navigator.language` 回退，观察到非英文语言后支持显式切回英文、隐藏窗口切回与固定语言切回自动模式，显式指定 Prism 语言保持最高优先级）；将仪表盘文案随 Home Studio 通道下发，无需先打开设置即可实时切换语言。
+
+### 折叠步骤展开文本修复
+- **修复搜索/工具折叠步骤展开后仍被 `...` 截断**：新增独立模块化样式文件 `src/frontend/step-expand.css`（保持 `src/frontend/style.css` 字节零增长，0 `:has()`、0 通配 `*`、100% ASCII，纳入 Ch1 编译缓存与安装包清单），精准作用于 `[data-step-rows]` / `[data-step-list]` / `[data-testid="progress-updates-timeline"]` 内展开态 `L0` 折叠步骤（`div.group[role="button"][aria-expanded="true"]:not([aria-haspopup])`），在展开时解除 `kJ`/`M0` 的单行截断并自动换行展示完整查询/命令文本（兼容无域名搜索、带域名搜索、带前缀步骤与 shimmer 运行态，折叠态保持单行截断不变），同时折叠无搜索结果时 `sRd` 残留的空容器占位。
+
 ## [1.3.0-oyatsu.1] - 2026-12-23
 
 > **Oyatsu 精选维护版 `v1.3.0-oyatsu.1`**：面向 **Antigravity `2.43.0`**（Electron `44.9.1` / Chrome `152`）深度精简与原生接口优化，同时精选同步上游 `RMvdesi/obsidian-prism` **`v1.1.1`（至 `19c1e03f`）** 全部高价值安全、网络、归档、Windows Junction 与遥测/模型路由修复，完整保留精简 12 通道架构、双样式遥测卡片及全部视觉外观功能。

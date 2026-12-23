@@ -158,7 +158,6 @@
     convRipple: mkSp(['off', 'subtle', 'medium', 'full'], 'off', { on: 'medium', true: 'medium', false: 'off' }),
     logoInk: mkSp(['accent', 'foreground']),
     language: mkSp(['auto', 'zh-CN', 'en', 'ja', 'de'], 'auto', { yue: 'zh-CN', 'zh-TW': 'zh-CN', 'zh-HK': 'zh-CN', 'zh-MO': 'zh-CN' }),
-    hostLocalization: S_AUTO,
     composerRestyle: S_T,
     placeholderStyle: mkSp(['studio', 'host']),
     smoothCaret: S_T,
@@ -1508,7 +1507,7 @@
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
   };
 
-  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.3.0-oyatsu.1') => {
+  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.3.0-oyatsu.2') => {
     const settings = {};
     for (const [k, spec] of O.entries(PRISM_SETTINGS_SCHEMA)) {
       if (k === 'language' && String(currentSettings[k] ?? '').trim().toLowerCase() === 'auto') {
@@ -1518,7 +1517,7 @@
       const c = sanitizeKeyVal(k, currentSettings[k]);
       settings[k] = c.valid ? c.value : spec.default;
     }
-    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.3.0-oyatsu.1'), exportedAt: new Date().toISOString(), settings };
+    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.3.0-oyatsu.2'), exportedAt: new Date().toISOString(), settings };
     const tSrc = isObj(rawThoughtCfg) && isObj(rawThoughtCfg.config) ? rawThoughtCfg.config : rawThoughtCfg;
     if (isObj(tSrc) && !isArr(tSrc) && !isFn(tSrc.then) && tSrc.ok !== false) {
       out.thought = {
@@ -1714,7 +1713,7 @@
     '.ag-cs-metric-chips{display:flex;flex-wrap:wrap;gap:6px}.ag-cs-metric-chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 11px;border-radius:999px;border:1px solid var(--_kb,var(--ag-cs-border-1));background:var(--_k0,var(--ag-cs-tonal-1));color:var(--muted-foreground);font-size:11.5px;font-weight:500;cursor:pointer;transition:background .14s,border-color .14s,color .14s;font-variant-numeric:tabular-nums;&::before{content:"";width:6px;height:6px;border-radius:999px;background:currentColor;opacity:.28;transition:opacity .14s,background .14s}&:hover{color:var(--foreground);border-color:var(--ag-cs-border-2)}&[aria-pressed="true"]{background:color-mix(in srgb,var(--primary,#669DF6) 16%,var(--_k2,#22232A));border-color:color-mix(in srgb,var(--primary,#669DF6) 52%,#0000);color:var(--foreground);font-weight:600;box-shadow:inset 0 1px 0 #FFFFFF1A;&::before{background:var(--primary,#669DF6);opacity:1;box-shadow:0 0 6px color-mix(in srgb,var(--primary,#669DF6) 65%,#0000)}}}',
     '.ag-cs-storage-subhead{margin-top:10px}.ag-cs-storage-adv{padding:0;&>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;padding:11px 15px;font-size:12px;font-weight:500;color:var(--muted-foreground);cursor:pointer;user-select:none;outline:0;transition:color .14s;&::-webkit-details-marker{display:none}&:focus-visible{outline:2px solid var(--primary,#669DF6);outline-offset:-2px}&::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);opacity:.65;transition:transform .16s}&:hover{color:var(--foreground)}}&[open]>summary{color:var(--foreground);&::after{transform:rotate(-135deg)}}}',
     '.ag-cs-storage-adv-body{display:flex;flex-flow:column;gap:10px;padding:2px 15px 14px;& .ag-cs-thought-cfg-box{background:0 0;border:0;border-top:1px solid var(--_kd,var(--ag-cs-border-1));border-radius:0;padding:10px 0 0}& details.ag-cs-thought-cfg-box>summary{cursor:pointer;font-size:12px;font-weight:500;color:var(--secondary-foreground);user-select:none;padding:2px 0}& pre[data-ag-cs-storage-detail="1"]{margin:6px 0 0;padding:10px 12px;max-height:260px;overflow:auto;border-radius:8px;border:1px solid var(--_kb,var(--ag-cs-border-1));background:var(--_k1,var(--ag-cs-tonal-1));color:var(--secondary-foreground);font:11.5px/1.58 var(--ag-cs-mono-stack);white-space:pre-wrap;word-break:break-word}}',
-    '#ag-cs-settings-sec{& .divide-y>:not([hidden])~[data-ag-cs-row="telemetryMetrics"]::before{display:none!important}& .divide-y>[data-ag-cs-row="telemetryMetrics"]:hover{background:0 0!important}& .ag-cs-metric-head [data-k="t"]{font-size:12px;font-weight:600;color:var(--secondary-foreground)}& .ag-cs-metric-head [data-k="d"]{font-size:11px;color:var(--muted-foreground);line-height:1.4}&:not([data-ag-cs-active-subtab="all"]) .ag-cs-settings-group[data-ag-cs-split="1"]>.ag-cs-settings-subhead:first-child{display:none}& .ag-cs-split-head{margin-top:8px;&[data-first="1"]{margin-top:0}}& [data-ag-cs-dimmed="1"]{opacity:.46;pointer-events:none}& .ag-cs-about-box .divide-y{border:0!important;box-shadow:none!important;background:var(--_k1)!important;border-radius:9px!important}& [data-ag-cs-hi-warn="1"]{color:#D97706!important;font-weight:500!important}& [data-ag-cs-hi-warn="ext"]{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:6px;color:#B45309!important;background:#F59E0B1F;border:1px solid #F59E0B57;font-weight:500!important}html[data-ag-cs-theme="dark"] &{& [data-ag-cs-hi-warn="1"]{color:#FBBF24!important}& [data-ag-cs-hi-warn="ext"]{color:#FCD34D!important;background:#F59E0B24;border-color:#FBBF2452}}}',
+    '#ag-cs-settings-sec{& .divide-y>:not([hidden])~[data-ag-cs-row="telemetryMetrics"]::before{display:none!important}& .divide-y>[data-ag-cs-row="telemetryMetrics"]:hover{background:0 0!important}& .ag-cs-metric-head [data-k="t"]{font-size:12px;font-weight:600;color:var(--secondary-foreground)}& .ag-cs-metric-head [data-k="d"]{font-size:11px;color:var(--muted-foreground);line-height:1.4}&:not([data-ag-cs-active-subtab="all"]) .ag-cs-settings-group[data-ag-cs-split="1"]>.ag-cs-settings-subhead:first-child{display:none}& .ag-cs-split-head{margin-top:8px;&[data-first="1"]{margin-top:0}}& [data-ag-cs-dimmed="1"]{opacity:.46;pointer-events:none}& .ag-cs-about-box .divide-y{border:0!important;box-shadow:none!important;background:var(--_k1)!important;border-radius:9px!important}}',
     '@media (max-width:560px){#ag-cs-settings-sec .ag-cs-about-credits{grid-template-columns:1fr!important}}',
   ].join('\n');
 
@@ -2086,7 +2085,7 @@
         { id: 'aura', label: extUi.subSecAura || 'Theme & Layout', keys: ['palette', 'lightPreset', 'accentTone', 'cornerStyle', 'homeLayout', 'logoInk'] },
         { id: 'effects', label: extUi.subSecEffects || 'Background Glow & Ripple', keys: ['ambientIntensity', 'darkAuraStyle', 'darkAura', 'convAura', 'homeRipple', 'homeGlow', 'convRipple'] },
         { id: 'motion', label: extUi.subSecMotion || 'Motion & Performance', keys: ['performanceMode', 'motionLevel', 'ignoreReducedMotion', 'targetFps'] },
-        { id: 'lang', label: extUi.subSecLang || 'Language', keys: ['language', 'hostLocalization'] },
+        { id: 'lang', label: extUi.subSecLang || 'Language', keys: ['language'] },
       ]);
       splitGroupIntoCards('interaction', [
         { id: 'editor', label: extUi.subSecEditor || 'Composer & Reading', keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'linkTarget'] },
@@ -2271,7 +2270,6 @@
       const isLightTheme =
         themeAttr === 'light' ||
         (!themeAttr && (Boolean(de?.[K_CL]?.contains?.('light')) || Boolean(doc.body?.[K_CL]?.contains?.('light'))));
-      const hiState = de?.getAttribute?.('data-ag-prism-host-i18n') || '';
       const tmMode = getThoughtTranslateMode();
       const thLive = rootEl.__prismThoughtUiHandle;
       const hasThUi = Boolean(thLive && thLive.box?.[K_IC]);
@@ -2281,7 +2279,7 @@
       const hasSgUi = Boolean(sgSlotEl?.__agPrismSgUiHandle?.root && sgSlotEl.__agPrismSgUiHandle.root.parentNode === sgSlotEl);
       const hasWpFn = isFn(G.__prismMountWallpaperUi);
       const hasSgFn = isFn(G.__prismMountSuggesterUi);
-      const sigParts = [l, isLightTheme ? 1 : 0, hiState, tmMode, hasThUi ? 1 : 0, hasWpFn ? 1 : 0, hasWpUi ? 1 : 0, hasSgFn ? 1 : 0, hasSgUi ? 1 : 0, ns];
+      const sigParts = [l, isLightTheme ? 1 : 0, tmMode, hasThUi ? 1 : 0, hasWpFn ? 1 : 0, hasWpUi ? 1 : 0, hasSgFn ? 1 : 0, hasSgUi ? 1 : 0, ns];
       for (const k of SCHEMA_KEYS) sigParts.push(effVal(k, l));
       const nextSig = sigParts.join('\x1f');
       if (rootEl.__lastSyncSig === nextSig) return;
@@ -2474,87 +2472,6 @@
           rootEl.__agMascotStageApi.sync();
           if (rootEl.__agMascotStageApi.isOpen()) rootEl.__agMascotStageApi.renderNow();
         } catch {}
-      }
-      const hiRow = qs(rootEl, '[data-ag-cs-row="hostLocalization"]');
-      const hiDescEl = hiRow ? qs(hiRow, '[data-k="d"]') : null;
-      if (hiDescEl) {
-        const hiModeNow = effVal('hostLocalization', l);
-        const hiDisabledNow = hiModeNow === 'off' || (hiModeNow === 'auto' && l !== 'zh-CN');
-        let extZhActive = false;
-        if (hiDisabledNow) {
-          try {
-            const winRef = doc.defaultView || globalThis;
-            if (
-              winRef?.__antigravityZhInstalled ||
-              winRef?.__AGY_HANS__ ||
-              qs(doc, '[data-agy-hans-ui], #agy-theme-switcher, #antigravity-translation-audit')
-            ) {
-              extZhActive = true;
-            } else {
-              for (const hn of qa(doc, '[data-testid="new-conversation-button"], [role="dialog"] h1, [role="dialog"] h2, [data-ag-cs-settings-dlg="1"] [data-ag-cs-settings-nav="1"]')) {
-                if (hn && !hn.closest?.('#' + SETTINGS_SEC_ID) && /[\u4e00-\u9fff]/.test(String(hn.textContent || ''))) {
-                  extZhActive = true;
-                  break;
-                }
-              }
-            }
-          } catch {}
-        }
-        const isOffEnforced = hiState === 'off-enforced';
-        const isOffBlocked = hiState === 'off-blocked';
-        const hiWarn =
-          hiModeNow === 'auto' && hiState === 'yielded' && u.hostI18nYieldHint
-            ? '1'
-            : !isOffBlocked && hiDisabledNow && extZhActive && u.hostI18nOffExtHint
-              ? 'ext'
-              : '';
-        const hiText =
-          hiWarn === '1'
-            ? u.hostI18nYieldHint
-            : hiWarn === 'ext'
-              ? u.hostI18nOffExtHint
-              : (u.setHostI18nDesc || '');
-        if (hiDescEl[K_TC] !== hiText) hiDescEl[K_TC] = hiText;
-        if (hiWarn) sa(hiDescEl, 'data-ag-cs-hi-warn', hiWarn);
-        else ra(hiDescEl, 'data-ag-cs-hi-warn');
-
-        const titleLine = qs(hiRow, '.ag-cs-settings-title-line');
-        let hiBadge = titleLine ? qs(titleLine, '[data-ag-cs-hi-badge="1"]') : null;
-        if (isOffEnforced && titleLine) {
-          if (!hiBadge) {
-            hiBadge = doc.createElement('span');
-            hiBadge.className = 'ag-cs-repo-chip';
-            sa(hiBadge, 'data-ag-cs-hi-badge', '1');
-            sa(hiBadge, 'data-status', 'ok');
-            ap(titleLine, hiBadge);
-          }
-          const badgeTxt = u.hostLocStatusEnforced || 'Enforcing native English UI';
-          if (hiBadge[K_TC] !== badgeTxt) hiBadge[K_TC] = badgeTxt;
-          hiBadge.hidden = false;
-          ra(hiBadge, 'hidden');
-        } else if (hiBadge) {
-          hiBadge.hidden = true;
-          sa(hiBadge, 'hidden');
-        }
-
-        const textCol = hiDescEl.parentElement;
-        let hiBlockedBar = textCol ? qs(textCol, '[data-ag-cs-hi-blocked="1"]') : null;
-        if (isOffBlocked && textCol) {
-          if (!hiBlockedBar) {
-            hiBlockedBar = doc.createElement('div');
-            hiBlockedBar.className = 'ag-cs-beta-notice';
-            if (hiBlockedBar.style) hiBlockedBar.style.marginTop = '4px';
-            sa(hiBlockedBar, 'data-ag-cs-hi-blocked', '1');
-            ap(textCol, hiBlockedBar);
-          }
-          const blkTxt = u.hostLocStatusBlocked || 'External localization override blocked by loop guard.';
-          if (hiBlockedBar[K_TC] !== blkTxt) hiBlockedBar[K_TC] = blkTxt;
-          hiBlockedBar.hidden = false;
-          ra(hiBlockedBar, 'hidden');
-        } else if (hiBlockedBar) {
-          hiBlockedBar.hidden = true;
-          sa(hiBlockedBar, 'hidden');
-        }
       }
     };
 
@@ -2805,7 +2722,6 @@
             ]),
             RS('logoInk', [['accent', U('optAccent')], ['foreground', U('optForeground')]]),
             RS('language', langOpts),
-            RS('hostLocalization', [['auto', U('optHostI18nAuto', 'Auto')], ['on', U('optHostI18nOn', U('onLabel', 'On'))], ['off', U('optHostI18nOff', U('offLabel', 'Off'))]], 'HostI18n'),
             RS('composerRestyle', onOff, 'Composer'),
             RS('placeholderStyle', [['studio', 'Studio'], ['host', U('optPlaceholderHost')]], 'Placeholder'),
             RS('smoothCaret', onOff),
@@ -2843,7 +2759,7 @@
           ]) rowDefs[r.key] = r;
 
           const groups = [
-            { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language', 'hostLocalization'] },
+            { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language'] },
             { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'codeFont', 'codeLigatures', 'mascot', 'sidebarRestyle', 'sidebarCompact'] },
             { id: 'thought', title: U('grpThought'), keys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'] },
             { id: 'modules', title: U('groupModules'), keys: ['telemetryModule', 'telemetryPopoverStyle', 'effortSliderModule', 'effortMemory', 'omniModule', 'linkTarget'] },

@@ -108,6 +108,7 @@ function createBundleCacheIo({ rootDir, pluginVersion, templates }) {
     const files = [
       ...getCachedSelfFingerprintFiles(),
       { rel: 'src/frontend/style.css', fullPath: path.join(rootDir, 'src', 'frontend', 'style.css'), optional: false },
+      { rel: 'src/frontend/step-expand.css', fullPath: path.join(rootDir, 'src', 'frontend', 'step-expand.css'), optional: false },
       // src/frontend/i18n-locales.js 活跃语言迷你切片会打入 Channel 1 bootCfg.__uiSlice，纳入源哈希确保缓存强一致
       { rel: 'src/frontend/i18n-locales.js', fullPath: path.join(rootDir, 'src', 'frontend', 'i18n-locales.js'), optional: true },
     ];

@@ -162,7 +162,7 @@ function isBrowserOnlyModule(rel) {
   if (rel.startsWith('src/frontend/') && rel.endsWith('.js')) return true;
   if (!rel.includes('/') && rel.endsWith('.js') && !ROOT_NODE_SCRIPTS.has(rel)) return true;
   if (/^vendor\/.*(?:-client|-settings-ui)\.js$/.test(rel)) return true;
-  if (/^vendor\/(?:host-i18n|clawd-mascot)\/.*\.js$/.test(rel)) return true;
+  if (/^vendor\/clawd-mascot\/.*\.js$/.test(rel)) return true;
   if (rel === 'vendor/pulse-dashboard/telemetry-bar.js') return true;
   return false;
 }

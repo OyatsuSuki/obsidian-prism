@@ -1205,7 +1205,7 @@ describe("perf-optimizations", () => {
   test('perf guard 18: v2.38 retired sidebar-studio stays pruned and telemetry-bar enforces zero-quota-polling, zero-innerHTML, and throttled dom-bus subscription', () => {
     const cdp = require(path.join(ROOT, 'cdp.js'));
     assert.equal(cdp.findChannel('sidebar'), null, 'Retired sidebar channel must not be registered in CHANNEL_REGISTRY');
-    assert.equal(cdp.CHANNEL_REGISTRY.length, 12, 'CHANNEL_REGISTRY must contain strictly 12 on-demand channels in v2.38');
+    assert.equal(cdp.CHANNEL_REGISTRY.length, 11, 'CHANNEL_REGISTRY must contain strictly 11 on-demand channels');
     assert.equal(fs.existsSync(path.join(ROOT, 'vendor', 'sidebar-studio')), false, 'Retired vendor/sidebar-studio directory must remain removed');
 
     const tbSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'pulse-dashboard', 'telemetry-bar.js'), 'utf8');
@@ -2542,7 +2542,6 @@ describe("perf-runtime-hotpath", () => {
   require(path.join(ROOT, 'src/frontend/conv-aura.js'));
   const { createConvAuraController } = globalThis.__agPrismConvAura;
   const { createHostEnhancerController } = require(path.join(ROOT, 'src/frontend/host-workbench-enhancer.js'));
-  const hostI18nRuntime = require(path.join(ROOT, 'vendor', 'host-i18n', 'host-i18n-runtime.js'));
   const { REMOVE_EXPRESSION } = require(path.join(ROOT, 'src', 'channels', 'teardown.cjs'));
 
   function createLiteDom() {
@@ -2928,96 +2927,6 @@ describe("perf-runtime-hotpath", () => {
     assert.ok(pop && !pop.hidden, '移除 Base UI 属性后必须立即失效缓存并打开 legacy 悬浮大纲');
 
     ctl.destroy();
-  });
-
-  test('3. MRI Top 1 (v2.38 host-i18n-runtime): 0 hover listeners, static-shell whitelist, dom-bus rAF batching & blur hibernation', () => {
-    const { doc } = createLiteDom();
-    const winEv = new Map();
-    const rafs = [];
-    let busSubName = null;
-    let busSubCb = null;
-    let busSubOpts = null;
-    let busUnsubCalled = false;
-    const win = {
-      document: doc,
-      __agPrismDomBus: {
-        subscribe(name, cb, opts) {
-          busSubName = name;
-          busSubCb = cb;
-          busSubOpts = opts;
-          return () => { busUnsubCalled = true; };
-        },
-      },
-      requestAnimationFrame: (cb) => { rafs.push(cb); return rafs.length; },
-      addEventListener: (t, fn) => { if (!winEv.has(t)) winEv.set(t, new Set()); winEv.get(t).add(fn); },
-      removeEventListener: (t, fn) => { winEv.get(t)?.delete(fn); },
-      dispatchEvent: (ev) => { for (const fn of [...(winEv.get(ev.type) || [])]) fn(ev); },
-    };
-
-    const nav = doc.createElement('div');
-    nav.setAttribute('data-testid', 'sidebar-navigation-items');
-    const btn1 = doc.createElement('button');
-    btn1.textContent = 'Save';
-    nav.appendChild(btn1);
-    doc.body.appendChild(nav);
-
-    const tip = doc.createElement('div');
-    tip.setAttribute('role', 'tooltip');
-    tip.textContent = 'Delete';
-    doc.body.appendChild(tip);
-
-    const dlg = doc.createElement('div');
-    dlg.setAttribute('role', 'dialog');
-    const h2 = doc.createElement('h2');
-    h2.textContent = 'Appearance';
-    dlg.appendChild(h2);
-    doc.body.appendChild(dlg);
-
-    const inst = hostI18nRuntime.mountHostI18n({
-      root: win,
-      doc,
-      mode: 'on',
-      dict: { Save: '保存', Copy: '复制', Delete: '删除', Appearance: '外观' },
-    });
-
-    // 1) Static shell translates on boot, dialog heading gets data-prism-anchor, tooltip stays untouched
-    assert.equal(btn1.textContent, '保存', 'Whitelisted sidebar navigation item must translate');
-    assert.equal(h2.textContent, '外观', 'Dialog static shell heading must translate');
-    assert.equal(h2.getAttribute('data-prism-anchor'), 'appearance', 'Appearance heading must stamp data-prism-anchor');
-    assert.equal(tip.textContent, 'Delete', 'Floating tooltip overlay must remain blocked');
-
-    // 2) Zero pointerenter/click/contextmenu listeners attached (0 hover overhead)
-    assert.equal(doc._listeners.get('pointerenter')?.size || 0, 0, 'v2.38 host-i18n must register 0 pointerenter listeners');
-    assert.equal(doc._listeners.get('click')?.size || 0, 0, 'v2.38 host-i18n must register 0 click listeners');
-
-    // 3) Subscribes to dom-bus with 350ms throttle and coalesces burst notifications into 1 rAF scan
-    assert.equal(busSubName, 'host-i18n', 'host-i18n must subscribe via dom-bus under host-i18n key');
-    assert.equal(busSubOpts?.throttleMs, 350, 'host-i18n dom-bus subscription must throttle at 350ms');
-    assert.equal(typeof busSubCb, 'function');
-    const btn2 = doc.createElement('button');
-    btn2.textContent = 'Copy';
-    nav.appendChild(btn2);
-    rafs.length = 0;
-    busSubCb([]);
-    busSubCb([]);
-    busSubCb([]);
-    assert.equal(rafs.length, 1, 'Burst notifications must coalesce into 1 rAF scan');
-    rafs.shift()();
-    assert.equal(btn2.textContent, '复制', 'Coalesced rAF scan translates newly added static-shell item');
-
-    // 4) Window blur hibernates scans (0 rAF scheduled) and focus resumes cleanly
-    win.dispatchEvent({ type: 'blur' });
-    rafs.length = 0;
-    busSubCb([]);
-    assert.equal(rafs.length, 0, 'Blurred window must hibernate and schedule 0 rAF scans');
-    win.dispatchEvent({ type: 'focus' });
-    assert.equal(rafs.length, 1, 'Focus must wake hibernation and schedule 1 catch-up rAF scan');
-    rafs.shift()();
-
-    inst.destroy();
-    assert.equal(btn1.textContent, 'Save', 'destroy() must restore original text');
-    assert.equal(h2.hasAttribute('data-prism-anchor'), false, 'destroy() must remove data-prism-anchor');
-    assert.equal(busUnsubCalled, true, 'destroy() must unsubscribe from dom-bus');
   });
 
   test('4. PR #153 & PR #180 Canvas 热路径：TANH_LUT 精度、home-ripple rectAt/!wasA、prism-rim drawRefl 梯度缓存（保 isRT）、conv-aura extPane/running 缓存', () => {
@@ -5158,12 +5067,12 @@ describe("runtime-bus-and-reflow-guards", () => {
     const env = createRichMockDom();
     const bus = domBusMod.createInstance(env.doc, env.win);
 
-    const i18nBatches = [];
+    const textBatches = [];
     const uiBatches = [];
     const enhBatches = [];
     let enhFilterCalls = 0;
 
-    const u1 = bus.subscribe('host-i18n-dom', (m) => i18nBatches.push(m), {
+    const u1 = bus.subscribe('text-observer', (m) => textBatches.push(m), {
       doc: env.doc, win: env.win,
       observeOptions: { childList: true, subtree: true, characterData: true },
     });
@@ -5178,13 +5087,13 @@ describe("runtime-bus-and-reflow-guards", () => {
     });
 
     const rootMo = env.mos.find((m) => m.active && m.target === env.html);
-    assert.ok(rootMo && rootMo.opts.characterData === true, 'rootMo must enable characterData for host-i18n-dom');
+    assert.ok(rootMo && rootMo.opts.characterData === true, 'rootMo must enable characterData for text-observer');
 
     // 1. 纯流式吐字 characterData 洪峰（50 条）：ui-runtime 与 enhancer 必须 0 回调、0 filter 调用
     const cdBurst = Array.from({ length: 50 }, (_, i) => ({ type: 'characterData', target: env.makeText(`tok-${i}`) }));
     rootMo.emit(cdBurst);
-    assert.equal(i18nBatches.length, 1);
-    assert.equal(i18nBatches[0].length, 50);
+    assert.equal(textBatches.length, 1);
+    assert.equal(textBatches[0].length, 50);
     assert.equal(uiBatches.length, 0, 'ui-runtime-root must NOT be woken by pure characterData streaming burst');
     assert.equal(enhBatches.length, 0, 'host-workbench-enhancer must NOT be woken by pure characterData streaming burst');
     assert.equal(enhFilterCalls, 0, 'Non-characterData subscriber filter must NOT be evaluated on pure characterData burst');
@@ -5365,12 +5274,11 @@ describe("runtime-bus-and-reflow-guards", () => {
 });
 
 describe("dom-bus-mo-isolation", () => {
-  // 模块域单测：dom-bus 静默 discardMutations / 根属性 MO 隔离 / omni 悬停局部化 / host-i18n 静态外壳白名单与阻塞容器剪枝 / thought-client IO 增量追踪
+  // 模块域单测：dom-bus 静默 discardMutations / 根属性 MO 隔离 / omni 悬停局部化 / thought-client IO 增量追踪
 
   const require = createRequire(import.meta.url);
   const ROOT = path.resolve(import.meta.dirname, '..');
   const domBusMod = require(path.join(ROOT, 'src', 'runtime', 'dom-bus.js'));
-  const hostI18nMod = require(path.join(ROOT, 'vendor', 'host-i18n', 'host-i18n-runtime.js'));
   const omniMod = require(path.join(ROOT, 'vendor', 'omni-viewer', 'omni-client.js'));
 
   async function waitFor(predicate, timeoutMs = 2000, stepMs = 15) {
@@ -5842,66 +5750,6 @@ describe("dom-bus-mo-isolation", () => {
     assert.equal(html.hasAttribute('data-ag-omni-hover-token'), false);
   });
 
-  test('host-i18n: v2.38 static-shell runtime translates whitelisted chrome, blocks chat/prose/code/overlays, attaches 0 hover listeners, and restores cleanly', () => {
-    const { doc, win, docListeners } = createEnv();
-    const bus = domBusMod.createInstance(doc, win);
-    win.__agDomBus = bus;
-    win.__agPrismDomBus = bus;
-
-    const nav = doc.createElement('div', { 'data-testid': 'sidebar-navigation-items' });
-    const navSpan = doc.createElement('span');
-    navSpan.appendChild(doc.createTextNode('Settings'));
-    nav.appendChild(navSpan);
-
-    const conv = doc.createElement('div', { 'data-testid': 'conversation-view' });
-    const prose = doc.createElement('div', { class: 'prose' });
-    const proseSpan = doc.createElement('span');
-    proseSpan.appendChild(doc.createTextNode('Settings'));
-    prose.appendChild(proseSpan);
-    const pre = doc.createElement('pre');
-    pre.appendChild(doc.createTextNode('Settings'));
-    const tooltip = doc.createElement('div', { role: 'tooltip' });
-    tooltip.appendChild(doc.createTextNode('Settings'));
-    conv.appendChild(prose);
-    conv.appendChild(pre);
-    doc.body.appendChild(nav);
-    doc.body.appendChild(conv);
-    doc.body.appendChild(tooltip);
-
-    const inst = hostI18nMod.mountHostI18n({
-      root: win,
-      doc,
-      dict: { Settings: '设置' },
-      mode: 'on',
-    });
-
-    // 1) Whitelisted static shell translates; blocked regions (conversation/prose/pre/tooltip) remain untouched
-    assert.equal(navSpan.textContent, '设置', 'Whitelisted sidebar navigation text must translate');
-    assert.equal(proseSpan.textContent, 'Settings', 'Chat prose inside conversation-view must stay blocked');
-    assert.equal(pre.textContent, 'Settings', 'Code pre block must stay blocked');
-    assert.equal(tooltip.textContent, 'Settings', 'Floating tooltip overlay must stay blocked');
-    assert.equal(hostI18nMod.isBlockedContainer(prose), true);
-    assert.equal(hostI18nMod.isBlockedContainer(pre), true);
-    assert.equal(hostI18nMod.isBlockedContainer(tooltip), true);
-    assert.equal(hostI18nMod.isStaticShellAllowed(navSpan), true);
-    assert.equal(hostI18nMod.isStaticShellAllowed(proseSpan), false);
-
-    // 2) Zero pointerenter/click/contextmenu listeners attached (v2.38 conservative runtime)
-    const interactiveListeners = docListeners.filter(
-      (l) => l.active && (l.type === 'pointerenter' || l.type === 'click' || l.type === 'contextmenu')
-    );
-    assert.equal(interactiveListeners.length, 0, 'v2.38 host-i18n must attach 0 pointerenter/click/contextmenu listeners');
-
-    // 3) Static contract check & reversible destroy()
-    const hiSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'host-i18n-runtime.js'), 'utf8');
-    assert.ok(hiSrc.includes('STATIC_SHELL_SELECTORS') && hiSrc.includes('BLOCKED_SELECTORS'));
-    assert.equal(hiSrc.includes("addEventListener('pointerenter'"), false);
-
-    inst.destroy();
-    assert.equal(navSpan.textContent, 'Settings', 'destroy() must restore original text via WeakMap');
-    bus.dispose(doc, win);
-  });
-
   test('thought-client: scroll with dom-bus/IntersectionObserver performs 0 getBoundingClientRect & 0 full scans; IO reveal incrementally hydrates', async () => {
     const { doc, win, ios } = createEnv();
     const bus = domBusMod.createInstance(doc, win);
@@ -5982,6 +5830,8 @@ describe("dom-bus-mo-isolation", () => {
       const settled = await waitFor(
         () =>
           cacheWarmCalled &&
+          // A time-sliced warmup can still be finishing after the bus task returns.
+          api.getFsmState().scanPhase === null &&
           bus.getDebugState().pendingTasks === 0 &&
           latest.panel.getAttribute('data-op-zh-ready') === '1',
         2000,
@@ -6024,7 +5874,7 @@ describe("dom-bus-mo-isolation", () => {
     assert.equal(ios.filter((x) => x.connected).length, 0, 'destroy() must disconnect all IntersectionObservers');
   });
 
-  test('dom-bus & ui-runtime: runGuardedMut replays pre-existing host [role="dialog"] mutations to ui-runtime & host-i18n while dropping fn() mutations with 0 drainMutations, and dialog click heals settings mount', async () => {
+  test('dom-bus & ui-runtime: runGuardedMut replays pre-existing host [role="dialog"] mutations to ui-runtime & secondary while dropping fn() mutations with 0 drainMutations, and dialog click heals settings mount', async () => {
     const cdp = require(path.join(ROOT, 'cdp.js'));
     const uiSrc = fs.readFileSync(path.join(ROOT, 'src/frontend/ui-runtime.js'), 'utf8');
     const { html, body, doc, win, mos } = createEnv();
@@ -6032,13 +5882,13 @@ describe("dom-bus-mo-isolation", () => {
     // Part A: dom-bus.replayRecords routes records to subtree subscribers without waking root-attr channel
     const unitBus = domBusMod.createInstance(doc, win);
     const uiSeen = [];
-    const i18nSeen = [];
+    const secondarySeen = [];
     const rootAttrSeen = [];
     const u1 = unitBus.subscribe('ui-runtime-root', (rs) => uiSeen.push(...rs), {
       priority: 'high',
       observeOptions: { childList: true, subtree: true, attributes: true },
     });
-    const u2 = unitBus.subscribe('host-i18n', (rs) => i18nSeen.push(...rs), {
+    const u2 = unitBus.subscribe('secondary', (rs) => secondarySeen.push(...rs), {
       priority: 'high',
       observeOptions: { childList: true, subtree: true },
     });
@@ -6054,10 +5904,10 @@ describe("dom-bus-mo-isolation", () => {
     const taken = unitBus.discardMutations();
     assert.equal(taken.length, 1);
     assert.equal(uiSeen.length, 0, 'discardMutations() remains silent before replayRecords()');
-    assert.equal(i18nSeen.length, 0);
+    assert.equal(secondarySeen.length, 0);
     unitBus.replayRecords(taken);
     assert.deepEqual(uiSeen, [sampleRec], 'replayRecords() must deliver pre-existing host records to ui-runtime subscriber');
-    assert.deepEqual(i18nSeen, [sampleRec], 'replayRecords() must deliver pre-existing host records to host-i18n subscriber');
+    assert.deepEqual(secondarySeen, [sampleRec], 'replayRecords() must deliver pre-existing host records to secondary subscriber');
     assert.equal(rootAttrSeen.length, 0, 'replayRecords() must NOT broadcast subtree records to root-attr channel');
     unitBus.replayRecords([]);
     unitBus.replayRecords(null);
@@ -6081,8 +5931,8 @@ describe("dom-bus-mo-isolation", () => {
     bus.drainMutations = (...args) => { drainCalls += 1; return origDrain(...args); };
     bus.replayRecords = (...args) => { replayCalls += 1; return origReplay(...args); };
 
-    const hostI18nHits = [];
-    const unsubHostI18n = bus.subscribe('host-i18n', (rs) => hostI18nHits.push(...rs), {
+    const secondaryHits = [];
+    const unsubSecondary = bus.subscribe('secondary', (rs) => secondaryHits.push(...rs), {
       priority: 'high',
       observeOptions: { childList: true, subtree: true },
     });
@@ -6146,7 +5996,7 @@ describe("dom-bus-mo-isolation", () => {
 
       // Reset counters after boot sync
       settingsMountCalls = 0;
-      hostI18nHits.length = 0;
+      secondaryHits.length = 0;
       drainCalls = 0;
       replayCalls = 0;
 
@@ -6163,7 +6013,7 @@ describe("dom-bus-mo-isolation", () => {
       flushRafs();
       assert.equal(replayCalls, 0, 'Empty pre-queue must schedule 0 replayRecords calls (zero microtask overhead)');
       assert.equal(drainCalls, 0, 'drainMutations must NEVER be called');
-      assert.equal(hostI18nHits.length, 0, 'Own caret attribute mutation must be silently discarded');
+      assert.equal(secondaryHits.length, 0, 'Own caret attribute mutation must be silently discarded');
       assert.equal(settingsMountCalls, 0);
 
       // 2) Live P0 regression scenario: host inserts [role="dialog"] BEFORE focusin -> smoothCaret -> runGuardedMut(fn)
@@ -6189,9 +6039,9 @@ describe("dom-bus-mo-isolation", () => {
 
       assert.equal(drainCalls, 0, 'drainMutations call count must stay strictly 0');
       assert.equal(replayCalls, 1, 'Pre-existing host mutation queue must be replayed once via domBus.replayRecords');
-      assert.equal(hostI18nHits.length, 1, 'host-i18n must receive ONLY the preserved host [role="dialog"] insert');
-      assert.equal(hostI18nHits[0], hostDlgMut, 'Replayed record for host-i18n must be the host dialog insertion');
-      assert.ok(!hostI18nHits.includes(ownCaretHideMut), 'fn() own mutation must stay discarded and never leak to subscribers');
+      assert.equal(secondaryHits.length, 1, 'secondary must receive ONLY the preserved host [role="dialog"] insert');
+      assert.equal(secondaryHits[0], hostDlgMut, 'Replayed record for secondary must be the host dialog insertion');
+      assert.ok(!secondaryHits.includes(ownCaretHideMut), 'fn() own mutation must stay discarded and never leak to subscribers');
       assert.ok(settingsMountCalls >= 1, 'ui-runtime must automatically mount settings section via replayed [role="dialog"] mutation without manual sync()');
 
       // 3) Secondary healing: clicking a settings dialog button or [role="tab"] when #ag-cs-settings-sec is absent heals dirtyFlags.g
@@ -6222,7 +6072,7 @@ describe("dom-bus-mo-isolation", () => {
       assert.equal(settingsMountCalls, 0, 'Once #ag-cs-settings-sec exists, dialog clicks must incur 0 redundant settings syncs');
       assert.equal(drainCalls, 0, 'drainMutations must remain 0 throughout');
     } finally {
-      unsubHostI18n();
+      unsubSecondary();
       sb.__agPrism?.destroy?.();
       bus.dispose(env2.doc, env2.win);
     }

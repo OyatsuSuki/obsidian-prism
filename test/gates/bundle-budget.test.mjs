@@ -78,7 +78,7 @@ test('Law 4: Channel 1 (auto + 4 locales) < 390,000 B, telemetry-bar.js < 31,000
 });
 
 test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within per-channel budgets', () => {
-  assert.equal(cdp.CHANNEL_REGISTRY.length, 12, 'CHANNEL_REGISTRY must cover all 12 delayed/on-demand channels');
+  assert.equal(cdp.CHANNEL_REGISTRY.length, 11, 'CHANNEL_REGISTRY must cover all 11 delayed/on-demand channels');
   const seenIds = new Set();
   for (const ch of cdp.CHANNEL_REGISTRY) {
     assert.equal(typeof ch.id, 'string');
@@ -96,7 +96,6 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
   const allEnabledCfg = {
     ...cdp.DEFAULT_CONFIG,
     omniModule: 'on',
-    hostLocalization: 'on',
     thoughtTranslate: 'ai',
     mascot: 'crab',
     homeLayout: 'studio',

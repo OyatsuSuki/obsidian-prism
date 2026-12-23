@@ -108,7 +108,6 @@ test('Law 9b: Zero forbidden third-party game terms across all user-facing docs,
       rel.startsWith('docs/') ||
       rel.startsWith('.github/') ||
       rel.startsWith('installer/') ||
-      (rel.startsWith('vendor/host-i18n/') && rel.endsWith('.json')) ||
       (rel.startsWith('workbench/') && rel.endsWith('.html'))
     ) {
       userFacingTargets.add(rel);

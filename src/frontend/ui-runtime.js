@@ -2,7 +2,7 @@
 if (typeof module === 'object' && module.exports) module.exports = factory;
 else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-const VERSION = '1.3.0-oyatsu.1';
+const VERSION = '1.3.0-oyatsu.2';
 const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, isA = Array.isArray, M = Math, mx = M.max, mn = M.min, rd = M.round, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
 const cT = (t) => { if (t) CT(t); return 0; }, dNow = () => Date.now(), pNow = () => performance.now();
 const rAF = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0), cAF = (id) => { if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); return 0; };
@@ -46,12 +46,12 @@ const LITE_MORE_FMT = { 'zh-CN': '再显示 {0} 个', ja: 'さらに {0} 件表�
 const ensureLiteLocalesShim = (slicePayload) => {
 mergeRuntimeUiSlice(slicePayload);
 const cur = getLocalesMod();
-if (cur && (cur.__isFullLocales || cur.UI_TABLE || cur.__isLiteShim)) return;
+if (cur && (cur.__isFullLocales || cur.UI_TABLE)) return;
 const shim = {
 __isLiteShim: true,
 getUiStrings(lang) {
 const l = typeof lang === 'string' && lang ? lang : runtimeSliceStore.active || 'en';
-const out = { ...(sliceByLang[l] || sliceByLang.en || sliceByLang[runtimeSliceStore.active] || {}) };
+const out = { ...(sliceByLang[l] || sliceByLang.en || sliceByLang[runtimeSliceStore.active]), ...getHomeStudioMod()?.uiByLang?.[l] };
 if (out.optThoughtImmersive && !out.optViewImmersive) out.optViewImmersive = out.optThoughtImmersive;
 if (out.optThoughtBilingual && !out.optViewBilingual) out.optViewBilingual = out.optThoughtBilingual;
 out.swarmSplitSub = (m, s) => (LITE_SWARM_FMT[l] || 'Main {0}% · Swarm {1}%').replace('{0}', m).replace('{1}', s);
@@ -91,13 +91,20 @@ const normConvRipple = (v) => (v === true || v === 'true' || v === 'on' ? 'mediu
 
 const normPerfMode = (v) => (v === 'eco' || v === 'performance' ? 'performance' : v === 'quality' ? 'quality' : 'balanced');
 
+const normalizeLang = i18nCore?.normalizeLanguage || ((v, fallback) => {
+const low = lcw(v).trim().replace(/_/g, '-');
+if (low === 'jp') return 'ja';
+return /^(?:zh|yue|cantonese)/.test(low) ? 'zh-CN' : low.match(/^(en|ja|de)(?:-|$)/)?.[1] || fallback;
+});
+const concreteLang = (v) => typeof v === 'string' && v.trim() && lcw(v.trim()) !== 'auto' ? normalizeLang(v, 'en') : '';
+
 const normalizeConfigShape = (rawCfg) => {
 const out = { ...(rawCfg || {}) };
 if (out.palette === 'claude') out.palette = 'warm';
 out.performanceMode = normPerfMode(out.performanceMode);
 out.homeLayout = out.homeMode = pickOf(out.homeLayout ?? out.homeMode, 'classic|off', 'studio');
 out.ambientIntensity = String(out.ambientIntensity ?? '100');
-for (const [k, s, d] of [['palette','host|obsidian|warm','obsidian'],['motionLevel','off|subtle|standard|ultra','ultra'],['targetFps','60|120|180|native','180'],['telemetryModule','on|off','auto'],['effortSliderModule','on|off','auto'],['hostLocalization','on|off','auto'],['thoughtTranslate','machine|ai','off'],['accentTone','follow|cobalt|iris|amber|mono','follow'],['cornerStyle','sharp|balanced|soft','balanced'],['chatFont','default|system-sans|noto-sans|inter|harmony|custom','default'],['codeFont','default|jetbrains|cascadia|sfmono|custom','default'],['ambientIntensity','0|35|70|100','100'],['darkAura','subtle|balanced|vivid','balanced'],['convAura','breathe|static|off','breathe']]) out[k] = pickOf(out[k], s, d);
+for (const [k, s, d] of [['palette','host|obsidian|warm','obsidian'],['motionLevel','off|subtle|standard|ultra','ultra'],['targetFps','60|120|180|native','180'],['telemetryModule','on|off','auto'],['effortSliderModule','on|off','auto'],['thoughtTranslate','machine|ai','off'],['accentTone','follow|cobalt|iris|amber|mono','follow'],['cornerStyle','sharp|balanced|soft','balanced'],['chatFont','default|system-sans|noto-sans|inter|harmony|custom','default'],['codeFont','default|jetbrains|cascadia|sfmono|custom','default'],['ambientIntensity','0|35|70|100','100'],['darkAura','subtle|balanced|vivid','balanced'],['convAura','breathe|static|off','breathe']]) out[k] = pickOf(out[k], s, d);
 for (const [bKey, sKey] of BOOL_ALIAS_PAIRS) { const v = out[bKey] ?? out[sKey], on = v === undefined ? true : v !== false && v !== 'off'; out[bKey] = on; out[sKey] = on ? 'on' : 'off'; }
 if (out.homeGlow === undefined && out.homeRipple === false) out.homeGlow = false;
 out.placeholderStyle = out.promptStyle = (out.placeholderStyle ?? out.promptStyle) === 'host' ? 'host' : 'studio';
@@ -109,9 +116,8 @@ for (const k of BT_KEYS) out[k] = out[k] === undefined ? true : out[k] !== false
 for (const k of ['telemetryMetrics', 'chatFontCustom', 'codeFontCustom']) out[k] = typeof out[k] === 'string' ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
 for (const k of ['omniModule', 'effortMemory']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
 for (const [k, a, b] of [['lightPreset','alabaster','crystal'],['darkAuraStyle','neon','prism'],['thoughtTrigger','expand','preload'],['scrollBottomMotion','instant','smooth'],['thoughtView','bilingual','immersive'],['linkTarget','external','builtin'],['updateChannel','beta','stable'],['telemetryPopoverStyle','native','classic']]) out[k] = out[k] === a ? a : b;
-const mig = (v) => { if (typeof v !== 'string') return ''; const low = v.trim().toLowerCase().replace(/_/g, '-'); if (!low) return ''; return /^(?:zh|yue)/.test(low) || incS(low, 'cantonese') ? 'zh-CN' : /^(?:ja|jp)/.test(low) ? 'ja' : /^de(?:$|-)/.test(low) ? 'de' : low === 'auto' ? 'auto' : 'en'; };
-const rawLang = (out.language && out.language !== 'auto' ? mig(out.language) : '') || (out.lang && out.lang !== 'auto' ? mig(out.lang) : '');
-if (rawLang) out.language = out.lang = rawLang;
+const lang = concreteLang(out.language) || concreteLang(out.lang);
+if (lang) out.language = out.lang = lang;
 return out;
 };
 
@@ -247,16 +253,20 @@ scheduleSync();
 const saveSetting = (key, value) => persistAndApplyConfigPatch({ [key]: value }, key);
 const saveSettingsBatch = (patchObj) => { if (patchObj && typeof patchObj === 'object') persistAndApplyConfigPatch(patchObj, null); };
 
-const pickConcreteLang = (v) => (typeof v === 'string' && v.trim() && v.trim().toLowerCase() !== 'auto' ? v.trim() : '');
-
+// English is the shell default until the host switches languages.
+let seenNonEnNativeLang = false;
+const readNativeRootLang = () => {
+const r = de(), lang = r && !ha(r, 'data-ag-prism-lang-owned') ? normalizeLang(ga(r, 'lang'), '') : '';
+if (lang && lang !== 'en') seenNonEnNativeLang = true;
+return lang;
+};
+readNativeRootLang();
 const getLang = () => {
-let raw = '';
-for (const v of [cfg.language, cfg.lang, currentBaseConfig?.language, currentBaseConfig?.lang]) { raw = pickConcreteLang(v); if (raw) break; }
-if (!raw) raw = (typeof navigator !== 'undefined' && (navigator.language || navigator.languages?.[0])) || 'en';
-if (isFn(i18nCore?.normalizeLanguage)) return i18nCore.normalizeLanguage(raw, 'en');
-const low = lcw(raw).trim().replace(/_/g, '-');
-if (/^(?:zh|yue|cantonese)/.test(low)) return 'zh-CN';
-return low.match(/^(en|ja|de)(?:-|$)/)?.[1] || 'en';
+const fixed = concreteLang(cfg.language) || concreteLang(currentBaseConfig.language) || concreteLang(currentBaseConfig.lang);
+if (fixed) return fixed;
+const lang = readNativeRootLang();
+if (lang && seenNonEnNativeLang) return lang;
+return normalizeLang(typeof navigator !== 'undefined' && (navigator.language || navigator.languages?.[0]), 'en');
 };
 
 const uiText = (lang = getLang()) => getLocalesMod()?.getUiStrings?.(lang) || {};
@@ -735,16 +745,15 @@ safe(() => { const r = motionEngine.springLinear({ stiffness: 420, damping: 32, 
 };
 function syncAbsorbedModules(force = false) {
 const tel = getTel(), eff = W.__agPrismEffortSlider, cp = getCrystalPrismCore(), th = getTh(), thUi = W.__agPrismThoughtSettingsUi;
-const omni = W.__agPrismOmni, meta = W.__agPrismOmniServerMeta || null, hiInst = W.__agPrismHostI18n;
-const motionLv = getMotionLevel(), hiMode = aoMode('hostLocalization'), curLang = getLang();
-const key = [VERSION, curLang, motionLv, getTelemetryMode(), cfg.telemetryMetrics, cfg.telemetryPopoverStyle, aoMode('effortSliderModule'), onOffMode('effortMemory'), hiMode, getThoughtTranslateMode(), cfg.thoughtTrigger, getThoughtView(), onOffMode('omniModule'), getLinkTarget(), meta?.baseUrl || '', +!!tel, +!!eff, +!!cp, +!!hiInst, +!!th, +!!thUi, +!!omni].join('|');
+const omni = W.__agPrismOmni, meta = W.__agPrismOmniServerMeta || null;
+const motionLv = getMotionLevel(), curLang = getLang();
+const key = [VERSION, curLang, motionLv, getTelemetryMode(), cfg.telemetryMetrics, cfg.telemetryPopoverStyle, aoMode('effortSliderModule'), onOffMode('effortMemory'), getThoughtTranslateMode(), cfg.thoughtTrigger, getThoughtView(), onOffMode('omniModule'), getLinkTarget(), meta?.baseUrl || '', +!!tel, +!!eff, +!!cp, +!!th, +!!thUi, +!!omni].join('|');
 if (!force && key === lastAbsorbedSyncKey) return;
 const crystalArrived = Boolean(cp && cp !== lastCrystalPrismCore);
 lastCrystalPrismCore = cp || null;
 lastAbsorbedSyncKey = key;
 safe(() => tel?.sync?.(cfg)); safe(() => eff?.sync?.(cfg));
 if (crystalArrived) syncMP(latestPrimaryModelInfo);
-safe(() => { if (hiMode === 'auto' && curLang !== 'zh-CN') { hiInst?.destroy?.(); ra(de(), 'data-ag-prism-host-i18n'); } else if (isFn(hiInst?.setMode)) hiInst.setMode(hiMode === 'on' ? 'on' : hiMode === 'off' ? 'off' : 'auto'); });
 safe(() => th?.sync?.(cfg)); safe(() => (onOffMode('omniModule') === 'off' ? omni?.destroy?.() : omni?.sync?.(cfg, meta)));
 safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 }
@@ -2129,12 +2138,13 @@ runGuardedMut(() => { syncComposers({ cp, cl: clList }, false); });
 markRim();
 }).catch(() => {});
 };
-const ROOT_ATTR_FILTER = 'class|dir|hidden|aria-expanded|data-state|data-ag-queued-act|data-selected|data-cascade-id|data-ag-prism|data-ag-cs-theme|data-ag-cs-corners|data-ag-prism-host-i18n|data-ag-prism-mode|data-ag-pp-open|data-ag-prism-wallpaper|data-has-browser-hole|data-has-drawer-browser-hole'.split('|');
+const ROOT_ATTR_FILTER = 'class|dir|hidden|aria-expanded|data-state|data-ag-queued-act|data-selected|data-cascade-id|data-ag-prism|data-ag-cs-theme|data-ag-cs-corners|lang|data-ag-prism-lang-owned|data-ag-prism-mode|data-ag-pp-open|data-ag-prism-wallpaper|data-has-browser-hole|data-has-drawer-browser-hole'.split('|');
 const isHoleA = (an) => an?.charCodeAt(0) === 100 && /^data-has-(?:drawer-)?browser-hole$/.test(an);
 const onRootMutations = (mutations) => {
 try {
 if (destroyed || internalDomMutating || streamChoreoCtl.isStreamMutating() || !mutations || mutations.length === 0) return;
 if (D.hidden) {
+if (!seenNonEnNativeLang && mutations.some(m => m.type === 'attributes' && m.attributeName === 'lang' && m.target === de())) readNativeRootLang();
 for (let i = 0; i < mutations.length; i++) {
 const m = mutations[i];
 if (!isThoughtMutationRecord(m) && !isOwnPluginMutation(m)) { pendingHiddenFullSync = true; break; }
@@ -2145,7 +2155,13 @@ let anyRelevant = false, urgentTk = false, convMount = false, caretDirty = false
 for (let i = 0; i < mutations.length; i++) {
 const { type: mt, attributeName: an, target: tgt, addedNodes: aN, removedNodes: rN } = mutations[i];
 if (mt === 'attributes') {
-if (an === 'data-ag-prism-host-i18n') { dirtyFlags.g = anyRelevant = true; continue; }
+if (an === 'lang' || an === 'data-ag-prism-lang-owned') {
+if (tgt === de()) {
+if (!seenNonEnNativeLang) readNativeRootLang();
+if (getLang() !== lastAppliedLang) dirtyFlags.g = dirtyFlags.c = dirtyFlags.r = anyRelevant = true;
+}
+continue;
+}
 if (an === 'dir') { if (!alertCssHasRtl && savedAlertCss && isRtlEl(tgt)) { dirtyTurboRoots.add(tgt); anyRelevant = true; } continue; }
 if (tgt === D.body || tgt === de()) {
 if (an === 'data-ag-pp-open') { runGuardedMut(() => syncBlurCss(tgt)); prismRimCtl.markDirty(); dirtyFlags.c = anyRelevant = true; continue; }
@@ -2388,7 +2404,7 @@ titleBarOverlay: wMod('__agPrismTitleBarOverlay')?.getLastOverlay?.() || null, m
 suppressEntryMotion(ms) { streamChoreoCtl.suppressEntryMotion?.(ms); },
 destroy() {
 teardownCore();
-for (const k of 'Telemetry,EffortSlider,Thought,Omni,HostI18n,Wallpaper,Suggester'.split(',')) safe(() => wMod('__agPrism' + k)?.destroy?.());
+for (const k of 'Telemetry,EffortSlider,Thought,Omni,Wallpaper,Suggester'.split(',')) safe(() => wMod('__agPrism' + k)?.destroy?.());
 safe(() => W.__agPrismInlineDiff?.unbindHooks?.());
 const sc = streamChoreoCtl;
 for (const [o, k] of [[sc, 'cancelDeferredHydration'], [0, disposeActiveHomeStudio], [sc, 'flushAllStreamArtifacts'], [0, restoreAllHostAnimatedIcons], [smoothCaretCtl, 'teardown'], [prismRimCtl, 'teardown'], [rippleCtl, 'unmount'], [convAuraCtl, 'unmount'], [sc, 'clearWorkedForAutoUnfoldAttrs'], [0, unmountCrab], [0, restoreHostTurbo]]) safe(() => (o ? o[k]() : k()));

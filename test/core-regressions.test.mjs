@@ -44,8 +44,6 @@ const enhancerMod = require(path.join(ROOT, 'src', 'frontend', 'host-workbench-e
 const domBusMod = require(path.join(ROOT, 'src', 'runtime', 'dom-bus.js'));
 const sliderCoexist = require(path.join(ROOT, 'vendor', 'effort-slider', 'slider-coexist.js'));
 const upstreamSlider = require(path.join(ROOT, 'vendor', 'effort-slider', 'upstream-client.js'));
-const hostI18n = require(path.join(ROOT, 'vendor', 'host-i18n', 'host-i18n-runtime.js'));
-const hostDict = require(path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json'));
 
 const SUPPORTED_4 = ['zh-CN', 'en', 'ja', 'de'];
 
@@ -475,9 +473,9 @@ function make2DMockCanvas(width, height) {
 }
 
 // ============================================================================
-// 1. CSS 300Hz Redlines, Select Dark Contrast, Split-View & 12-Channel Budgets
+// 1. CSS 300Hz Redlines, Select Dark Contrast, Split-View & 11-Channel Budgets
 // ============================================================================
-test('CSS 300Hz redlines: frosted-glass overlays, 0 steps(), decoupled blur-p, bleed guards, split-view & 12-channel budgets across 4 locales', () => {
+test('CSS 300Hz redlines: frosted-glass overlays, 0 steps(), decoupled blur-p, bleed guards, split-view & 11-channel budgets across 4 locales', () => {
   const cssPath = path.join(ROOT, 'src', 'frontend', 'style.css');
   const rawBuf = fs.readFileSync(cssPath);
   const rawCss = rawBuf.toString('utf8');
@@ -542,7 +540,7 @@ test('CSS 300Hz redlines: frosted-glass overlays, 0 steps(), decoupled blur-p, b
   assert.ok(rawCss.includes('[data-testid="tiling-splitter"]'), 'style.css must style tiling-splitter');
   assert.ok(rawCss.includes('[data-testid="aux-pane-split"][data-ag-cs-aux-dual="1"]') && rawCss.includes(':not([data-split-overlaid="true"])'));
 
-  // Tight size & 12-channel budgets across all 5 language modes (auto + 4 locales)
+  // Tight size & 11-channel budgets across all 5 language modes (auto + 4 locales)
   assert.ok(rawBuf.length <= 208800, `style.css raw size ${rawBuf.length} B exceeds 208,800 B`);
   assert.ok(cssLines.length <= 860, `style.css line count ${cssLines.length} exceeds 860`);
   const buckets = splitCssIntoBuckets(flatCss);
@@ -555,10 +553,10 @@ test('CSS 300Hz redlines: frosted-glass overlays, 0 steps(), decoupled blur-p, b
   }
 
   const report = cdp.getChannelBudgetReport(
-    { ...cdp.DEFAULT_CONFIG, omniModule: 'on', hostLocalization: 'on', thoughtTranslate: 'ai' },
+    { ...cdp.DEFAULT_CONFIG, omniModule: 'on', thoughtTranslate: 'ai' },
     { noDiskCache: true }
   );
-  assert.equal(report.channels.length, 12, 'Channel registry must expose exactly 12 channels');
+  assert.equal(report.channels.length, 11, 'Channel registry must expose exactly 11 channels');
   assert.equal(report.ok, true, `Over-budget channels: ${report.overBudgetChannels.join(', ')}`);
 });
 
@@ -1253,63 +1251,10 @@ test('v2.35.1 sidecar theme sync: host-workbench-enhancer pushes theme on sync({
 });
 
 // ============================================================================
-// 9. Host-i18n Monaco/Diff Skip (Issue #112) & Inline-Diff .gemini Security
+// 9. Inline-Diff .gemini Security
 // ============================================================================
-test('Issue #112 host-i18n skips Monaco/Diff/Code viewers 100%, and inline-diff allows .gemini code/docs while blocking sensitive secrets', async () => {
-  // 1) host-i18n (ADR-007 conservative static-shell): blocks Monaco/Diff/Overlays/Chat while translating whitelisted static shell nav
-  const env = createRichDom();
-  const codeWords = ['System', 'Edit', 'Delete', 'View', 'Run'];
-  const protectedContainers = [
-    ...['monaco-diff-editor', 'monaco-editor', 'agy-overlay', 'ag-cs-inline-diff-box', 'prose', 'markdown-body'].map(
-      (className) => env.doc.createElement('div', { className })
-    ),
-    ...['conversation-view', 'agent-input-box', 'model-selector-panel'].map(
-      (tid) => env.doc.createElement('div', { attrs: { 'data-testid': tid } })
-    ),
-  ];
-  const protectedSpans = [];
-  for (const box of protectedContainers) {
-    for (const w of codeWords) {
-      const sp = env.doc.createElement('span', { text: w });
-      box.appendChild(sp);
-      protectedSpans.push({ sp, orig: w });
-    }
-    env.body.appendChild(box);
-  }
-  const nav = env.doc.createElement('nav', { attrs: { 'data-testid': 'sidebar-navigation-items' } });
-  const navBtns = codeWords.map((w) => {
-    const b = env.doc.createElement('button', { text: w });
-    nav.appendChild(b);
-    return { b, orig: w };
-  });
-  env.body.appendChild(nav);
-
-  const inst = hostI18n.mountHostI18n({
-    root: env.win,
-    doc: env.doc,
-    mode: 'on',
-    dict: hostDict.exact,
-    rafFn: (fn) => { fn(16); return 1; },
-    cancelRafFn() {},
-    setTimeoutFn: (fn) => { fn(); return 1; },
-    clearTimeoutFn() {},
-  });
-  try {
-    inst.scan();
-    for (const { sp, orig } of protectedSpans) {
-      assert.equal(hostI18n.isBlockedContainer(sp), true);
-      assert.equal(sp.textContent, orig);
-    }
-    for (const { b, orig } of navBtns) {
-      assert.equal(hostI18n.isBlockedContainer(b), false);
-      assert.equal(hostI18n.isStaticShellAllowed(b), true);
-      assert.equal(b.textContent, hostDict.exact[orig]);
-    }
-  } finally {
-    inst.destroy();
-  }
-
-  // 2) inline-diff filter: allows .gemini code/doc subtrees, blocks credentials/config/db/transcript/worktree .git
+test('Issue #112 inline-diff allows .gemini code/docs while blocking sensitive secrets', async () => {
+  // inline-diff filter: allows .gemini code/doc subtrees, blocks credentials/config/db/transcript/worktree .git
   for (const p of [
     '/home/alice/.gemini/config/skills/demo/SKILL.md',
     '/home/alice/.gemini/config/rules/AGENTS.md',
