@@ -68,6 +68,8 @@ export class TelemetrySubsystem {
     this._usageCacheFile = resolveUsageCachePath(usageCachePath);
     this._usageDiskCache = null;
     this._usageCacheDirty = false;
+    this._usageReadRetryAt = 0;
+    this._usageCacheFailures = 0;
     this._usageCacheTimer = null;
     this._usageCacheFlushPromise = null;
     this._usageCacheFlushEpoch = 0;

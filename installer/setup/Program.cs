@@ -1407,7 +1407,7 @@ namespace AgyClaudeStyle.Installer
                     ),
                     RegistryValueKind.String
                 );
-                key.SetValue("DisplayVersion", version ?? "1.2.0-oyatsu.10", RegistryValueKind.String);
+                key.SetValue("DisplayVersion", version ?? "1.3.0-oyatsu.1", RegistryValueKind.String);
                 key.SetValue("Publisher", "Obsidian Prism Contributors", RegistryValueKind.String);
                 key.SetValue("InstallLocation", installDir, RegistryValueKind.String);
                 key.SetValue("DisplayIcon", exePath + ",0", RegistryValueKind.String);
@@ -2401,14 +2401,30 @@ namespace AgyClaudeStyle.Installer
 
         private static readonly System.Text.RegularExpressions.Regex SensitiveUrlQueryRegex =
             new System.Text.RegularExpressions.Regex(
-                @"([?&](?:token|auth|signature|key|secret)=)[^&\s#""']+",
+                @"([?&](?:token|auth|signature|key|secret|csrf|_workstationAccessToken|_cloudshellAccessToken)=)[^&\s#""']+",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled
+            );
+
+        private static readonly System.Text.RegularExpressions.Regex SensitiveUrlFragmentRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"#([^\s""'<>]+)",
+                System.Text.RegularExpressions.RegexOptions.Compiled
+            );
+
+        private static readonly System.Text.RegularExpressions.Regex BootstrapFragmentParamRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"(^|&)t=[^&]+",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled
             );
 
         private static string RedactSensitiveUrl(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "";
-            return SensitiveUrlQueryRegex.Replace(raw, "$1<REDACTED>");
+            string redacted = SensitiveUrlFragmentRegex.Replace(
+                raw,
+                m => "#" + BootstrapFragmentParamRegex.Replace(m.Groups[1].Value, "$1t=<REDACTED>")
+            );
+            return SensitiveUrlQueryRegex.Replace(redacted, "$1<REDACTED>");
         }
 
         public static OperationResult RunUninstall(InstallerOptions opts, Action<int, string> progress)

@@ -144,7 +144,7 @@ export function parseSha256Sums(text) {
 
 import { getHeaderValue, readResponseBufferWithLimit } from './response-limit.mjs';
 
-function readPackageVersion(fallback = '1.2.0-oyatsu.10') {
+function readPackageVersion(fallback = '1.3.0-oyatsu.1') {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();

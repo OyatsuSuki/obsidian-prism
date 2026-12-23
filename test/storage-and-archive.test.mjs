@@ -2133,3 +2133,78 @@ test('#453 fast loop caches only completed clear probes and still checks locks',
   assert.equal(run('').running, true);
   assert.equal(calls, completed + 1);
 });
+
+test('EXDEV checks the live host before publishing and rolls back earlier companions', t => {
+  const dir = makeTempDir('restore-restart-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const archiveDir = path.join(dir, 'archives'), convDir = path.join(dir, 'conversations');
+  const batch = path.join(archiveDir, 'batch-20260402');
+  fs.mkdirSync(batch, { recursive: true });
+  const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', db = id + '.db', wal = db + '-wal';
+  fs.writeFileSync(path.join(batch, 'manifest.json'), JSON.stringify({ schema: 1, status: 'completed', items: [{ id, files: [db, wal] }] }));
+  for (const file of [db, wal]) fs.writeFileSync(path.join(batch, file), file);
+  const rename = fs.renameSync;
+  let restarted = false;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from === path.join(batch, wal)) {
+      restarted = true;
+      throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+    }
+    return rename(from, to);
+  });
+  const checkRunning = Object.assign(() => restarted, { __allowLoopThrottle: true });
+  const result = arch.restoreArchiveBatch({ archiveDir, convDir, checkRunning });
+  assert.equal(result.error, 'LANGUAGE_SERVER_STARTED_MID_RESTORE');
+  assert.deepEqual(fs.readdirSync(convDir), []);
+  for (const file of [db, wal]) assert.equal(fs.readFileSync(path.join(batch, file), 'utf8'), file);
+});
+
+test('macOS pressure banner suppression requires only OS warnings and at least 2560 MB free', async () => {
+  const { onlyHealthyHostOsWarn } = await import('../src/daemon/storage-guard-coordinator.mjs');
+  const health = { memoryPressureLevel: 2, osFreeMb: 2560, warnReasons: ['os-free-warn'] };
+  assert.equal(onlyHealthyHostOsWarn(health), true);
+  for (const change of [{ osFreeMb: 2559 }, { osFreeMb: null }, { memoryPressureLevel: 3 },
+    { warnReasons: [] }, { warnReasons: ['os-free-warn', 'ls-memory'] }]) {
+    assert.equal(onlyHealthyHostOsWarn({ ...health, ...change }), false);
+  }
+});
+
+test('Windows EXDEV restore probes again when the language server starts inside the 500ms cache window', async t => {
+  const dir = makeTempDir('restore-fast-loop-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const archiveDir = path.join(dir, 'archives'), convDir = path.join(dir, 'conversations');
+  const batch = path.join(archiveDir, 'batch-20260402');
+  fs.mkdirSync(batch, { recursive: true });
+  fs.mkdirSync(convDir);
+  const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', db = id + '.db', source = path.join(batch, db);
+  fs.writeFileSync(path.join(batch, 'manifest.json'), JSON.stringify({ schema: 1, status: 'completed', items: [{ id, files: [db] }] }));
+  fs.writeFileSync(source, 'original');
+  const rename = fs.renameSync, copy = fs.copyFileSync;
+  let now = Date.now(), restarted = false;
+  const probes = [];
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from === source) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+    return rename(from, to);
+  });
+  t.mock.method(fs, 'copyFileSync', (from, ...args) => {
+    copy(from, ...args);
+    if (from === source) { now += 100; restarted = true; }
+  });
+  const result = await arch.executeArchiveTaskSequence({
+    action: 'restore', archiveDir, convDir, settleMs: 0, recheckGapMs: 0, waitExitTimeoutMs: 500,
+  }, {
+    platform: 'win32', sleep: async ms => { now += ms; },
+    probeLockfileFn: () => ({ released: true, status: 'absent' }),
+    probeStorageBusyFn: () => ({ busy: false }), probeStorageBusySync: () => ({ busy: false }),
+    execAsync: async () => '"System","4","Services","0","240 K"',
+    execSync() {
+      probes.push(restarted);
+      return restarted ? '"language_server.exe","42","Console","1","8 K"' : 'INFO: No tasks are running.';
+    },
+  });
+  assert.deepEqual(probes, [false, true]);
+  assert.equal(result.error, 'LANGUAGE_SERVER_STARTED_MID_RESTORE');
+  assert.deepEqual(fs.readdirSync(convDir), []);
+  assert.equal(fs.readFileSync(source, 'utf8'), 'original');
+});

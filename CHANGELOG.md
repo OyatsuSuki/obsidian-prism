@@ -5,6 +5,23 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.1] - 2026-12-23
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.1`**：面向 **Antigravity `2.43.0`**（Electron `44.9.1` / Chrome `152`）深度精简与原生接口优化，同时精选同步上游 `RMvdesi/obsidian-prism` **`v1.1.1`（至 `19c1e03f`）** 全部高价值安全、网络、归档、Windows Junction 与遥测/模型路由修复，完整保留精简 12 通道架构、双样式遥测卡片及全部视觉外观功能。
+
+### Antigravity `2.43.0` 冗余清理与原生接口优化
+- **退役已由 `2.43.0` 原生覆盖的 `markdown-single-tilde-guard`**：经实机包体核验，Antigravity `2.43.0` 全部 3 条 `remark-gfm` 解析管线均已原生传入 `{ singleTilde: false }`。移除 `src/runtime/markdown-single-tilde-guard.js` 及其测试与 `globalThis['remark-gfm']` 拦截器，并在热升级/卸载链路中清理旧版残留 `__agPrismStGuard` 与访问器，同步将旧路径登记至 `DEFAULT_OBSOLETE_PATHS`（`Ch1[auto]` 净缩减至 `385,261 B`，保留 `4,739 B` 余量）。
+- **修正 `overviewPanelHost` 探针作用域与 `2.43.0` 失同步检测**：适配 `2.43.0` 在首页无活跃会话时省略 `overview-panel-host`（返回空 Fragment）的行为，将 `overviewPanelHost` 调整为 `conversation` 作用域并在首页延迟判定（`scripts/probe-host-compat.mjs --live --fail-on-fallback` 恢复 `OK`）；同时将 `src/runtime/overlay-scrollbar-clip.js` 升级为同时识别 `2.43.0` `bjc.Provider` React Context / `[data-overview-gutter-reserve="true"]` 与旧版 CSS 变量，避免失同步自愈失效。
+- **原生 i18n 自动让位（Ch4）与自定义协议守卫（Ch2）**：在 `vendor/host-i18n/host-i18n-runtime.js` 检测并持续监听 `document.documentElement[lang]` 与 `[data-testid="auto-locale-butter-bar"]`，当宿主启用原生多语言（`enable-i18n`）时在 `auto` 模式下自动让位并还原文本；在 `vendor/omni-viewer/omni-client.js` 放行 `agy-mcp-app://`、`agy-browser-stream://`、`agy-favicon://` 与 `plugin://` 内部协议链接。
+- **交互与样式微调**：收紧最大化侧边 Pane 被遮挡区域 `app-region: drag` 复位选择器至 `[data-main-content-header]` 内部；放开激活录音/暂停态 `[data-testid="voice-live-pill"]` 的宽高锁定，保留空闲态 28px 圆形外观。
+
+### 上游 `v1.1.1` 精选同步与架构加固（跳过 Borealis / Dock / DLC 等排除通道）
+- **2.42+ 自定义协议全面阻断、启动令牌脱敏与 `wcvBrowser` 主题同步（`d717393a` / `d1db4a44`）**：在全链路 5 处 JS 守卫及 C#/Swift 原生目标过滤器中阻断 `agy-mcp-app://`、`agy-browser-stream://`、`agy-favicon://`；对 `csrf`、`_workstationAccessToken`、`_cloudshellAccessToken` 及 `#t=`/`&t=` 片段实施日志脱敏；在 `src/runtime/titlebar-overlay.js` 同步 `wcvBrowser.setThemeColor`。
+- **双栈 DNS Happy Eyeballs 固定查询（`595e67b3`）**：在 `src/security/net-guard.mjs` 新增 `normalizePinnedAddresses` / `createPinnedLookup` 并接入直连代理与翻译服务，消除双栈 DNS 超时同时保持零 DNS 重绑定与本分支更严格的私网明文 HTTP 策略（`fc855765`）。
+- **归档 EXDEV 提交前实时校验、macOS 内存压力误报抑制与 Windows Junction 支持（`cca0b847` / `ed13ff7d` / `ade46d08` / `98c21f30`）**：离线归档循环探针节流至 250ms 并在 EXDEV 跨设备提交前强制执行无缓存进程实检（绕过 Windows 500ms 快速缓存）；在可用内存 `>= 2.5 GiB` 且宿主指标健康时抑制 macOS `vm_pressure_level=2` 误报；支持受信任的 Windows `~/.gemini/{config,antigravity,antigravity-cli}` NTFS Junction；守护进程启动参数加入 `--max-old-space-size=768`（`86b77211`）。
+- **Antigravity 2.42/2.43 模型路由、Helium 支持与遥测/配额容错（`72be70aa` / `f264799f` / `2268a35b` / `425ec749` / `0c0b1d6b`）**：新增 `M427` / `M535` / `Gemini Helium` / `tiered` / `default` 模型解析与上下文容量对齐；抽离 `src/daemon/telemetry-cache-reader.mjs` 与 `vendor/pulse-dashboard/sidecars/panel/renderer-rpc-normalizers.mjs` 实施原子用量缓存读取、持续读失败下有界内存回收（维持 4,000/8,000 上限）及内嵌配额有效性校验与冷启动本地 API-Key 手刷保护。
+- **选区动作焦点恢复与桌宠抚摸手势（`02470bd0` / `76893d27`）**：允许 `selection-quote-button` / `selection-btw-button` 恢复输入框焦点，并为桌宠新增来回悬停摸头交互。
+
 ## [1.2.0-oyatsu.10] - 2026-12-20
 
 > **Oyatsu 精选维护版 `v1.2.0-oyatsu.10`**：修复最大化侧边 Pane 后第二个及后续标签页被底层标题栏 `app-region: drag` 拦截导致无法点击与误拖窗口的问题，并加固 `listSummaries` 畸形载荷校验与冷分桶防重复统计保护。

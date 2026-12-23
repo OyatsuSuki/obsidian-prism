@@ -12,6 +12,7 @@
   'use strict';
 
   let lastOverlay = null;
+  let lastThemeColor = '';
   let cvCtx = null;
   let boundWin = null;
   let savedOpts = null;
@@ -141,7 +142,9 @@
     const win = opts.win || (typeof window !== 'undefined' ? window : G);
     const doc = opts.doc || win?.document || (typeof document !== 'undefined' ? document : null);
     const en = win?.electronNative;
-    if (!en || typeof en.setTitleBarOverlay !== 'function' || en.customWindowControls === true) return null;
+    const overlay = typeof en?.setTitleBarOverlay === 'function' && en.customWindowControls !== true;
+    const browser = en?.wcvBrowser;
+    if (!overlay && typeof browser?.setThemeColor !== 'function') return null;
 
     const teardown = opts.teardown === true;
     const dk = typeof opts.isDark === 'boolean' ? opts.isDark : detectDarkTheme(doc);
@@ -184,6 +187,14 @@
     }
     const readVar = (k) => String(cs?.getPropertyValue?.(k) || html?.style?.getPropertyValue?.(k) || '').trim();
     const baseBg = (canReadCss && parseOverlayRgb(readVar('--background'), null, doc)) || (dk ? [19, 19, 19] : [255, 255, 255]);
+    if (typeof browser?.setThemeColor === 'function') {
+      const hex = rgbToHex(baseBg).toUpperCase();
+      if (teardown || hex !== lastThemeColor) {
+        lastThemeColor = teardown ? '' : hex;
+        try { Promise.resolve(browser.setThemeColor(hex)).catch(() => {}); } catch {}
+      }
+    }
+    if (!overlay) return null;
     const sbRgb = canReadCss ? parseOverlayRgb(readVar('--sidebar'), baseBg, doc) : null;
     const color = sbRgb ? rgbToHex(sbRgb) : fbBg;
     const fgBase = sbRgb || parseOverlayRgb(color, null, doc);
@@ -206,6 +217,7 @@
       unbindWin();
       syncTitleBarOverlay({ win: win || (typeof window !== 'undefined' ? window : G), doc, teardown: true });
       lastOverlay = null;
+      lastThemeColor = '';
       cvCtx = null;
     },
   };

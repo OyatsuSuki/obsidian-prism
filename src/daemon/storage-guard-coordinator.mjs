@@ -328,6 +328,14 @@ export async function dismissStorageGuardBanners(target) {
   return active.length;
 }
 
+export function onlyHealthyHostOsWarn(health) {
+  const pressureLevelNum = Number(health.memoryPressureLevel);
+  const osFreeMb = Number(health.osFreeMb);
+  const warnReasons = health.warnReasons;
+  return pressureLevelNum === 2 && Number.isFinite(osFreeMb) && osFreeMb >= 2560 &&
+    Array.isArray(warnReasons) && warnReasons.length > 0 && warnReasons.every(r => r === 'os-free-warn');
+}
+
 export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
   if (!upd.isRunning() && !_testOverrides) return { shown: false, reason: 'not-running' };
   if (isStorageGuardDisabled(upd, _testOverrides)) return { shown: false, reason: 'disabled' };
@@ -356,7 +364,7 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
   const hasArchivableSubagents = Number(health.archivableSubagentCount || 0) > 0;
   const hasHighLsMemory = Number(health.lsMemoryMb || 0) >= conversationArchive.WARN_LS_MEMORY_MB;
   const hasPressureWarning = Number(health.memoryPressureLevel || 0) >= 1;
-  if (!hasArchivableSubagents && !hasHighLsMemory && !hasPressureWarning) {
+  if (onlyHealthyHostOsWarn(health) || (!hasArchivableSubagents && !hasHighLsMemory && !hasPressureWarning)) {
     return { shown: false, reason: 'nothing-archivable', health };
   }
 

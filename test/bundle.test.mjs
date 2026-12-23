@@ -840,10 +840,68 @@ test('buildInjectExpression defers cleanly when documentElement is null at docum
     assert.ok(headEl.children.some((c) => c.id === cdp.STYLE_ID));
     assert.equal(attrs.get('data-ag-cs-style'), '1');
 
+    // A live upgrade can inherit the previous version's DOM-bus subscription.
+    assert.equal(sandbox.__agPrismStGuard, undefined);
+    assert.equal(Object.getOwnPropertyDescriptor(sandbox, 'remark-gfm'), undefined);
+    let destroyed = 0, started = 0;
+    const legacy = { destroy(d) { if (d === doc) destroyed++; }, start() { started++; } };
+    sandbox.__agPrismStGuard = legacy;
+    assert.equal(vm.runInNewContext(cdp.buildInjectExpression(), sandbox).status, 'ok');
+    assert.equal(destroyed, 1);
+    assert.equal(started, 0);
+    assert.equal(Object.hasOwn(sandbox, '__agPrismStGuard'), false);
+
+    sandbox.__agPrismStGuard = legacy;
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
+    assert.equal(destroyed, 2);
+    assert.equal(Object.hasOwn(sandbox, '__agPrismStGuard'), false);
     assert.equal(sandbox.window.__agClaudeStyle, undefined);
   } finally {
     for (const id of timers) clearTimeout(id);
+  }
+});
+
+test('hot reinjection and removal retire the legacy remark-gfm accessor without replacing its module', () => {
+  // Freeze the previous Ch1 bootstrap here so this also runs from source archives without Git.
+  const bootstrap = `(() => {
+      const W = window, G = globalThis, T = (x) => { try { return x(); } catch {} };
+      const f = (v) => typeof v == 'function', O = (v) => !!(v && typeof v == 'object');
+      if (!G.__agStGfm && T(() => W.top == W)) {
+        const k = 'remark-gfm', Z = Object, d = T(() => Z.getOwnPropertyDescriptor(G, k)), w = (v) => {
+          const o = O(v) && f(v.default) && !v.default.__agSt && v.default;
+          if (!o) return v;
+          const n = function (x) { return o.call(this, x?.singleTilde != null ? x : { ...x, singleTilde: !1 }); };
+          n.__agSt = 1;
+          return { ...v, __esModule: !0, default: n };
+        };
+        let c = d && w(d.value);
+        if (!d || d.configurable) T(() => Z.defineProperty(G, k, { configurable: !0, enumerable: !0, get: () => c, set: (v) => { const b = !c && !d; c = w(v); if (b && c?.default?.__agSt) G.__agStGfm = 2; } }));
+        G.__agStGfm = 1;
+      }
+  })()`;
+  for (const expression of [cdp.buildInjectExpression(), cdp.REMOVE_EXPRESSION]) {
+    for (const loaded of [false, true]) {
+      const document = { readyState: 'loading', addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
+      const window = { document };
+      window.top = window;
+      const context = vm.createContext({ window, document, globalThis: window, clearTimeout, setTimeout });
+      vm.runInContext(bootstrap, context);
+      if (loaded) window['remark-gfm'] = { default: opts => opts };
+      const current = window['remark-gfm'];
+      assert.equal(window.__agStGfm, loaded ? 2 : 1);
+      assert.equal(typeof Object.getOwnPropertyDescriptor(window, 'remark-gfm').set, 'function');
+      vm.runInContext(expression, context);
+      assert.equal(Object.hasOwn(window, '__agStGfm'), false);
+      const descriptor = Object.getOwnPropertyDescriptor(window, 'remark-gfm');
+      if (loaded) {
+        assert.equal(descriptor.value, current);
+        assert.ok(descriptor.writable && descriptor.configurable && descriptor.enumerable);
+      } else assert.equal(descriptor, undefined);
+      const next = { default: opts => opts };
+      window['remark-gfm'] = next;
+      assert.equal(window['remark-gfm'], next);
+      assert.equal(window['remark-gfm'].default(), undefined);
+    }
   }
 });
 
@@ -3261,6 +3319,13 @@ test('v1.0.1 compiler safety fixes, unified shared string pool (< 690 KiB CI bud
     false,
     'Legacy launchpad.html target must still be rejected'
   );
+  for (const badScheme of ['agy-mcp-app://server/app.html', 'agy-browser-stream://tab/1', 'agy-favicon://host/icon']) {
+    assert.equal(
+      cdp.isEligibleTarget({ type: 'page', title: 'Antigravity', url: badScheme, webSocketDebuggerUrl: 'ws://127.0.0.1:14470/bad-scheme' }),
+      false,
+      `2.42.0 custom scheme ${badScheme} must be rejected`
+    );
+  }
 
   // #306/#310: REMOVE_EXPRESSION restores all 9 offscreen HIDE_PROPS on external Pulse & cleans CSS.highlights
   {

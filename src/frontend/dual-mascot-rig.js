@@ -12,12 +12,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
 
-  /**
-   * 双宠像素骨架与物理引擎（Aligned to Official Claude Clawd Pixel Grammar）
-   * - 主宠栅格 PX = 3 (每格 3 CSS px), 离散动画节拍 TICK = 100ms
-   * - 主体与腿爪耳尾零黑描边、零眼高光噪点、纯方块几何、暗部色 's'、1x2 竖瞳 'o'
-   * - 动作道具采用同色系柔和中间调渲染
-   */
+  // 双宠像素骨架（PX=3, TICK=100ms，无黑描边）
   const PX = 3;
   const TICK = 100;
   const { max, min, round, abs, floor, random, sin, cos, PI } = Math;
@@ -453,10 +448,7 @@
     return map;
   }
 
-  /**
-   * 对弹性部件做整数格挤压，返回 { layer, shiftX(x), shiftY(y) }。
-   * sqW / sqH 为整数格增量（正=拉宽/拉高，负=压窄/压扁）。
-   */
+  // 弹性部件整数格挤压（正=拉宽/高，负=压窄/扁）
   function squashLayersToGrid(layers, sqW, sqH) {
     const comp = compositeGrid(layers);
     if (!comp) return null;
@@ -1107,11 +1099,7 @@
     return out;
   }
 
-  /**
-   * 一维地面刚体防重叠与向空旷侧推挤分离求解器
-   * 输入 bodies: Array<{ id: string, cx: number, halfW: number, locked?: boolean }>
-   * 原地更新每个非 locked 角色的 cx，保证净间距 >= minGap（默认 6px）
-   */
+  // 地面刚体分离：原地调整未锁定角色 cx，最小净距默认 6px
   function resolveGroundSeparation(bodies, stageMinX = 12, stageMaxX = 708, minGap = 6) {
     const clampB = (b) => { if (!b.locked) b.cx = clamp(b.cx, stageMinX + b.halfW, stageMaxX - b.halfW); };
     if (!Array.isArray(bodies) || bodies.length < 2) {
@@ -1172,12 +1160,7 @@
     return bodies;
   }
 
-  /**
-   * 散步遇障三种灵动越障决策器：
-   * - 'leapfrog': 抛物线撑跳越过对方头顶（峰值 ~26px）落到另一侧继续走
-   * - 'autoPerch': 顺势轻跳坐上对方（或塔顶）头顶搭便车
-   * - 'greetTurn': 驻足眨眼/拉墨镜偷瞄/挥魔杖闪星后礼貌转身
-   */
+  // 散步遇障：leapfrog / autoPerch / greetTurn
   function chooseObstacleAction(opts = {}) {
     const canLeap = opts.canLeap !== false;
     const canPerch = !!opts.canPerch;
@@ -2971,18 +2954,21 @@
       }
     };
 
+    const wakeActor = (a, now, woke = isActorSleepingPose(a, now)) => {
+      if (dozing && !isHostSleeping() && !isDocHidden()) { dozing = false; dAt = 0; lastActivityAt = now; }
+      if (woke) a.awakeUntil = now + 20000;
+      return woke;
+    };
     const isActorSleepingPose = (a, now = nowMs()) => {
       if (!a || isMiniEnt(a)) return false;
       if (dozing) return true;
-      const w = isWorkingActor(a);
-      return !w && now >= (a.awakeUntil || 0) && (streaming || ((a.kind === 'cat' || a.kind === 'whale') && floor(now / 9000) % 2 === 1));
+      return !isWorkingActor(a) && now >= (a.awakeUntil || 0) && (streaming || ((a.kind === 'cat' || a.kind === 'whale') && floor(now / 9000) % 2 === 1));
     };
     const triggerPoke = (actor, fromPointer) => {
       if (!actor) return;
       const now = nowMs(), woke = Boolean(actor._wokeOnDown || isActorSleepingPose(actor, now));
       actor._wokeOnDown = false;
-      if (dozing && !isHostSleeping() && !isDocHidden()) { dozing = false; dAt = 0; lastActivityAt = now; }
-      if (woke) actor.awakeUntil = now + 20000;
+      wakeActor(actor, now, woke);
       markActivity();
       if (fromPointer && woke) {
         actor.flying += 1; actor.seq = null; actor.pokeCount = 0; actor.lastPokeAt = now;
@@ -3489,11 +3475,8 @@
       if (!actor || isMiniEnt(actor) || disposed) return false;
       const now = nowMs();
       markActivity();
-      actor.pokeCount = 0;
-      actor.lastPokeAt = 0;
-      if (actor.overridePose === 'sulk' || actor.overridePose === 'angry') {
-        rstEnt(actor);
-      }
+      actor.pokeCount = actor.lastPokeAt = 0;
+      if (actor.overridePose === 'sulk' || actor.overridePose === 'angry') rstEnt(actor);
       const pose = item === 'coffee' ? 'feedCoffee' : 'feedDonut';
       startClip(actor, pose, 2200, { sym: 'heart' });
       recordInteraction(pose, actor.id, now);
@@ -3506,6 +3489,26 @@
       const mini = isMiniEnt(ent), domNode = mini ? ent.canvas : ent.el, dragThreshold = mini ? 2.5 : 7;
       let downX = 0, downY = 0, startX = 0, startY = 0, cachedA = 0, cachedB = 680;
       let lastMoveT = 0, moved = false, petTimer = 0, petTriggered = false, pid = null, lastEv = null;
+      let rubX, rubY, dir = 0, flips = 0, rubAt = 0, coolUntil = 0;
+      const resetRub = () => { dir = flips = rubAt = 0; };
+      const pet = () => { startClip(ent, 'pet', 1100, { sym: 'heart' }); renderAllFrames(); };
+      const hover = ({ clientX: x, clientY: y, buttons }) => {
+        if (mini || disposed || buttons || yieldMode === 'peek' || !isFin(x) || !isFin(y)) return;
+        const now = nowMs();
+        if (now < coolUntil) return;
+        if (!rubAt || now - rubAt > 900) { resetRub(); rubX = x; rubY = y; rubAt = now; return; }
+        const dx = x - rubX, dy = y - rubY;
+        const axis = abs(dir) || (abs(dy) > abs(dx) ? 2 : 1);
+        const delta = axis === 2 ? dy : dx;
+        if (abs(delta) < 5) return;
+        const next = delta > 0 ? axis : -axis;
+        if (dir && dir !== next) flips++;
+        dir = next; rubX = x; rubY = y; rubAt = now;
+        if (flips < 2) return;
+        resetRub(); coolUntil = now + 1200;
+        wakeActor(ent, now);
+        markActivity(); pet();
+      };
       const bad = (e) => pid != null && e?.pointerId != null && e.pointerId !== pid;
       const bindEvs = (t, evs, on, cap) => {
         const f = t?.[on ? 'addEventListener' : 'removeEventListener'];
@@ -3550,19 +3553,17 @@
         downX = evt.clientX; downY = evt.clientY;
         startY = ent.stackedOn ? footYOf(ent) : ent.y || 0;
         moved = petTriggered = false;
-        if (!mini) {
-          ent._wokeOnDown = isActorSleepingPose(ent, downNow);
-          if (ent._wokeOnDown) ent.awakeUntil = downNow + 20000;
-          if (dozing && !isHostSleeping() && !isDocHidden()) { dozing = false; dAt = 0; lastActivityAt = downNow; }
-        }
+        resetRub();
+        if (!mini) ent._wokeOnDown = wakeActor(ent, downNow);
         markActivity(); rstEnt(ent);
-        if (!mini) {
-          clearTimeout(petTimer);
-          petTimer = setTimeout(() => { if (!moved && !disposed) { petTriggered = true; startClip(ent, 'pet', 1100, { sym: 'heart' }); renderAllFrames(); } }, 360);
-        }
+        clearTimeout(petTimer);
+        if (!mini) petTimer = setTimeout(() => {
+          if (!moved && !disposed) { petTriggered = true; pet(); }
+        }, 360);
       };
       const onMove = (evt) => {
-        if (!lastMoveT || evt === lastEv || bad(evt)) return;
+        if (!lastMoveT) return hover(evt);
+        if (evt === lastEv || bad(evt)) return;
         lastEv = evt;
         if (evt.buttons != null && !(evt.buttons & 1)) { onEnd(); return; }
         const dxTotal = evt.clientX - downX, dyTotal = evt.clientY - downY;
@@ -3633,7 +3634,7 @@
       dragReleaseHooks.push(onEnd);
       const onContextMenu = (evt) => { if (!mini && yieldMode !== 'peek') { evt.preventDefault(); evt.stopPropagation(); feedActor(ent, 'donut'); } };
       const ptrEvs = [['pointerdown', onDown], ...winEvs, ['lostpointercapture', onEnd]];
-      if (!mini) ptrEvs.push(['contextmenu', onContextMenu]);
+      if (!mini) ptrEvs.push(['contextmenu', onContextMenu], ['pointerleave', resetRub]);
       bindEvs(ent.el, ptrEvs, true);
       const unbind = () => {
         endP();

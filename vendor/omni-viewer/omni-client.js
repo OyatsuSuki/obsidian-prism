@@ -23,7 +23,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const VERSION = '1.2.0-oyatsu.10';
+  const VERSION = '1.3.0-oyatsu.1';
   const STYLE_EL_ID = 'ag-prism-omni-css';
   const HL_URL_NAME = 'ag-omni-url';
   const HL_PATH_NAME = 'ag-omni-path';
@@ -137,14 +137,17 @@
   const HOST_AUX_ERROR_RE =
     /exceeds the \d+\s*MB display limit|Failed to read file content|Preview is not available for this file type|Unable to display/i;
 
+  const HOST_SCHEME = '(?:agy-favicon|agy-browser-stream|agy-mcp-app|plugin|devtools|chrome(?:-extension)?):';
+  const INTERNAL = new RegExp('^\\s*' + HOST_SCHEME, 'i');
   const BARE_TOKEN_RE = new RegExp(
     [
+      HOST_SCHEME + '[^\\s<>"\'`\\]]*',
       '(https?:\\/\\/[^\\s<>"\'`\\]]+)',
       '\\b(localhost:\\d{2,5}(?:\\/[^\\s<>"\'`\\]]*)?)',
       '\\b([A-Za-z]:[\\\\/](?:[^\\\\/\\s<>"\'|?*:\\r\\n]+[\\\\/])*[^\\\\/\\s<>"\'|?*:\\r\\n]+\\.[A-Za-z0-9]{1,8}(?:#L\\d+(?:-L?\\d+)?|:\\d+(?::\\d+)?)?)',
       '(?<![A-Za-z0-9_@:/.-])((?:\\.{1,2}\\/|~\\/|\\/(?![\\/\\s])|[A-Za-z0-9_.-]+\\/)(?:[A-Za-z0-9_.-]+\\/)*[A-Za-z0-9_.-]+\\.[A-Za-z0-9]{1,8}(?:#L\\d+(?:-L?\\d+)?|:\\d+(?::\\d+)?)?)',
     ].join('|'),
-    'g'
+    'gi'
   );
 
   const TRAILING_PUNCT_RE = /[.,;:!?。，；：！？、）】》"'`]+$/;
@@ -200,7 +203,7 @@
 
   function parseFileUriToPath(rawUriOrPath) {
     const input = String(rawUriOrPath || '').trim();
-    if (!input) return { filePath: '', lineStart: null, lineEnd: null };
+    if (!input || INTERNAL.test(input)) return { filePath: '', lineStart: null, lineEnd: null };
     let cleaned = input;
     if (/^antigravity-ide:\/\/file/i.test(cleaned)) {
       cleaned = 'file://' + cleaned.replace(/^antigravity-ide:\/\/file/i, '');
@@ -315,6 +318,7 @@
     let match;
 
     while ((match = BARE_TOKEN_RE.exec(raw)) !== null) {
+      if (INTERNAL.test(match[0])) continue;
       const fullMatch = match[0];
       const matchStart = match.index;
       let candidate = fullMatch;
@@ -529,11 +533,15 @@
     const el = startNode && startNode.nodeType === 1 ? startNode : startNode?.parentElement;
     if (!el || findClosest(el, '.ag-omni-menu')) return null;
 
+    const anchor = findClosest(el, 'a[href]');
+    const href = anchor?.getAttribute('href')?.trim() || '';
+    if (INTERNAL.test(href)) return null;
     const autoSpan = findClosest(el, '.ag-omni-autolink');
     if (autoSpan) {
       const autoUrl = autoSpan.getAttribute('data-omni-url');
-      if (autoUrl) return { kind: 'url', url: autoUrl, text: (autoSpan.textContent || '').trim(), element: autoSpan };
       const autoPath = autoSpan.getAttribute('data-omni-path');
+      if (INTERNAL.test(autoUrl || autoPath)) return null;
+      if (autoUrl) return { kind: 'url', url: autoUrl, text: (autoSpan.textContent || '').trim(), element: autoSpan };
       if (autoPath) {
         const ls = parseInt(autoSpan.getAttribute('data-omni-line-start') || '', 10);
         const le = parseInt(autoSpan.getAttribute('data-omni-line-end') || '', 10);
@@ -557,6 +565,7 @@
         rawRef = firstAttr(nested, ['data-uri', 'href', 'title']);
       }
       if (!rawRef) rawRef = readFiberFileHint(pillEl);
+      if (INTERNAL.test(rawRef)) return null;
       if (rawRef && !/^https?:\/\//i.test(rawRef)) {
         const parsed = parseFileUriToPath(rawRef);
         let { lineStart, lineEnd } = parsed;
@@ -575,9 +584,7 @@
       }
     }
 
-    const anchor = findClosest(el, 'a[href]');
     if (anchor) {
-      const href = String(anchor.getAttribute('href') || '').trim();
       if (isHttpUrl(href)) {
         return findClosest(anchor, '.ag-prism-thought-overlay')
           ? { kind: 'url', url: href, text: (anchor.textContent || '').trim(), element: anchor }
@@ -612,6 +619,7 @@
     const codeHeader = findClosest(el, '[data-testid*="code-block-header"], [data-testid*="code-header"], .code-block-header, [data-code-file]');
     if (codeHeader && el.tagName !== 'BUTTON') {
       const rawCodeFile = firstAttr(codeHeader, ['data-code-file', 'data-file-path']) || (el.textContent || codeHeader.textContent || '').trim();
+      if (INTERNAL.test(rawCodeFile)) return null;
       const p = splitPathAndLineRange(rawCodeFile);
       const ext = getFileExt(p.pathPart);
       if (ext && KNOWN_FILE_EXTS.has(ext) && !/\s/.test(p.pathPart)) {
@@ -990,7 +998,7 @@
     // Native Host Right-Side Browser Tab Launcher (#208 + #209)
     function openInHostNativeBrowserTab(rawUrl, opts = {}) {
       const url = String(rawUrl || '').trim();
-      if (!url) return false;
+      if (!url || INTERNAL.test(url)) return false;
 
       const title = String(opts.title || '').trim();
       const preferredTabId = String(opts.preferredTabId || '').trim();
@@ -1277,13 +1285,14 @@
 
     async function openUrl(rawUrl, mode = 'auto') {
       const url = String(rawUrl || '').trim();
-      if (!url) return false;
+      if (!url || INTERNAL.test(url)) return false;
       const effectiveMode = mode === 'builtin' || mode === 'external' ? mode : (linkTarget === 'external' ? 'external' : 'builtin');
       if (effectiveMode === 'external' || !enabled) return openExternalTarget(url);
       return openInHostNativeBrowserTab(url);
     }
 
     async function openFile(rawFilePath, opts = {}) {
+      if (INTERNAL.test(rawFilePath)) return false;
       const parsed = parseFileUriToPath(rawFilePath);
       const cleanPath = parsed.filePath;
       const lineStart = opts.lineStart ?? parsed.lineStart ?? null;
@@ -1581,47 +1590,27 @@
       if (ev.button !== 0 || ev.defaultPrevented || ev.altKey || ev.shiftKey) return;
       const el = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target?.parentElement;
       if (!el || findClosest(el, '[data-testid="agent-input-box"], [contenteditable="true"], .ag-omni-menu, [data-omni-ignore]')) return;
-      const autoSpan = findClosest(el, '.ag-omni-autolink');
-      if (autoSpan) {
-        const autoUrl = autoSpan.getAttribute('data-omni-url'), autoPath = autoSpan.getAttribute('data-omni-path');
-        if (autoUrl) { ev.preventDefault(); ev.stopPropagation(); void openUrl(autoUrl, resolveEffectiveLinkMode(ev)); return; }
-        if (autoPath) {
-          ev.preventDefault(); ev.stopPropagation();
-          const ls = parseInt(autoSpan.getAttribute('data-omni-line-start') || '', 10), le = parseInt(autoSpan.getAttribute('data-omni-line-end') || '', 10);
-          void openFile(autoPath, { mode: ev.ctrlKey || ev.metaKey ? 'external' : 'workbench', lineStart: Number.isFinite(ls) ? ls : null, lineEnd: Number.isFinite(le) ? le : null });
-          return;
-        }
-      }
       const anchor = findClosest(el, 'a[href]');
+      let hit;
       if (anchor) {
         if (anchor.hasAttribute('download') || anchor.getAttribute('data-testid') === 'entity-pill') return;
-        const href = String(anchor.getAttribute('href') || '').trim();
-        if (!isHttpUrl(href) || !findClosest(anchor, '.ag-prism-thought-overlay')) return;
-        ev.preventDefault(); ev.stopPropagation(); void openUrl(href, resolveEffectiveLinkMode(ev));
-        return;
+        const url = String(anchor.getAttribute('href') || '').trim();
+        if (!isHttpUrl(url) || !findClosest(anchor, '.ag-prism-thought-overlay')) return;
+        hit = { kind: 'url', url };
+      } else if (findClosest(el, '.ag-omni-autolink')) {
+        hit = extractTargetMeta(el);
+      } else if ((urlHighlight?.size || pathHighlight?.size) && highlightedParentCount.get(el)) {
+        try { if (W?.getSelection?.()?.toString?.().trim()) return; } catch (_) {}
+        hit = hitTestHighlightedToken(ev.clientX, ev.clientY);
       }
-
-      // 3. Check zero-DOM-mutation CSS Highlight token at click coordinates
-      if ((urlHighlight?.size || pathHighlight?.size) && highlightedParentCount.get(el)) {
-        let sel = '';
-        try { sel = String(W?.getSelection?.()?.toString?.() || '').trim(); } catch (_) {}
-        if (!sel) {
-          const hit = hitTestHighlightedToken(ev.clientX, ev.clientY);
-          if (hit) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            if (hit.kind === 'url') {
-              void openUrl(hit.url, resolveEffectiveLinkMode(ev));
-            } else if (hit.kind === 'file') {
-              void openFile(hit.filePath, {
-                mode: ev.ctrlKey || ev.metaKey ? 'external' : 'workbench',
-                lineStart: hit.lineStart,
-                lineEnd: hit.lineEnd,
-              });
-            }
-          }
-        }
-      }
+      if (!hit || (hit.kind !== 'url' && hit.kind !== 'file')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (hit.kind === 'url') void openUrl(hit.url, resolveEffectiveLinkMode(ev));
+      else void openFile(hit.filePath, {
+        mode: ev.ctrlKey || ev.metaKey ? 'external' : 'workbench',
+        lineStart: hit.lineStart, lineEnd: hit.lineEnd,
+      });
     }
 
     function onDocContextMenu(ev) {

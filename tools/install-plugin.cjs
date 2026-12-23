@@ -39,7 +39,7 @@ function resolveDefaultPluginVersion(sourceDir = ROOT_DIR) {
     const pkg = JSON.parse(fs.readFileSync(path.join(sourceDir || ROOT_DIR, "package.json"), "utf8"));
     if (pkg && typeof pkg.version === "string" && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return PLUGIN_VERSION || "1.2.0-oyatsu.10";
+  return PLUGIN_VERSION || "1.3.0-oyatsu.1";
 }
 
 function isAutomatedTestRuntime() {
@@ -1713,7 +1713,7 @@ async function installPlugin(opts = {}) {
 
   if (startDaemon) {
     const daemonScript = path.join(targetDir, "sidecars", "daemon", "main.mjs");
-    const daemonArgs = [daemonScript, "--root", targetDir, "--repo", sourceDir];
+    const daemonArgs = ["--max-old-space-size=768", daemonScript, "--root", targetDir, "--repo", sourceDir];
     if (cdpPort) daemonArgs.push("--port", String(cdpPort));
 
     const spawnRes = spawnBreakawayNodeProcess(daemonArgs, {

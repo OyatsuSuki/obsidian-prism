@@ -4,7 +4,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { isTrustedWindowsGeminiRootJunction } from '../../src/utils/fs-safe.cjs';
 import { queryWindowsGateCsvAsync } from './archive-win-tasklist.mjs';
+
+function storageBaseStat(baseDir, fsImpl) {
+  const st = fsImpl.lstatSync(baseDir);
+  return st?.isSymbolicLink() && isTrustedWindowsGeminiRootJunction(baseDir, { fsImpl }) ? fsImpl.statSync(baseDir) : st;
+}
 
 const DEFAULT_RECENT_WRITE_MS = 12_000;
 const DEFAULT_HUB_RECENT_NO_PORT_MS = 86_400_000;
@@ -88,7 +94,7 @@ function probeStorageFilesSync(
   let baseDirSt;
   let convDirSt;
   try {
-    baseDirSt = fsImpl.lstatSync(baseDir);
+    baseDirSt = storageBaseStat(baseDir, fsImpl);
     convDirSt = fsImpl.lstatSync(resolvedConvDir);
   } catch {
     return { busy: true, reason: 'invalid-or-missing-dir' };
@@ -173,7 +179,7 @@ export function sampleStorageSettleSnapshot(convDir, fsImpl = fs) {
   try {
     const resolvedConvDir = path.resolve(convDir);
     const baseDir = path.dirname(resolvedConvDir);
-    const baseDirSt = fsImpl.lstatSync(baseDir);
+    const baseDirSt = storageBaseStat(baseDir, fsImpl);
     const convDirSt = fsImpl.lstatSync(resolvedConvDir);
     if (
       !baseDirSt ||
@@ -259,7 +265,7 @@ export function probeStorageBaselineDriftSync(convDir, settleBaseline, { fsImpl 
     let baseDirSt;
     let convDirSt;
     try {
-      baseDirSt = fsImpl.lstatSync(baseDir);
+      baseDirSt = storageBaseStat(baseDir, fsImpl);
       convDirSt = fsImpl.lstatSync(resolvedConvDir);
     } catch {
       return { busy: true, reason: 'invalid-or-missing-dir' };

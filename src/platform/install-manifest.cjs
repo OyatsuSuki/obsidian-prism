@@ -51,6 +51,7 @@ const DEFAULT_OBSOLETE_PATHS = Object.freeze([
   // 已彻底退役的旧版 app.asar 补丁与旧多通道注入文件
   'tools/patch-asar.cjs',
   'src/channels/inject-runtime-channels.cjs',
+  'src/runtime/markdown-single-tilde-guard.js',
   // 历史已迁移至 docs/CONTRIBUTORS.md 的根目录旧副本（安全清理老插件目录残留）
   'CONTRIBUTORS.md',
   // v2.38 融合与架构收敛退役模块与旧根目录副本（已迁移至 src/frontend/ 或彻底删除）

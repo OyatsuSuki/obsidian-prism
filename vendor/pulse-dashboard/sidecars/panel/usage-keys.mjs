@@ -7,7 +7,7 @@ const DATE_FMT_CACHE = new Map();
 export function quotaModelFamily(value) {
   const s = String(value || '');
   if (/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(s)) return 'gemini-argon';
-  if (/gemini|neon|hydrogen|carbon|orchestrator/i.test(s)) return 'gemini';
+  if (/gemini|neon|hydrogen|carbon|helium|(?:^|[^a-z0-9])m(?:427|535)(?![a-z0-9])|orchestrator/i.test(s)) return 'gemini';
   if (
     /claude|sonnet|opus|haiku|anthropic|gpt|openai/i.test(s) ||
     /(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(s) ||
@@ -48,3 +48,31 @@ export function weekStart(date) {
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   return d.toISOString().slice(0, 10);
 }
+
+export const parseResetMs = (w) => {
+  const ms = typeof w?.resetAt === 'string' ? Date.parse(w.resetAt) : NaN;
+  return Number.isFinite(ms) ? ms : NaN;
+};
+
+export const applyLiveExpiry = (groups, now) => {
+  if (!Array.isArray(groups)) return groups;
+  let changed = false;
+  const next = groups.map((g) => {
+    if (!g?.windows) return g;
+    let gChanged = false;
+    const nextWin = { ...g.windows };
+    for (const k of ['5h', 'weekly']) {
+      const w = nextWin[k];
+      if (!w || w.available === false || w.disabled === true || w.expired) continue;
+      const ms = parseResetMs(w);
+      if (Number.isFinite(ms) && ms <= now) {
+        nextWin[k] = { ...w, expired: true };
+        gChanged = true;
+      }
+    }
+    if (!gChanged) return g;
+    changed = true;
+    return { ...g, windows: nextWin };
+  });
+  return changed ? next : groups;
+};

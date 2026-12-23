@@ -56,8 +56,8 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   mkContract(
     'composerFooter', 'major', 'conversation', '2.38.0',
     ['src/frontend/style.css', 'src/frontend/ui-runtime.js', 'vendor/pulse-dashboard/telemetry-bar.js', 'vendor/effort-slider/slider-coexist.js'],
-    ['.agy-composer-footer, [data-testid="composer-footer"]', '输入编排器底部操作栏稳定锚点'],
-    ['[data-testid="agent-input-box"] footer', '输入底栏 footer 子节点'],
+    ['.agy-composer-footer', '输入编排器底部操作栏稳定锚点'],
+    ['[data-testid="input-box-bottom-toolbar"], [data-testid="agent-input-box"] footer, [data-testid="composer-footer"], [data-testid="agent-input-footer"]', '输入底栏工具条、footer 子节点或旧版锚点'],
     ['[data-testid="agent-input-box"] > div:last-child button', '输入框末位子容器结构兜底']
   ),
   mkContract(
@@ -89,7 +89,7 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
     ['[data-testid="conversation-view"] .overflow-y-auto', 'Tailwind 纵滚类结构兜底']
   ),
   mkContract(
-    'overviewPanelHost', 'major', 'shell', '2.34.0',
+    'overviewPanelHost', 'major', 'conversation', '2.34.0',
     ['src/frontend/style.css', 'src/frontend/ui-runtime.js', 'vendor/omni-viewer/omni-client.js'],
     ['[data-testid="overview-panel-host"], [data-testid="overview-panel"]', '右侧概览/辅助宿主面板锚点'],
     ['[data-testid="aux-pane-split"], [data-testid="overview-panel-host-sibling"]', '辅助分屏或兄弟容器锚点'],
@@ -105,8 +105,8 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   mkContract(
     'stepPlan', 'optional', 'overlay', '2.34.0',
     ['src/frontend/style.css', 'src/frontend/ui-runtime.js', 'vendor/thought-translator/thought-client.js'],
-    ['[data-testid="step-plan"], [data-testid="step-plan-chip"]', '任务计划卡片或摘要'],
-    ['[data-testid="step-plan-item"]', '任务计划步骤'],
+    ['[data-testid="step-plan-chip"]', '任务计划摘要'],
+    ['[data-testid="step-plan"], [data-testid="agent-plan-card"], [data-testid="step-plan-item"]', '旧版任务计划卡片或步骤'],
     ['[data-testid="conversation-view"] [data-testid*="plan-step"]', '会话内计划步骤兜底']
   ),
   mkContract(
@@ -169,8 +169,10 @@ function evaluateSelectorsInDoc(doc, opts = {}) {
   for (let i = 0; i < contracts.length; i++) {
     const c = contracts[i];
     const pNodes = safeQueryAll(doc, c.primary?.selector);
-    const fNodes = pNodes.length ? [] : safeQueryAll(doc, c.fallback?.selector);
-    const sNodes = pNodes.length || fNodes.length ? [] : safeQueryAll(doc, c.structural?.selector);
+    // 2.43 home retains an auxiliary split even when the overview host is unmounted.
+    const deferOverview = shellOnly && c.id === 'overviewPanelHost';
+    const fNodes = deferOverview || pNodes.length ? [] : safeQueryAll(doc, c.fallback?.selector);
+    const sNodes = deferOverview || pNodes.length || fNodes.length ? [] : safeQueryAll(doc, c.structural?.selector);
 
     let matchedLayer = 'none', matchedNodes = [], status = 'MISSING', fragile = false, matchedSelector = '';
     if (pNodes.length > 0) {
@@ -242,11 +244,14 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   sideQuestionPanel: '[data-testid="side-question-panel"]',
   takeoverSurface: '[data-testid="interaction-takeover-card"], .agy-takeover-frame, [data-testid="side-question-panel"]',
   subagentConversation: '[data-testid="subagent-tab-conversation"]',
+  sideQuestionConversation: '[data-testid="side-question-tab-conversation"], [data-testid="side-question-conversation"]',
   sideQuestionTabConversation: '[data-testid="side-question-tab-conversation"]',
   scrollToBottomButton: '.agy-scroll-bottom',
   autoscrollOverlayHost: '[data-autoscroll-overlay-host]',
   auxPaneSplit: '[data-testid="aux-pane-split"]',
   // 本地权限触发器与弹出菜单（style.css / host-workbench-enhancer / permission-icons 共享）
+  inputBoxBottomToolbar: '[data-testid="input-box-bottom-toolbar"]',
+  permissionsGlobalSettingsOption: '[data-testid="permissions-use-global-settings"], [data-testid="permissions-global-settings-option"]',
   permissionsSelectorTrigger: '[data-testid="permissions-selector-trigger"]',
   permissionsMenu: '[data-testid="permissions-menu"]',
   permissionsPresetOption: '[data-testid^="permissions-preset-option-"]',

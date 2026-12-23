@@ -193,7 +193,15 @@ function statCheckedFileSync(filePath, label, trustedParentDirs) {
   return st;
 }
 
-function safeMoveFileSync(src, dst, { trustedParentDirs = false } = {}) {
+function beforeCrossDeviceCommit(isRunning, operation) {
+  return () => {
+    if (isRunning({ fresh: true })) {
+      throw Object.assign(new Error('LANGUAGE_SERVER_STARTED_MID_' + operation), { code: 'LANGUAGE_SERVER_RUNNING' });
+    }
+  };
+}
+
+function safeMoveFileSync(src, dst, { trustedParentDirs = false, onBeforeCommit } = {}) {
   const srcStat = statCheckedFileSync(src, 'source file', trustedParentDirs);
   if (!srcStat || !srcStat.isFile()) throw new Error(`Source is not a regular file: ${src}`);
   const dstStat = statCheckedFileSync(dst, 'destination file', trustedParentDirs);
@@ -210,6 +218,7 @@ function safeMoveFileSync(src, dst, { trustedParentDirs = false } = {}) {
         if (copied.isSymbolicLink() || !copied.isFile() || copied.size !== srcStat.size) {
           throw new Error(`Cross-device copy verification failed for ${path.basename(src)}`);
         }
+        onBeforeCommit?.();
         fs.renameSync(tmp, dst);
         try {
           fs.unlinkSync(src);
@@ -934,9 +943,9 @@ export function archiveConversations({
     };
   }
 
-  const isRunning = () => {
+  const isRunning = (options) => {
     try {
-      return typeof checkRunning === 'function' ? Boolean(checkRunning()) : isLanguageServerRunning();
+      return typeof checkRunning === 'function' ? Boolean(checkRunning(options)) : isLanguageServerRunning();
     } catch {
       return true; // fail-closed
     }
@@ -1004,7 +1013,8 @@ export function archiveConversations({
     assertPathChainNoSymlinks(batchDir, 'batch directory');
     persistManifest('in-progress');
 
-    const isRunningInLoop = createLoopRunningChecker(isRunning, checkRunning);
+    const isRunningInLoop = createLoopRunningChecker(isRunning, checkRunning, 250);
+    const onBeforeCommit = beforeCrossDeviceCommit(isRunning, 'ARCHIVE');
 
     for (const item of targets) {
       if (isRunningInLoop()) {
@@ -1031,9 +1041,10 @@ export function archiveConversations({
         const src = path.join(scan.convDir, f.name);
         const dst = path.join(batchDir, f.name);
         try {
-          safeMoveFileSync(src, dst, { trustedParentDirs: true });
+          safeMoveFileSync(src, dst, { trustedParentDirs: true, onBeforeCommit });
           movedFiles.push(f.name);
         } catch (err) {
+          if (err?.code === 'LANGUAGE_SERVER_RUNNING') abortedByHostRestart = true;
           itemFailed = err?.message || String(err);
           rollbackMovedFilesSync({
             fromDir: batchDir,
@@ -1052,6 +1063,7 @@ export function archiveConversations({
         if (partialSplits.length > 0) {
           persistManifest('in-progress');
         }
+        if (abortedByHostRestart) break;
       } else {
         const bundleBytes = liveFiles.reduce((s, f) => s + f.bytes, 0);
         movedBytes += bundleBytes;
@@ -1283,9 +1295,9 @@ export function restoreArchiveBatch({
   lockOpts = {},
 } = {}) {
   const msgLang = resolveServiceLocale(lang, 'en');
-  const isRunning = () => {
+  const isRunning = (options) => {
     try {
-      return typeof checkRunning === 'function' ? Boolean(checkRunning()) : isLanguageServerRunning();
+      return typeof checkRunning === 'function' ? Boolean(checkRunning(options)) : isLanguageServerRunning();
     } catch {
       return true; // fail-closed
     }
@@ -1324,7 +1336,8 @@ export function restoreArchiveBatch({
 
     assertPathChainNoSymlinks(chosen.batchDir, 'batch directory');
     assertPathChainNoSymlinks(safeConvDir, 'conversations directory');
-    const isRunningInLoop = createLoopRunningChecker(isRunning, checkRunning);
+    const isRunningInLoop = createLoopRunningChecker(isRunning, checkRunning, 250);
+    const onBeforeCommit = beforeCrossDeviceCommit(isRunning, 'RESTORE');
 
     for (const item of restoreItems) {
       if (isRunningInLoop()) {
@@ -1339,7 +1352,7 @@ export function restoreArchiveBatch({
           continue;
         }
         for (const fn of plan.sources) {
-          safeMoveFileSync(path.join(chosen.batchDir, fn), path.join(safeConvDir, fn), { trustedParentDirs: true });
+          safeMoveFileSync(path.join(chosen.batchDir, fn), path.join(safeConvDir, fn), { trustedParentDirs: true, onBeforeCommit });
           doneFiles.push(fn);
           try { onFileRestored?.(fn, 'add'); } catch {}
         }
@@ -1358,6 +1371,7 @@ export function restoreArchiveBatch({
           itemId: item?.id, originalError: error, publishedCopy: err.publishedCopy,
         });
         failed.push({ id: item?.id, error });
+        if (err?.code === 'LANGUAGE_SERVER_RUNNING') break;
       }
     }
 
@@ -1810,7 +1824,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     const syncOpCheck = hasCustomGate
       ? () => false
       : useWinFastLoop
-        ? () => recordInspect(evaluateWindowsFastLoopGuardSync({
+        ? ({ fresh = false } = {}) => recordInspect(evaluateWindowsFastLoopGuardSync({
             convDir,
             ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
             ignoreConvDirSelfMtime: true,
@@ -1818,7 +1832,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             skipHubScan: false,
             settleBaseline: loopSettleBaseline,
             lsCheckState: fastLoopLsState,
-            lsCheckIntervalMs: 500,
+            lsCheckIntervalMs: fresh ? 0 : 500,
             ...(typeof hooks.execSync === 'function' ? { exec: hooks.execSync } : {}),
             ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
             ...(typeof hooks.probeStorageBusySync === 'function' ? { probeStorageBusyFn: hooks.probeStorageBusySync } : {}),

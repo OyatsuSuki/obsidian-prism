@@ -8149,6 +8149,31 @@ describe("conv-entry-scroll-pin", () => {
       emitL(docLs, 'pointerdown', { target: ed });
       ed.focus();
       assert.equal(focusCalls, 2, 'Pointerdown inside composer must authorize focus');
+
+      for (const action of ['selection-quote-button', 'selection-btw-button', 'selection-quote-popup', 'agy-selection-pill']) {
+        const popup = new FakeHTMLElement('DIV');
+        const button = new FakeHTMLElement('BUTTON');
+        const label = new FakeHTMLElement('SPAN');
+        if (action.endsWith('-button')) button.setAttribute('data-testid', action);
+        else popup.className = action;
+        label.parentElement = button;
+        button.parentElement = popup;
+        emitL(docLs, 'keydown', { key: 'Enter' });
+        assert.equal(guard.getStats().postSendBlocking, true);
+        doc.activeElement = outside;
+        emitL(docLs, 'pointerdown', { target: popup });
+        ed.focus();
+        assert.equal(doc.activeElement, outside, 'Popup padding must not authorize focus');
+        emitL(docLs, 'pointerdown', { target: label });
+        doc.activeElement = button;
+        emitL(docLs, 'focusin', { target: button });
+        ed.focus();
+        assert.equal(doc.activeElement, ed, action);
+      }
+      now += 1200;
+      doc.activeElement = outside;
+      ed.focus();
+      assert.equal(doc.activeElement, outside, 'Selection focus authorization must expire');
     } finally {
       guard.destroy();
     }

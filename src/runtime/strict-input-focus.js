@@ -11,8 +11,6 @@
   const C_TIDS = mkSet('agent-input-box,composer-editor,composer-editor-input,subagent-tab-composer,composer-input,chat-input-box');
   const C_CLS = 'surface-composer-card,agy-composer,surface-composer'.split(',');
   const PANE_TIDS = mkSet('conversation-view,subagent-tab-content,side-question-panel,aux-pane-split');
-  const EX_TIDS = mkSet('conversation-list-sidebar');
-  const EX_IDS = mkSet('ag-cs-settings-sec');
   const SEND_TIDS = mkSet('input-send-button,send-button');
   const FOOT_TIDS = mkSet('composer-footer,agent-input-footer,input-box-bottom-toolbar');
   const NON_TXT = mkSet('button,submit,reset,checkbox,radio,file,hidden,image,range,color');
@@ -29,13 +27,6 @@
   const isEl = (n) => B(n && (n.nodeType === 1 || (n.nodeType === undefined && typeof n.tagName === 'string')));
   const live = (e) => B(e && e.isConnected !== false);
   const hasC = (e, c) => (isFn(e?.classList?.contains) ? e.classList.contains(c) : typeof e?.className === 'string' && e.className.split(/\s+/).includes(c));
-  const hasNode = (r, t) => {
-    if (!r || !t) return false;
-    if (r === t) return true;
-    if (isFn(r.contains)) try { return B(r.contains(t)); } catch {}
-    for (let c = t, i = 0; c && i < 32; i++, c = par(c)) if (c === r) return true;
-    return false;
-  };
   const walk = (t, d, fn) => {
     for (let c = norm(t), i = 0; c && i < d; i++) {
       const r = fn(c);
@@ -45,7 +36,11 @@
       c = par(c);
     }
   };
-  const isEx = (e) => { const t = tidOf(e); return EX_TIDS.has(t) || EX_IDS.has(idOf(e)) || attr(e, 'role') === 'dialog' || hasC(e, 'ag-prism-omni-pane'); };
+  const hasNode = (r, t) => {
+    try { if (isFn(r.contains)) return r.contains(t); } catch {}
+    return walk(t, 32, (c) => c === r ? true : undefined);
+  };
+  const isEx = (e) => tidOf(e) === 'conversation-list-sidebar' || idOf(e) === 'ag-cs-settings-sec' || attr(e, 'role') === 'dialog' || hasC(e, 'ag-prism-omni-pane');
   const hasEx = (e) => B(walk(e, 24, (c) => (isEx(c) ? true : undefined)));
   const isEd = (n) => {
     if (!isEl(n)) return false;
@@ -88,6 +83,12 @@
     return SC_KEYS.has(typeof ev.key === 'string' ? ev.key.toLowerCase() : '') || SC_CODES.has(String(ev.code || ''));
   }
   const isEnh = (t) => B(walk(t, 10, (c) => (attr(c, 'data-ag-prism-compact-btn') === '1' ? true : undefined)));
+  const isSelectionAction = (t) => walk(t, 8, (c) => {
+    if (/^selection-(quote|btw)-button$/.test(tidOf(c))) return true;
+    if (tagOf(c) === 'BUTTON') return walk(c, 4, (a) => {
+      if (hasC(a, 'selection-quote-popup') || hasC(a, 'agy-selection-pill')) return true;
+    });
+  });
   const isSlash = (t) => B(walk(t, 12, (c) => { const d = tidOf(c), id = idOf(c), r = attr(c, 'role'); if (d.includes('slash') || d.includes('typeahead') || (r === 'option' && (id.startsWith('typeahead-item-') || attr(par(c), 'role') === 'listbox'))) return true; }));
   const slashOpen = (doc, ae) => B((ae && (attr(ae, 'aria-activedescendant') || attr(ae, 'aria-expanded') === 'true')) || (() => { try { const m = doc?.querySelector?.('[data-testid="slash-command-menu"],[id^="typeahead-item-"][role="option"]'); return B(m && m.hidden !== true); } catch { return false; } })());
 
@@ -105,8 +106,7 @@
     let on = false, dead = false, bound = false, lsCnt = 0;
     let authEnd = 0, authBox = null, sendBlk = 0, rev = false, ime = false, blk = 0;
     let tabP = false, tabEnd = 0, retEl = null, retEnd = 0;
-    const initAe = norm(doc.activeElement);
-    let authEl = isComposerInputElement(initAe) ? initAe : null;
+    let authEl = null;
     const seenK = new WeakSet(), restors = [];
 
     const clrT = () => { tabP = false; tabEnd = 0; };
@@ -136,6 +136,7 @@
     const classify = (raw) => {
       const t = norm(raw), R = (k, b = null) => ({ k, b });
       if (!t) return R('out');
+      if (isSelectionAction(t)) return R('in');
       if (isEnh(t)) return R('enh');
       if (isSlash(t)) return R('sl');
       const b = findComposerContainer(t);
@@ -177,7 +178,7 @@
     const onFI = (ev) => {
       if (!on || dead) return;
       const n = norm(ev?.target), t = nowFn();
-      if (!isComposerInputElement(n)) { ime = false; revoke(false, t); return; }
+      if (!isComposerInputElement(n)) { ime = false; if (authBox || t > authEnd || !isSelectionAction(n)) revoke(false, t); return; }
       if (tabP && t <= tabEnd) { clrT(); sendBlk = 0; rev = false; authEl = n; return; }
       clrT();
       if (canFocus(n, t, true)) { authEl = n; rev = false; return; }
@@ -214,7 +215,7 @@
     return guard;
   }
 
-  const getD = (d, x) => d || x || (typeof document < 'u' ? document : null);
+  const getD = (d, x) => d || x || G?.document;
   const allowReturnFocus = (d, el, ms) => B(ACTIVE.get(getD(d, el?.ownerDocument))?.allowReturnFocus?.(el, ms));
   const dispose = (d, w) => { ACTIVE.get(getD(d, w?.document))?.destroy?.(); };
 

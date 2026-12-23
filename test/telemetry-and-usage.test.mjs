@@ -27,7 +27,7 @@ import {
   normalizeRendererTrajectory,
   protoTimestampToIso,
 } from '../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
-import { ensureMetricsCollector } from '../src/daemon/telemetry-cache.mjs';
+import { ensureMetricsCollector, getUsageDiskCacheScope, putUsageDiskCache, flushUsageDiskCache, flushUsageDiskCacheAsync } from '../src/daemon/telemetry-cache.mjs';
 import { QuotaForceRefreshGuard } from '../src/daemon/quota-guard.mjs';
 import { createScopedRendererClient, rendererCacheOwner } from '../src/daemon/telemetry-scope.mjs';
 import { USAGE_CACHE_MAX_PER_SCOPE, USAGE_CACHE_MAX_TOTAL_RECORDS } from '../src/daemon/constants.mjs';
@@ -2649,7 +2649,7 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
     const beforeRef = rpcCalls.length;
     sr.querySelector('.rbtn').click();
     await sleep(10);
-    assert.ok(rpcCalls.slice(beforeRef).some((c) => c.includeQuota === true && c.quotaRefresh === true), 'Refresh button must pass quotaRefresh:true');
+    assert.ok(rpcCalls.slice(beforeRef).some((c) => c.includeQuota === true && c.quotaRefresh === true && c.manualQuotaForceRefresh === true), 'Refresh button must pass quotaRefresh:true');
 
     // >=85% reveals /compact button and inserts /compact + closes classic card
     assert.equal(sr.querySelector('[data-ag-prism-compact-btn="1"]')?.hidden, true, 'No /compact button below 85%');
@@ -3603,4 +3603,327 @@ test('usage cache caps retain >1200 records without eviction while staying insid
   assert.equal(tiered.evictedIds.length, 0);
   assert.equal(tiered.fullEntries.length, 1500);
   assert.ok(tiered.json.length <= homeStorage.LS_CHAR_BUDGET);
+});
+
+const cacheGuid = (n) => `aaaa1111-2222-4333-8444-${String(n).padStart(12, '0')}`;
+
+test('Unreadable usage cache preserves disk and pending records across sync and async flushes', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-cache-load-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const read = fs.readFileSync;
+  let locked = true;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (locked && typeof file === 'string' && path.dirname(file) === dir) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    return read(file, ...args);
+  });
+  for (const flush of [flushUsageDiskCacheAsync, flushUsageDiskCache]) {
+    const file = path.join(dir, flush.name + '.json'), tel = { _usageCacheFile: file };
+    t.after(() => clearTimeout(tel._usageCacheTimer));
+    const entry = { stepCount: 3, lastModifiedSec: 100, record: { days: { '2026-12-01': { total: 5 } } } };
+    const original = JSON.stringify({ version: 2, scopes: { local: { [cacheGuid(1)]: entry, [cacheGuid(2)]: entry } } });
+    fs.writeFileSync(file, original);
+    locked = true;
+    assert.equal(getUsageDiskCacheScope(tel).size, 0);
+    putUsageDiskCache(tel, cacheGuid(2), 4, 200, { days: {} });
+    putUsageDiskCache(tel, cacheGuid(3), 4, 200, entry.record);
+    await flush(tel);
+    assert.equal(read(file, 'utf8'), original);
+    assert.equal(tel._usageCacheDirty, true);
+    if (flush === flushUsageDiskCacheAsync) assert.ok(tel._usageCacheTimer);
+    locked = false;
+    await flush(tel);
+    const saved = JSON.parse(read(file, 'utf8')).scopes.local;
+    assert.deepEqual(Object.keys(saved).sort(), [1, 2, 3].map(cacheGuid));
+    assert.equal(saved[cacheGuid(2)].record.days['2026-12-01'].total, 5);
+    assert.equal(tel._usageCacheDirty, false);
+  }
+});
+
+test('Malformed or unsupported usage cache stays untouched and read retries stop', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-cache-invalid-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'usage.json');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const raw of ['{', '{"version":3,"scopes":{}}', '{"version":2,"scopes":[]}']) {
+    fs.writeFileSync(file, raw);
+    const tel = { _usageCacheFile: file };
+    putUsageDiskCache(tel, cacheGuid(4), 1, 50, { days: {} });
+    await flushUsageDiskCacheAsync(tel);
+    for (const delay of [3000, 6000, 12000]) {
+      assert.ok(tel._usageCacheTimer);
+      t.mock.timers.tick(delay);
+    }
+    assert.equal(tel._usageCacheTimer, null);
+    assert.equal(tel._usageCacheDirty, true);
+    flushUsageDiskCache(tel);
+    assert.equal(fs.readFileSync(file, 'utf8'), raw);
+  }
+});
+test('safe usage cache retries transient failures and does not spin on persistent failures', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-cache-retry-'));
+  const file = path.join(tmp, 'cache.json');
+  const tel = new TelemetrySubsystem({ rootDir: ROOT, usageCachePath: file });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => { clearTimeout(tel._usageCacheTimer); fs.rmSync(tmp, { recursive: true, force: true }); });
+  putUsageDiskCache(tel, cacheGuid(50), 1, 100, { days: { '2026-12-01': { total: 2 } } });
+  const mkdir = fs.promises.mkdir;
+  let attempts = 0;
+  const fail = t.mock.method(fs.promises, 'mkdir', async (dir, ...args) => {
+    if (dir === tmp) { attempts++; throw new Error('EIO'); }
+    return mkdir(dir, ...args);
+  });
+  await flushUsageDiskCacheAsync(tel);
+  assert.equal(tel._usageCacheDirty, true);
+  assert.ok(tel._usageCacheTimer);
+  for (const delay of [3000, 6000, 12000]) {
+    t.mock.timers.tick(delay - 1);
+    assert.equal(tel._usageCacheFlushPromise, null);
+    t.mock.timers.tick(1);
+    assert.ok(tel._usageCacheFlushPromise);
+    await tel._usageCacheFlushPromise;
+  }
+  t.mock.timers.tick(60000);
+  assert.equal(attempts, 4);
+  assert.equal(tel._usageCacheTimer, null);
+  assert.equal(tel._usageCacheDirty, true);
+  fail.mock.restore();
+  await flushUsageDiskCacheAsync(tel);
+  assert.equal(tel._usageCacheDirty, false);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).scopes.local[cacheGuid(50)].stepCount, 1);
+});
+
+test('model routing recognizes renamed labels, suffixes and cross-family swaps', async () => {
+  const { extractCoreModelKey, detectRouteMismatch } = await import('../vendor/pulse-dashboard/sidecars/panel/metrics.mjs');
+  const { formatModelName, modelContextCapacity } = await import('../vendor/pulse-dashboard/sidecars/panel/context.mjs');
+  const known242 = new Map([
+    ['1535', 'gemini-4-neon-xhigh'],
+    ['MODEL_PLACEHOLDER_M535', 'gemini-4-neon-xhigh'],
+    ['1427', 'gemini-4-carbon-high'],
+    ['MODEL_PLACEHOLDER_M427', 'gemini-4-carbon-high'],
+    ['1559', 'gemini-helium-xhigh'],
+    ['MODEL_PLACEHOLDER_M559', 'gemini-helium-xhigh'],
+    ['1537', 'gemini-pro-orchestrator-neon'],
+  ]);
+
+  // Core key extraction is generation-agnostic and neutral to effort, -tiered, bare elements & single-letter suffixes
+  assert.equal(extractCoreModelKey('Gemini Neon (XHigh)'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('gemini-4-neon'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('gemini-4-neon-tiered'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('gemini-4-neon-s'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('gemini-4-neon-b'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('gemini-4-neon-n'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('gemini-4-neon-r'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('neon'), 'gemini:neon');
+  assert.equal(extractCoreModelKey('carbon'), 'gemini:carbon');
+  assert.equal(extractCoreModelKey('hydrogen'), 'gemini:hydrogen');
+  assert.equal(extractCoreModelKey('helium'), 'gemini:helium');
+  assert.equal(extractCoreModelKey('gemini-pro-orchestrator-helium'), 'gemini:orchestrator');
+  assert.equal(formatModelName('gemini-pro-orchestrator-helium'), 'Orchestrator (Helium)');
+  assert.equal(formatModelName('gemini-4-neon-xhigh'), 'Gemini Neon (XHigh)');
+  assert.equal(formatModelName('gemini-4-carbon-high'), 'Gemini Carbon (High)');
+  assert.equal(formatModelName('gemini-4-hydrogen-tiered'), 'Gemini Hydrogen');
+
+  // 1M reference capacity preserved for -tiered and single-letter suffixes (-s/-b/-n/-r)
+  for (const m of ['gemini-4-neon-s', 'gemini-4-neon-b', 'gemini-4-neon-n', 'gemini-4-neon-r', 'gemini-4-neon-tiered', 'gemini-4-neon-high-s', 'gemini-4-neon-s-high', 'gemini-helium-s', 'gemini-pro-orchestrator-helium']) {
+    assert.equal(modelContextCapacity(m), 1048576, `${m} must retain 1M context capacity`);
+  }
+
+  // Zero false positives across live 2.42.0 samples, renamed UI labels, bare names, -tiered, Orchestrator, and single-letter suffixes
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-4-neon', modelEnum: 'MODEL_PLACEHOLDER_M535', knownModelEnums: known242 }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Renamed Marketing Label (XHigh)', routedModel: 'gemini-4-neon', modelEnum: 'MODEL_PLACEHOLDER_M535', requestedEnum: '1535', knownModelEnums: known242 }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Carbon (High)', routedModel: 'gemini-4-carbon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'neon', routedModel: 'gemini-4-neon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'carbon', routedModel: 'gemini-4-carbon' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Hydrogen (High)', routedModel: 'gemini-4-hydrogen-tiered' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Helium (XHigh)', routedModel: 'gemini-helium' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Orchestrator (Neon)', routedModel: 'gemini-4-hydrogen' }), false);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Orchestrator (Helium)', routedModel: 'gemini-helium-xhigh' }), false);
+  for (const suf of ['s', 'b', 'n', 'r']) {
+    assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: `gemini-4-neon-${suf}`, modelEnum: 'MODEL_PLACEHOLDER_M535', knownModelEnums: known242 }), false);
+  }
+
+  // Ironclad true mismatches MUST still flag true
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-3.8-flash' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-4-carbon' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'claude-opus-5-5' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-4-neon-canary' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Orchestrator (Neon)', routedModel: 'gemini-4-neon-canary' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Orchestrator (Neon)', routedModel: 'claude-sonnet-5-5' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-4-neon-exp' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-4-neon-preview' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'gemini-4-neon-internal' }), true);
+  assert.equal(detectRouteMismatch({ selectedModel: 'Gemini Neon (XHigh)', routedModel: 'rev19-uic3-internal' }), true);
+});
+
+test('Gemini aliases and Helium are normalized in rollups, quota families and routed metrics', async () => {
+  const { quotaModelFamily } = await import('../vendor/pulse-dashboard/sidecars/panel/usage-keys.mjs');
+  const { normalizeApiProvider } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
+  const { formatModelName, modelContextCapacity } = await import('../vendor/pulse-dashboard/sidecars/panel/context.mjs');
+  const labels = {
+    MODEL_PLACEHOLDER_M427: 'Gemini Carbon (High)', MODEL_PLACEHOLDER_M535: 'Gemini Neon (XHigh)',
+    'gemini-helium-default': 'Gemini Helium', 'gemini-helium-tiered': 'Gemini Helium',
+  };
+  for (const [raw, label] of Object.entries(labels)) {
+    assert.equal(formatModelName(raw), label);
+    assert.equal(modelContextCapacity(raw), 1048576);
+    assert.equal(quotaModelFamily(raw), 'gemini');
+    assert.equal(normalizeApiProvider(null, { responseModel: raw }), 'API_PROVIDER_GOOGLE_GEMINI');
+  }
+  assert.equal(quotaModelFamily('Helium'), 'gemini');
+  assert.equal(modelGlyphMod.parseModelLabelInfo('Antigravity Helium').brand, 'gemini');
+  const models = Object.fromEntries(Object.keys(labels).map(key => [key, { total: 10, calls: 1 }]));
+  const record = { cascadeId: CID_1, days: { '2026-12-01': { total: 40, calls: 4, models } } };
+  const agg = usageCore.aggregateUsageRollup([record], 'all', 0, 'en', new Date('2026-12-02'));
+  assert.equal(agg.models.length, 3);
+  assert.equal(agg.models.find(m => m.id === 'Gemini Helium').tokens, 20);
+  const chatModel = { modelDisplayName: 'Gemini Neon (XHigh)', responseModel: 'gemini-helium', usage: { inputTokens: 1, outputTokens: 9 } };
+  const speed = trajectoryMetrics({ trajectory: { generatorMetadata: [{ chatModel }] } });
+  assert.equal(speed.routeMismatch, true);
+  assert.equal(speed.model, 'Gemini Helium');
+});
+
+test('manual quota refresh reaches the renderer, respects cooldown and bypasses delta replies', async t => {
+  const { buildMetricsBindingReply } = await import('../src/daemon/metrics-delta.mjs');
+  const { isValidQuotaSuccess } = await import('../src/daemon/quota-guard.mjs');
+  const groups = [{ buckets: [quotaBucket(0.42)] }];
+  assert.equal(isValidQuotaSuccess({ userStatus: {}, quotaSummary: { groups } }), true);
+  assert.equal(isValidQuotaSuccess({ userStatus: {}, quotaSummary: { groups: [] } }), false);
+  const calls = [];
+  const collect = await remoteRenderer(t, {
+    getUserStatus(opts) { calls.push(opts.forceRefresh === true); return { userStatus: { email: 'test@example.org' } }; },
+    getCascadeTrajectory() {},
+    retrieveUserQuotaSummary() { return { groups }; },
+  }, {});
+  const manual = { manualQuotaForceRefresh: true, selectLatest: false };
+  await collect({ selectLatest: false });
+  const snap = await collect(manual);
+  assert.equal(snap.groups[0].windows['5h'].remaining, 0.42);
+  const second = await collect(manual);
+  assert.ok(second.quotaCooldownMs > 0);
+  await collect({ quotaRefresh: true, selectLatest: false });
+  assert.deepEqual(calls, [false, true, false, false]);
+  const { sig } = buildMetricsBindingReply(snap, { lastSig: '' });
+  const same = { lastSig: sig, quotaContext: snap.quotaContext };
+  assert.equal(buildMetricsBindingReply(snap, same).unchanged, true);
+  assert.equal(buildMetricsBindingReply(snap, { ...same, ...manual }).unchanged, undefined);
+});
+
+test('status quota groups render without a second request, and local API keys stay passive', async t => {
+  const calls = [];
+  const collect = await remoteRenderer(t, {
+    getUserStatus(opts) {
+      calls.push(opts.forceRefresh === true);
+      return {
+        userStatus: { email: 'local@example.org', isUsingLocalGeminiApiKey: true },
+        quotaSummary: { groups: [{ displayName: 'Gemini', buckets: [quotaBucket(0.5)] }] },
+      };
+    },
+    getCascadeTrajectory() {},
+    retrieveUserQuotaSummary() { calls.push('unexpected'); },
+  }, {});
+  for (const manualQuotaForceRefresh of [false, true]) {
+    const snap = await collect({ manualQuotaForceRefresh, quotaRefresh: true, selectLatest: false });
+    assert.equal(snap.groups[0].windows['5h'].remaining, 0.5);
+  }
+  assert.deepEqual(calls, [false, false]);
+});
+
+test('unusable embedded quota buckets fall through to the quota RPC', async t => {
+  const calls = [];
+  let buckets;
+  const store = new MetricsStore({
+    async call(method) {
+      calls.push(method);
+      if (method === 'GetUserStatus') return { userStatus: {}, quotaSummary: { groups: [{ buckets }] } };
+      return { groups: [{ buckets: [quotaBucket(0.42)] }] };
+    },
+  }, { background: null, history: {} });
+  t.after(() => store.dispose());
+  for (buckets of [[], [{ ...quotaBucket(0.8), disabled: true }], [{ bucketId: 'unknown', remainingFraction: 0.7 }]]) {
+    await store.refreshQuota(true);
+    assert.deepEqual(calls.splice(0), ['GetUserStatus', 'RetrieveUserQuotaSummary']);
+    assert.equal(store.quota[0].windows['5h'].remaining, 0.42);
+    assert.equal(store.quotaDegraded, false);
+  }
+});
+
+test('cold manual quota refresh learns key mode passively on startup and after a scope reset', async t => {
+  const calls = [];
+  let local = true;
+  const store = new MetricsStore({
+    async call(method, body) {
+      calls.push([method, body]);
+      if (method === 'GetUserStatus') return { userStatus: { isUsingLocalGeminiApiKey: local } };
+      return { groups: [{ buckets: [quotaBucket(0.6)] }] };
+    },
+  }, { background: null, history: {} });
+  t.after(() => store.dispose());
+  await store.refreshQuota(true, true);
+  assert.deepEqual(calls.splice(0), [['GetUserStatus', {}], ['RetrieveUserQuotaSummary', {}]]);
+  assert.equal(store.localApiKey, true);
+  store.resetScope();
+  assert.equal(store.localApiKey, null);
+  local = false;
+  await store.refreshQuota(true, true);
+  assert.deepEqual(calls[0], ['GetUserStatus', {}]);
+  assert.equal(store.localApiKey, false);
+  calls.length = 0;
+  await store.refreshQuota(true, true);
+  assert.deepEqual(calls[0], ['GetUserStatus', { forceRefresh: true }]);
+});
+
+test('context capacity uses full response models and resolved account enums behind host limits', () => {
+  const knownModelEnums = new Map([['1559', 'gemini-helium-xhigh']]);
+  for (const model of [{ responseModelFull: 'gemini-helium-xhigh' }, { model: 1559 }]) {
+    for (const maxContextTokens of [undefined, 123456]) {
+      const contextWindowMetadata = { estimatedTokensUsed: 100, maxContextTokens };
+      const chatModel = { ...model, chatStartMetadata: { contextWindowMetadata } };
+      const snap = trajectoryMetrics({ trajectory: { generatorMetadata: [{ chatModel }] } }, { knownModelEnums });
+      assert.equal(snap.model, 'Gemini Helium (XHigh)');
+      assert.equal(snap.context.maxTokens, maxContextTokens ?? 1048576);
+    }
+  }
+});
+
+test('persistent read failure bounds pending usage by scope and priority across idle release and recovery', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-cache-pending-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'usage.json'), malformed = '{"version":2,';
+  fs.writeFileSync(file, malformed);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tel = new TelemetrySubsystem({ usageCachePath: file });
+  let disposed = false;
+  tel._lazyStore = { dispose() { disposed = true; } };
+  const add = (scope, n, time, subagent = false) =>
+    putUsageDiskCache(tel, cacheGuid(n), 1, time, { days: {}, subagent }, scope);
+  const total = () => [...tel._usageDiskCache.values()].reduce((sum, bucket) => sum + bucket.size, 0);
+  for (const scope of ['local', 'ssh:a']) {
+    for (let n = 1; n <= 4001; n++) add(scope, n, n);
+    add(scope, 4002, 99999, true);
+    const bucket = getUsageDiskCacheScope(tel, scope);
+    assert.equal(bucket.size, 4000);
+    assert.ok(bucket.has(cacheGuid(2)) && bucket.has(cacheGuid(4001)));
+    assert.ok(!bucket.has(cacheGuid(1)) && !bucket.has(cacheGuid(4002)));
+  }
+  add('ssh:b', 5000, 100000, true);
+  add('ssh:b', 5001, 100001);
+  assert.equal(total(), 8000);
+  assert.deepEqual([...getUsageDiskCacheScope(tel, 'ssh:b').keys()], [cacheGuid(5001)]);
+  await flushUsageDiskCacheAsync(tel);
+  for (const delay of [3000, 6000, 12000]) t.mock.timers.tick(delay);
+  assert.equal(tel._usageCacheTimer, null);
+  assert.equal(tel.releaseIdle(), true);
+  assert.ok(disposed);
+  assert.equal(fs.readFileSync(file, 'utf8'), malformed);
+  assert.equal(total(), 8000);
+  const entry = { stepCount: 2, lastModifiedSec: 200000, record: { days: { '2026-12-01': { total: 5 } } } };
+  const recovered = { [cacheGuid(6000)]: entry, [cacheGuid(6001)]: entry, [cacheGuid(6002)]: entry };
+  fs.writeFileSync(file, JSON.stringify({ version: 2, scopes: { local: recovered } }));
+  flushUsageDiskCache(tel);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')).scopes;
+  assert.ok(Object.keys(recovered).every(id => saved.local[id]));
+  assert.ok(saved['ssh:b'][cacheGuid(5001)]);
+  assert.equal(getUsageDiskCacheScope(tel, 'local').size, 4000);
+  assert.equal(total(), 8000);
+  assert.equal(tel._usageCacheDirty, false);
 });

@@ -36,6 +36,10 @@ function pickSpeedSig(speed) {
   return {
     cid: speed.conversationId ?? '',
     m: speed.model ?? '',
+    rm: speed.routedModel ?? '',
+    sm: speed.selectedModel ?? '',
+    me: speed.modelEnum ?? '',
+    mismatch: speed.routeMismatch === true,
     tps: speed.tps ?? null,
     wtps: speed.windowTps ?? null,
     stps: speed.sessionTps ?? null,
@@ -158,7 +162,7 @@ export function buildMetricsBindingReply(result, input = null) {
   ).trim();
   const sig = computeMetricsSnapshotSig(out, { includeConversations });
   if (!sig) return out;
-  const bypassDelta = Boolean(safeInput.force || safeInput.freshContext || safeInput.quotaRefresh);
+  const bypassDelta = Boolean(safeInput.force || safeInput.freshContext || safeInput.quotaRefresh || safeInput.manualQuotaForceRefresh);
   if (reqSig && !bypassDelta && reqSig === sig && safeInput.quotaContext === out.quotaContext) {
     return {
       unchanged: true,

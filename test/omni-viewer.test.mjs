@@ -3859,3 +3859,39 @@ test('Omni mounts the 2.42 PDF and generic fallback surfaces and bounds live tab
     assert.equal(client.getState().mappedTabsCount, 3);
   } finally { client.destroy(); }
 });
+
+test('Omni leaves host schemes to Antigravity in tokens, pills, clicks and context menus', async () => {
+  const { window, document, FakeEvent, externalOpened } = createFakeDomEnvironment();
+  const host = mountMockHostRoot(document, { withBrowserCtx: true, withV2: true });
+  const client = omniMod.createOmniClient({ window, document });
+  client.sync({ omniModule: 'on', linkTarget: 'builtin' }, { baseUrl: 'http://127.0.0.1:43999', token: 'tok' });
+  try {
+    for (const scheme of ['agy-favicon', 'agy-browser-stream', 'agy-mcp-app', 'plugin', 'DEVTOOLS', 'chrome', 'chrome-extension']) {
+      const uri = scheme + '://host/view.html?src=https://example.org/icon.png';
+      assert.equal(omniMod.parseFileUriToPath(uri).filePath, '');
+      assert.equal(omniMod.tokenizeBareText(uri), null);
+      assert.equal(await client.openUrl(uri), false);
+      assert.equal(await client.openFile(uri), false);
+      for (const [tag, attr, cls] of [
+        ['button', 'data-uri', 'inline-pill'], ['a', 'href', 'inline-pill'],
+        ['span', 'data-omni-url', 'ag-omni-autolink'], ['span', 'data-omni-path', 'ag-omni-autolink'],
+        ['div', 'data-code-file', 'code-block-header'],
+      ]) {
+        const node = document.createElement(tag);
+        node.className = cls;
+        node.setAttribute(attr, uri);
+        document.body.appendChild(node);
+        assert.equal(omniMod.extractTargetMeta(node), null, attr);
+        for (const type of ['click', 'contextmenu']) {
+          const event = new FakeEvent(type, { bubbles: true, cancelable: true, button: 0 });
+          node.dispatchEvent(event);
+          assert.equal(event.defaultPrevented, false, scheme + ' ' + attr);
+        }
+      }
+    }
+    assert.equal(host.contextCalls.length, 0);
+    assert.equal(externalOpened.length, 0);
+    const tokens = omniMod.tokenizeBareText('plugin://view/index.html https://example.org/docs src/app.js');
+    assert.deepEqual(tokens.filter(t => t.type !== 'text').map(t => t.display), ['https://example.org/docs', 'src/app.js']);
+  } finally { client.destroy(); }
+});

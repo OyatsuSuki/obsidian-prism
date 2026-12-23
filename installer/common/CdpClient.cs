@@ -176,7 +176,7 @@ namespace AgyClaudeStyle
             string manifestPath = Path.Combine(baseDir, "manifest.json");
             Dictionary<string, object> raw = MiniJson.ParseObject(File.ReadAllText(manifestPath, Encoding.UTF8));
             PluginManifest m = new PluginManifest();
-            m.Version = GetString(raw, "version", "1.2.0-oyatsu.10");
+            m.Version = GetString(raw, "version", "1.3.0-oyatsu.1");
             m.StyleId = GetString(raw, "styleId", "ag-prism-css");
             m.SettingBinding = GetString(raw, "settingBinding", "__agPrismSetting");
             m.RemoveExpression = GetString(raw, "removeExpression", "");
@@ -750,22 +750,21 @@ namespace AgyClaudeStyle
             return false;
         }
 
+        private static readonly string[] BlockedTargetPrefixes = new string[]
+        {
+            "devtools://", "data:", "about:", "chrome:", "chrome-extension:", "edge:", "blob:", "plugin:",
+            "agy-mcp-app:", "agy-browser-stream:", "agy-favicon:"
+        };
+
         public static bool IsEligibleTarget(string type, string wsUrl, string title, string pageUrl)
         {
             if (type != "page" || string.IsNullOrEmpty(wsUrl)) return false;
             string url = (pageUrl ?? "").Trim();
             string ttl = (title ?? "").Trim();
             if (url.Length == 0) return false;
-            if (url.StartsWith("devtools://", StringComparison.OrdinalIgnoreCase) ||
-                url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
-                url.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
-                url.StartsWith("chrome:", StringComparison.OrdinalIgnoreCase) ||
-                url.StartsWith("chrome-extension:", StringComparison.OrdinalIgnoreCase) ||
-                url.StartsWith("edge:", StringComparison.OrdinalIgnoreCase) ||
-                url.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) ||
-                url.StartsWith("plugin:", StringComparison.OrdinalIgnoreCase))
+            foreach (string prefix in BlockedTargetPrefixes)
             {
-                return false;
+                if (url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
             }
             if (IsBareAuxiliaryTarget(ttl, url))
             {
@@ -2520,7 +2519,7 @@ namespace AgyClaudeStyle
 
             try
             {
-                string args = "\"" + mainMjs + "\" --root \"" + pluginDir.TrimEnd('\\', '/') + "\"";
+                string args = "--max-old-space-size=768 \"" + mainMjs + "\" --root \"" + pluginDir.TrimEnd('\\', '/') + "\"";
                 if (cdpPort.HasValue && cdpPort.Value > 0)
                 {
                     args += " --port " + cdpPort.Value;
@@ -3569,7 +3568,7 @@ namespace AgyClaudeStyle
                 "(() => {\n  const href = String((typeof location !== 'undefined' && location && location.href) || '');\n" +
                 "  const ttl = String((typeof document !== 'undefined' && document && document.title) || '').trim();\n" +
                 "  if (/^(?:untitled|launchpad)$/i.test(ttl) || /\\/launchpad(?:\\.html)?(?:[?#]|$)/i.test(href)) return { ok: false, skipped: true };\n" +
-                "  if (/^(devtools:|chrome:|chrome-extension:|edge:|about:|data:|blob:|plugin:)/i.test(href)) return { ok: false, skipped: true };\n" +
+                "  if (/^(?:devtools|chrome|chrome-extension|edge|about|data|blob|plugin|agy-mcp-app|agy-browser-stream|agy-favicon):/i.test(href)) return { ok: false, skipped: true };\n" +
                 "  if (/^https?:\\/\\/(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?\\/(?:viewer|sandbox|stream|api)(?:[/?#]|$)/i.test(href)) return { ok: false, skipped: true };\n" +
                 "  const bootCfg = ").Append(cfgJson).Append(";\n  const nextHash = ").Append(hashJson).Append(
                 ";\n  const liveCfg = (window.__agPrism && typeof window.__agPrism.getState === 'function' && window.__agPrism.getState()?.cfg) || bootCfg;\n" +
@@ -3670,7 +3669,7 @@ namespace AgyClaudeStyle
             "    const href = loc && typeof loc.href === 'string' ? loc.href : '';\n" +
             "    if (href) {\n" +
             "      const low = href.toLowerCase();\n" +
-            "      if (low.startsWith('devtools://') || low.startsWith('data:') || low.startsWith('chrome:') || low.startsWith('chrome-extension:') || low.startsWith('edge:') || low.startsWith('blob:') || low.startsWith('plugin:')) return { ok: false, status: 'skipped-non-host' };\n" +
+            "      if (/^(?:devtools|data|chrome(?:-extension)?|edge|blob|plugin|agy-mcp-app|agy-browser-stream|agy-favicon):/.test(low)) return { ok: false, status: 'skipped-non-host' };\n" +
             "      if (low.startsWith('vscode-file://') || low.startsWith('app://') || low.startsWith('about:')) {\n" +
             "        const ttl = String(document.title || '').trim();\n" +
             "        if (/^(?:untitled|launchpad)$/i.test(ttl) || /\\/launchpad(?:\\.html)?(?:[?#]|$)/i.test(low)) return { ok: false, status: 'skipped-non-host' };\n" +
@@ -3911,7 +3910,7 @@ namespace AgyClaudeStyle
                 "      } catch { return false; }\n    };\n    const checkHostIdentity = () => {\n      try {\n" +
                 "        const href = String((typeof window !== 'undefined' && window.location && window.location.href) || '');\n" +
                 "        if (!href) return 'ok';\n        const low = href.toLowerCase();\n" +
-                "        if (/^(devtools:|data:|chrome:|chrome-extension:|edge:|blob:|plugin:)/.test(low)) return 'reject';\n" +
+                "        if (/^(?:devtools|data|chrome(?:-extension)?|edge|blob|plugin|agy-mcp-app|agy-browser-stream|agy-favicon):/.test(low)) return 'reject';\n" +
                 "        const ttl = String(document.title || '').trim();\n" +
                 "        const bareAux = /^(?:untitled|launchpad)$/i.test(ttl) || /(?:^|\\/)launchpad(?:\\.html)?(?:[?#]|$)/i.test(href);\n" +
                 "        if (low.startsWith('vscode-file://') || low.startsWith('app://') || low.startsWith('about:')) return bareAux ? 'reject' : 'ok';\n" +

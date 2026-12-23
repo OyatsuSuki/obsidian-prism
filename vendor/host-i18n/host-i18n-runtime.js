@@ -147,7 +147,17 @@
     return false;
   }
 
+  function hasNativeLocale(doc) {
+    const html = doc?.documentElement;
+    const lang = String(html?.lang || getAttr(html, 'lang') || '').trim();
+    return (lang && !/^en(?:$|[-_])/i.test(lang) && !hasAttr(html, 'data-ag-prism-lang-owned')) ||
+      doc?.querySelector?.('[data-testid="auto-locale-butter-bar"]');
+  }
+
+  const nativeLocale = { detected: true, provider: 'native-host-i18n', reason: 'native-host-i18n' };
+
   function detectExternalLocalization(win, doc) {
+    if (hasNativeLocale(doc)) return { ...nativeLocale };
     if (win) {
       for (let i = 0; i < EXTERNAL_GLOBAL_GROUPS.length; i++) {
         const g = EXTERNAL_GLOBAL_GROUPS[i];
@@ -283,6 +293,7 @@
       destroyed: false,
     };
     let unsubBus = null;
+    let unsubLocale = null;
     let mutObs = null;
     let hibernating = false;
     let scanScheduled = false;
@@ -378,9 +389,24 @@
       }
     }
 
+    function yieldTo(ext) {
+      state.active = false;
+      state.status = 'yielded';
+      state.reason = ext.reason;
+      state.detectedProvider = ext.provider;
+      state.yielded = true;
+      setRootAttr('yielded');
+    }
+
     function runScan() {
       scanScheduled = false;
       if (state.destroyed || !state.active || !doc) return;
+      // The locale bar may mount after early injection, once React renders the shell.
+      if (state.mode === 'auto' && hasNativeLocale(doc)) {
+        disconnectObservers();
+        restoreAll();
+        return yieldTo(nativeLocale);
+      }
       reconcileTracked();
       const isOffReverse = state.mode === 'off';
       if (isOffReverse) {
@@ -414,6 +440,7 @@
 
     function disconnectObservers() {
       if (isFn(unsubBus)) { try { unsubBus(); } catch {} unsubBus = null; }
+      if (isFn(unsubLocale)) { try { unsubLocale(); } catch {} unsubLocale = null; }
       if (mutObs) { try { mutObs.disconnect(); } catch {} mutObs = null; }
       if (win && isFn(win.removeEventListener)) {
         try { win.removeEventListener('blur', onBlur); } catch {}
@@ -429,8 +456,9 @@
     }
 
     function attachObservers() {
-      if (!doc || unsubBus || mutObs) return;
+      if (!doc || unsubBus || unsubLocale || mutObs) return;
       runScan();
+      if (!state.active) return;
       const bus = (win && win.__agPrismDomBus) || (root && root.__agPrismDomBus);
       const MO = opts.MutationObserver || (win && win.MutationObserver) || (typeof MutationObserver === 'function' ? MutationObserver : null);
       if (bus && isFn(bus.subscribe)) {
@@ -438,6 +466,21 @@
       } else if (MO && doc.body) {
         mutObs = new MO(function () { scheduleScan(); });
         mutObs.observe(doc.body, { childList: true, subtree: true });
+      }
+      if (state.mode === 'auto' && doc.documentElement) {
+        const attributeFilter = ['lang', 'data-ag-prism-lang-owned'];
+        if (isFn(bus?.subscribe)) {
+          try {
+            unsubLocale = bus.subscribe('host-i18n-locale', scheduleScan, {
+              observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter },
+            });
+          } catch {}
+        }
+        if (!isFn(unsubLocale) && MO) {
+          const observer = new MO(scheduleScan);
+          observer.observe(doc.documentElement, { attributes: true, attributeFilter });
+          unsubLocale = () => observer.disconnect();
+        }
       }
       if (win && isFn(win.addEventListener)) {
         win.addEventListener('blur', onBlur);
@@ -461,15 +504,7 @@
       } else {
         if (nextMode === 'auto') {
           const ext = detectExternalLocalization(win, doc);
-          if (ext.detected) {
-            state.active = false;
-            state.status = 'yielded';
-            state.reason = ext.reason || 'external-ui-zh';
-            state.detectedProvider = ext.provider || 'generic-external';
-            state.yielded = true;
-            setRootAttr('yielded');
-            return;
-          }
+          if (ext.detected) return yieldTo(ext);
         }
         state.active = true;
         state.status = 'active';

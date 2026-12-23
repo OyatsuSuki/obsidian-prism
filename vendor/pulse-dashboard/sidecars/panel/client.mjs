@@ -526,7 +526,7 @@ export class AntigravityClient {
     const quota = method === 'RetrieveUserQuotaSummary';
     const guard = quota && !(proxy && this._rendererOwnsQuotaGuard) && this._quotaForceRefreshGuard;
     const context = quota && quotaContextKey(scope, slot.accountHash ?? null);
-    let effectiveBody = quota && !retry ? withoutQuotaForce(body) : body;
+    let effectiveBody = (quota || method === 'GetUserStatus') && !retry ? withoutQuotaForce(body) : body;
     if (guard) {
       const decision = guard.prepare(effectiveBody, context);
       if (decision.action === 'cached') return { ...decision.result, fetchedAt: decision.fetchedAt };

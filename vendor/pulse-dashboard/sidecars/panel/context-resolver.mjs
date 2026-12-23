@@ -213,14 +213,17 @@ function chatUsageContextTokens(chat, tokenCountFn) {
   return Number.isSafeInteger(total) && total >= 0 ? total : null;
 }
 
-export function resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastChatWithCw, lastActiveAt, tokenCountFn) {
+export function resolveContextMetrics(response, trajectory, steps, lastChatInfo, lastChatWithCw, lastActiveAt, tokenCountFn, routing = null) {
   const lastChat = lastChatInfo?.chat || null;
   const rawLastChatCw = lastChat?.chatStartMetadata?.contextWindowMetadata || null;
   const lastChatCw = rawLastChatCw && typeof rawLastChatCw === 'object' ? rawLastChatCw : null;
   const fallbackCw = lastChatWithCw?.chat?.chatStartMetadata?.contextWindowMetadata || null;
   const model =
+    (routing?.routeMismatch && routing.effectiveModel) ||
     lastChat?.modelDisplayName ||
     lastChat?.responseModel ||
+    lastChat?.responseModelFull ||
+    routing?.effectiveModel ||
     String(lastChat?.model || '') ||
     lastChatWithCw?.chat?.modelDisplayName ||
     lastChatWithCw?.chat?.responseModel ||

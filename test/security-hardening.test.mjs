@@ -2764,3 +2764,133 @@ test('flat quota buckets reserve one cooldown and unknown source timestamps stay
   }
   await daemon.telemetrySubsystem.disposeAll();
 });
+
+test('bootstrap secrets are redacted while ordinary query t stays intact', () => {
+  for (const redact of [cdp.redactSensitiveUrl, sanitizeSecretText]) {
+    const url = 'https://host/?t=123&csrf=a&_workstationAccessToken=b&_cloudshellAccessToken=c#view=chat&t=d';
+    assert.equal(redact(url), 'https://host/?t=123&csrf=<REDACTED>&_workstationAccessToken=<REDACTED>&_cloudshellAccessToken=<REDACTED>#view=chat&t=<REDACTED>');
+    assert.equal(redact('https://host/#t=abc'), 'https://host/#t=<REDACTED>');
+    assert.equal(redact('https://host/#view=chat&csrf=x&t=y'), 'https://host/#view=chat&csrf=<REDACTED>&t=<REDACTED>');
+  }
+  for (const file of ['installer/setup/Program.cs', 'installer/macos/Setup/main.swift']) {
+    const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    assert.match(src, /csrf\|_workstationAccessToken\|_cloudshellAccessToken/);
+    assert.match(src, /BootstrapFragmentParamRegex|fragRe/);
+  }
+});
+
+test('trusted Windows Gemini junctions are limited to three local directory roots', () => {
+  const { resolveTrustedWindowsGeminiRootJunction, isTrustedWindowsGeminiRootJunction } = require('../src/utils/fs-safe.cjs');
+  const homeDir = path.resolve(os.tmpdir(), 'test-home');
+  const root = sub => path.join(homeDir, '.gemini', sub);
+  let target = 'D:\\data\\Gemini';
+  const fsImpl = {
+    lstatSync: () => ({ isSymbolicLink: () => true }),
+    statSync: () => ({ isDirectory: () => true }),
+    realpathSync: () => target,
+  };
+  const opts = { homeDir, platform: 'win32', fsImpl };
+  for (const sub of ['config', 'antigravity', 'antigravity-cli']) {
+    assert.equal(resolveTrustedWindowsGeminiRootJunction(root(sub), opts), target);
+    assert.equal(isTrustedWindowsGeminiRootJunction(root(sub), { ...opts, platform: 'linux' }), false);
+  }
+  for (const sub of ['', 'other', 'antigravity/brain', 'config/private', 'antigravity-ide']) {
+    assert.equal(isTrustedWindowsGeminiRootJunction(root(sub), opts), false);
+  }
+  for (target of ['C:\\Windows\\System32', 'D:\\ProgramData', '\\\\?\\C:\\Windows', '\\\\host\\share', 'C:\\']) {
+    assert.equal(isTrustedWindowsGeminiRootJunction(root('config'), opts), false);
+  }
+});
+
+test('pinned transport rejects unsafe secondary addresses and plaintext public endpoints', async () => {
+  const { fetchPinnedDirect } = await import('../sidecars/daemon/proxy-fetch-transport.mjs');
+  for (const ip of ['10.0.0.1', '127.0.0.1', '169.254.169.254', '198.18.0.1']) {
+    await assert.rejects(fetchPinnedDirect('https://api.example.com', {}, '93.184.216.34', {
+      allowPrivateIp: false, pinnedAddresses: [ip],
+    }), /Blocked target host/);
+  }
+  await assert.rejects(fetchPinnedDirect('http://api.example.com', {}, '93.184.216.34', { allowInsecureHttp: true }), /HTTP/);
+});
+
+test('createPinnedLookup handles empty lists and family filters via async ENOTFOUND without OS fallback', async () => {
+  const { createPinnedLookup } = await import('../src/security/net-guard.mjs');
+  const invoke = (lookup, opts) => new Promise((resolve) => {
+    lookup('dual.localhost', opts, (err, addrOrList, fam) => resolve({ err, addrOrList, fam }));
+  });
+  const emptyLookup = createPinnedLookup([]);
+  for (const opts of [{}, { all: true }, 4, { family: 'IPv6' }]) {
+    const r = await invoke(emptyLookup, opts);
+    assert.equal(r.err?.code, 'ENOTFOUND');
+  }
+  const v4Only = createPinnedLookup(['104.18.10.66']);
+  for (const opts of [6, { family: 6 }, { family: 'IPv6' }, { family: 6, all: true }]) {
+    const r = await invoke(v4Only, opts);
+    assert.equal(r.err?.code, 'ENOTFOUND');
+  }
+  assert.deepEqual(await invoke(v4Only, 4), { err: null, addrOrList: '104.18.10.66', fam: 4 });
+  assert.deepEqual(await invoke(v4Only, { family: 'IPv4' }), { err: null, addrOrList: '104.18.10.66', fam: 4 });
+  assert.deepEqual(await invoke(v4Only, { family: 4, all: true }), { err: null, addrOrList: [{ address: '104.18.10.66', family: 4 }], fam: undefined });
+  assert.deepEqual(await invoke(v4Only, { family: 0, all: true }), { err: null, addrOrList: [{ address: '104.18.10.66', family: 4 }], fam: undefined });
+});
+
+test('fetchPinnedDirect enables Happy Eyeballs across pre-validated dual-stack addresses', async (t) => {
+  const { normalizePinnedAddresses } = await import('../src/security/net-guard.mjs');
+  const { fetchPinnedDirect } = await import('../sidecars/daemon/proxy-fetch-transport.mjs');
+  assert.deepEqual(
+    normalizePinnedAddresses(['2606:4700::6812:b42', '[2606:4700::6812:b42]', 'bad-ip', '104.18.10.66', { address: '104.18.10.66' }]),
+    [
+      { address: '2606:4700::6812:b42', family: 6 },
+      { address: '104.18.10.66', family: 4 },
+    ]
+  );
+
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ host: req.headers.host, ok: true }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => srv.close(r)));
+  const port = srv.address().port;
+
+  // ::1 is not listening; Node autoSelectFamily must fall back to validated 127.0.0.1 while keeping Host.
+  const directRes = await fetchPinnedDirect(`http://dual.localhost:${port}/ok`, {}, '::1', {
+    allowInsecureHttp: true,
+    allowPrivateIp: true,
+    pinnedAddresses: ['::1', '127.0.0.1'],
+  });
+  assert.equal(directRes.status, 200);
+  const directJson = JSON.parse(await directRes.text());
+  assert.equal(directJson.ok, true);
+  assert.equal(directJson.host, `dual.localhost:${port}`);
+});
+
+test('translator and machine routes pin both validated families with a single lookup and preserve TLS identity', async t => {
+  const { default: https } = await import('node:https');
+  const { ThoughtTranslatorService } = await import('../vendor/thought-translator/translator-service.mjs');
+  const addresses = [{ address: '2606:4700::6812:b42', family: 6 }, { address: '104.18.10.66', family: 4 }];
+  let lookups = 0;
+  const configDir = makeTempDir('prism-dual-stack-');
+  t.after(() => fs.rmSync(configDir, { recursive: true, force: true }));
+  const service = new ThoughtTranslatorService({
+    configDir,
+    dnsLookup: async () => { lookups++; return addresses; },
+    resolveSystemProxy: () => null,
+  });
+  const requests = [];
+  t.mock.method(https, 'request', opts => { requests.push(opts); throw new Error('transport captured'); });
+  const url = 'https://dual.example.test/v1';
+  await assert.rejects(service._request(url, {}, { proxyMode: 'direct' }), /transport captured/);
+  await assert.rejects(service._requestMachineRoute({ url }), /transport captured/);
+  assert.equal(lookups, 2);
+  assert.equal(requests.length, 2);
+  for (const opts of requests) {
+    assert.equal(opts.servername, 'dual.example.test');
+    assert.equal(opts.headers.Host, 'dual.example.test');
+    assert.equal(opts.rejectUnauthorized, true);
+    assert.equal(opts.autoSelectFamily, true);
+    assert.equal(opts.autoSelectFamilyAttemptTimeout, 250);
+    const result = await new Promise((resolve, reject) =>
+      opts.lookup(opts.hostname, { all: true }, (err, list) => err ? reject(err) : resolve(list)));
+    assert.deepEqual(result, addresses);
+  }
+});

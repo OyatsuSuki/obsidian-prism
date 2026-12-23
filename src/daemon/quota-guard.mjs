@@ -77,6 +77,7 @@ export function isValidQuotaSuccess(result) {
     return result.buckets.some(isUsableQuotaBucket);
   }
   if ('groups' in result || 'buckets' in result) return false;
+  if (Array.isArray(result.quotaSummary?.groups) && result.quotaSummary.groups.some(hasUsableWindowOrBucket)) return true;
   if ('userStatus' in result) {
     const configs = result.userStatus?.cascadeModelConfigData?.clientModelConfigs;
     if (!Array.isArray(configs)) return false;
@@ -88,7 +89,7 @@ export function isValidQuotaSuccess(result) {
       return (Number.isFinite(fracNum) && fracNum >= 0) || (qi.remainingAmount !== undefined && qi.remainingAmount !== null && qi.remainingAmount !== '');
     });
   }
-  return Object.keys(result).length > 0;
+  return !('quotaSummary' in result) && Object.keys(result).length > 0;
 }
 
 export class QuotaForceRefreshGuard {

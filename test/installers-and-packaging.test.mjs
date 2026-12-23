@@ -2479,6 +2479,7 @@ test('upgrade links the baseline daemon at every publication and rollback', asyn
     'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
     'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
     'sidecars/daemon/archive-win-tasklist.mjs', 'src/compiler/bundle-source-stats.cjs',
+    'src/daemon/telemetry-cache-reader.mjs', 'vendor/pulse-dashboard/sidecars/panel/renderer-rpc-normalizers.mjs',
   ];
   assert.deepEqual(new Set(published.slice(0, newModules.length)), new Set(newModules));
   for (const file of ['archive-process-gate.mjs', 'archive-storage-probe.mjs']) {
@@ -2750,4 +2751,15 @@ test('Dock stop rechecks ownership after page discovery and connection before re
   }
   assert.deepEqual(removed, [['none', 'remove']]);
   assert.ok(closed.includes('connect'));
+});
+
+test('daemon launchers place the V8 heap cap before the entry point', () => {
+  for (const [file, entry] of [
+    ['tools/install-plugin.cjs', 'daemonScript'],
+    ['installer/common/CdpClient.cs', 'mainMjs'],
+    ['installer/macos/Common/CdpClient.swift', 'daemonEntry'],
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT_DIR, file), 'utf8');
+    assert.match(src, new RegExp('--max-old-space-size=768[^\\n]*' + entry + '[^\\n]*--root'), file);
+  }
 });

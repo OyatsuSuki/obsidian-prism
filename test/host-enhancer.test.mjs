@@ -79,11 +79,10 @@ function matchesSimpleSelector(el, rawSel) {
   }
   rem = rem.replace(/\.[a-zA-Z0-9_-]+/g, '');
 
-  for (const am of rem.matchAll(/\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/g)) {
-    const attrName = am[1];
-    const expectedVal = am[2];
+  for (const [, attrName, op, value] of rem.matchAll(/\[([a-zA-Z0-9_-]+)(?:(\^?=)"([^"]*)")?\]/g)) {
     if (!el.hasAttribute(attrName)) return false;
-    if (expectedVal !== undefined && el.getAttribute(attrName) !== expectedVal) return false;
+    if (op === '^=' && !el.getAttribute(attrName).startsWith(value)) return false;
+    if (op === '=' && el.getAttribute(attrName) !== value) return false;
   }
   return true;
 }
@@ -2667,6 +2666,27 @@ test('Overview Panel oYd desync heal: repairs reserved-but-unmounted host fiber,
     await new Promise((r) => setTimeout(r, 170));
     assert.equal(calls.length, 0, 'Retry cap must stop repeated heals within 1500ms window');
     assert.equal(ctl.getDebugState().overviewDesyncHealCount, 2);
+
+    // 2.43 moves reserve data to a conversation marker or the child context provider.
+    host.remove();
+    for (const [reservePx, gutterReservePx, marker, mounted, shouldHeal] of [
+      [0, 0, 'false', false, false], [0, 0, 'true', false, true],
+      [336, 0, null, false, true], [0, 24, null, false, true], [336, 24, 'true', true, false],
+    ]) {
+      const panel = env.createElement('div', { 'data-testid': 'overview-panel-host' });
+      if (marker) panel.appendChild(env.createElement('div', { 'data-overview-gutter-reserve': marker }));
+      if (mounted) panel.appendChild(env.createElement('div', { 'data-testid': 'overview-panel' }));
+      panel.__reactFiber$test = {
+        type: 'div', return: makeOydFiber(),
+        child: { memoizedProps: { value: { cascadeId: 'cid1', reservePx, gutterReservePx, isSettled: true } } },
+      };
+      env.body.appendChild(panel);
+      calls.length = 0;
+      ctl.sync({ o: true });
+      await new Promise((resolve) => setTimeout(resolve, 170));
+      assert.deepEqual(calls, shouldHeal ? [['mounted', true], ['phase', 'open']] : [], JSON.stringify({ reservePx, gutterReservePx, marker, mounted }));
+      panel.remove();
+    }
 
     // 5) destroy() cancels pending debounce timer cleanly
     const host2 = env.createElement('div', { 'data-testid': 'overview-panel-host' });

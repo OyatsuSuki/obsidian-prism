@@ -3249,6 +3249,10 @@ describe("step-plan-style", () => {
       css.includes('& :is([data-testid="voice-live-pill"],[data-tooltip-id="input-send-button-record-tooltip"]){display:inline-flex!important;align-items:center!important;justify-content:center!important;flex-shrink:0!important;height:28px!important;width:28px!important;'),
       'voice-live-pill must center its child button cleanly via inline-flex'
     );
+    const active = '.bg-red-600,[data-recording="true"],[data-phase="recording"],[data-phase="paused"]';
+    assert.ok(css.includes(`[data-testid="voice-live-pill"]:is(${active}){width:auto!important;height:auto!important;min-height:28px!important}`));
+    assert.ok(css.includes(`[data-testid="voice-live-pill"]:not(${active})>span:nth-child(2)`));
+    assert.ok(!css.includes('[data-testid="voice-live-pill"]>span:nth-child(2)'));
     const pillLine = css.split('\n').find((l) => l.includes(':is([data-testid="entity-pill"],.inline-pill){text-decoration:none')) || '';
     assert.ok(
       pillLine.includes('max-width:100%!important') &&
@@ -5168,7 +5172,8 @@ test('Maximized side-panel tabs stay clickable by clearing overlaid pane app-reg
   const overlaidRule = lines.find((l) => l.includes('[data-split-overlaid="true"] :is(')) || '';
   assert.ok(overlaidRule.includes('[data-main-content-header]'), 'Must reset overlaid main-content-header app-region');
   assert.ok(overlaidRule.includes('[data-main-content-header]>div'), 'Must reset overlaid header child container app-region');
-  assert.ok(overlaidRule.includes('[style*="app-region"]'), 'Must reset overlaid inline app-region elements');
+  assert.ok(overlaidRule.includes('[data-main-content-header] [style*="app-region: drag" i]'), 'Must scope inline drag reset to overlaid main-content-header drag regions');
+  assert.equal(overlaidRule.includes('[style*="app-region"]'), false, 'Must not strip unrelated drag/no-drag regions across the overlaid pane');
   assert.ok(overlaidRule.includes('-webkit-app-region:none!important;app-region:none!important'), 'Must clear overlaid pane drag region to none');
   assert.equal(overlaidRule.includes(':has('), false, 'Must not use :has()');
   assert.equal(/(?:^|[\s,>:(])\*(?:$|[\s,):{])/.test(overlaidRule), false, 'Must not use a bare universal * selector');

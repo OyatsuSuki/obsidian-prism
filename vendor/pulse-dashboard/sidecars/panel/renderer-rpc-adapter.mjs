@@ -2,6 +2,8 @@
 // Strictly read-only allowlist; projects numeric/structural telemetry in-renderer and strips all prompts,
 // message text, snippets, tool payloads, and token breakdown trees before crossing CDP.
 import crypto from 'node:crypto';
+import { normalizeApiProvider } from './renderer-rpc-normalizers.mjs';
+export { normalizeApiProvider, extractModelLabelMap } from './renderer-rpc-normalizers.mjs';
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_METHODS = new Set(['Probe', 'PeekContextState', 'CheckHostIdleState', 'GetUserStatus', 'RetrieveUserQuotaSummary', 'GetAllCascadeTrajectories', 'GetCascadeTrajectory']);
@@ -106,43 +108,6 @@ export function camelToUpperSnake(str) {
     .toUpperCase();
 }
 
-export function normalizeApiProvider(provider, meta = {}) {
-  if (typeof provider === 'string' && /GOOGLE_GEMINI|OPENAI|ANTHROPIC/i.test(provider)) {
-    return provider;
-  }
-  const hint = `${meta.modelDisplayName || ''} ${meta.responseModel || ''} ${meta.responseModelFull || ''}`.toLowerCase();
-  const custom = meta.customMetadata && typeof meta.customMetadata === 'object' ? meta.customMetadata : {};
-  if (custom.used_claude === 'true' || /\bclaude\b|anthropic|\bsonnet\b|\bopus\b|\bhaiku\b/.test(hint) || Number(provider) === 26) {
-    return 'API_PROVIDER_ANTHROPIC';
-  }
-  if (/\bgpt\b|openai|\bo[134]\b/.test(hint)) {
-    return 'API_PROVIDER_OPENAI';
-  }
-  if (/\bgemini\b|neon|carbon|argon|hydrogen|orchestrator/.test(hint) || Number(provider) === 24) {
-    return 'API_PROVIDER_GOOGLE_GEMINI';
-  }
-  return typeof provider === 'string' ? provider : '';
-}
-
-export function extractModelLabelMap(userStatusPayload) {
-  const map = new Map();
-  const configs = userStatusPayload?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
-  if (!Array.isArray(configs)) return map;
-  for (const cfg of configs) {
-    if (!cfg || typeof cfg !== 'object') continue;
-    const label = typeof cfg.label === 'string' ? cfg.label.trim() : '';
-    if (!label) continue;
-    const modelVal = cfg.modelOrAlias?.choice?.value ?? cfg.modelOrAlias?.model;
-    if (modelVal !== undefined && modelVal !== null) {
-      map.set(String(modelVal), label);
-    }
-    if (typeof cfg.modelId === 'string' && cfg.modelId.trim()) {
-      map.set(cfg.modelId.trim(), label);
-    }
-  }
-  return map;
-}
-
 export function normalizeRendererUserStatus(raw) {
   const us = raw?.userStatus && typeof raw.userStatus === 'object' ? raw.userStatus : {};
   const configs = Array.isArray(us?.cascadeModelConfigData?.clientModelConfigs)
@@ -159,7 +124,9 @@ export function normalizeRendererUserStatus(raw) {
       }))
     : [];
   return {
+    ...(raw?.quotaSummary ? { quotaSummary: normalizeRendererQuotaSummary(raw.quotaSummary).response } : {}),
     userStatus: {
+      ...(us.isUsingLocalGeminiApiKey === true ? { isUsingLocalGeminiApiKey: true } : {}),
       email: typeof us.email === 'string' ? us.email : undefined,
       name: typeof us.name === 'string' ? us.name : undefined,
       cascadeModelConfigData: { clientModelConfigs: configs },
@@ -379,7 +346,7 @@ export function normalizeRendererTrajectory(raw, cascadeId, modelLabelMap = null
     if (!u) continue;
     const modelKey = cm.model != null ? String(cm.model) : u.model != null ? String(u.model) : '';
     const displayName = (typeof cm.modelDisplayName === 'string' && cm.modelDisplayName.trim()) || (modelLabelMap && modelKey && modelLabelMap.get(modelKey)) || (modelLabelMap && typeof cm.responseModel === 'string' && modelLabelMap.get(cm.responseModel)) || '';
-    const provider = normalizeApiProvider(u.apiProvider, { modelDisplayName: displayName, responseModel: cm.responseModel, responseModelFull: cm.responseModelFull, customMetadata: cm.customMetadata });
+    const provider = normalizeApiProvider(u.apiProvider, { modelDisplayName: displayName || modelKey, responseModel: cm.responseModel, responseModelFull: cm.responseModelFull, customMetadata: cm.customMetadata });
     const normUsage = {
       model: u.model, inputTokens: u.inputTokens, outputTokens: u.outputTokens, apiProvider: provider,
       ...(u.thinkingOutputTokens !== undefined ? { thinkingOutputTokens: u.thinkingOutputTokens } : {}),
@@ -415,6 +382,10 @@ export function normalizeRendererTrajectory(raw, cascadeId, modelLabelMap = null
       stepIndices,
       chatModel: {
         model: cm.model, usage: normUsage,
+        ...(cm.customMetadata ? { customMetadata: {
+          used_claude: cm.customMetadata.used_claude, used_non_gemini_model: cm.customMetadata.used_non_gemini_model,
+          model_enum: cm.customMetadata.model_enum,
+        } } : {}),
         ...(displayName ? { modelDisplayName: displayName } : {}),
         ...(typeof cm.responseModel === 'string' && cm.responseModel ? { responseModel: cm.responseModel } : {}),
         ...(typeof cm.responseModelFull === 'string' && cm.responseModelFull ? { responseModelFull: cm.responseModelFull } : {}),
@@ -470,6 +441,8 @@ function buildRendererRpcParams(method, body = {}) {
       if (Number.isInteger(lsc) && lsc >= 0 && lsc <= 1000000) safeParams.lastStepCount = lsc;
       if (typeof body?.lastStepSig === 'string' && body.lastStepSig.length > 0 && body.lastStepSig.length <= 512) safeParams.lastStepSig = body.lastStepSig;
     }
+  } else if (method === 'GetUserStatus') {
+    if (body?.forceRefresh === true && !body?.passiveQuotaOnly) safeParams.forceRefresh = true;
   } else if (method === 'RetrieveUserQuotaSummary') {
     safeParams.forceRefresh = body?.forceRefresh === true;
     const scope = body?.quotaScope ?? body?.scope;
@@ -1049,14 +1022,35 @@ let ls = findLs(false);
 if (!ls) return { ok: false, error: 'renderer_ls_unavailable' };
 if (params.method === 'Probe') return { ok: true, data: { available: true } };
 const execWithLs = async (activeLs, retry = false) => {
+  const projectQuota = root => {
+    const mapB = (b) => {
+      const w = typeof b?.window === 'string' ? b.window.trim() : '';
+      return {
+        bucketId: b?.bucketId, displayName: b?.displayName, description: b?.description,
+        ...(w ? { window: w } : {}), disabled: Boolean(b?.disabled),
+        remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
+        remainingFraction: b?.remainingFraction ?? b?.remaining?.remainingFraction,
+        remainingAmount: numStr(b?.remainingAmount ?? b?.remaining?.remainingAmount),
+        resetTime: ts(b && b.resetTime),
+      };
+    };
+    const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
+      displayName: g?.displayName, description: g?.description,
+      buckets: Array.isArray(g?.buckets) ? g.buckets.map(mapB) : [],
+    })) : [];
+    const buckets = Array.isArray(root.buckets) ? root.buckets.map(mapB) : [];
+    return (${quotaResponse})(groups, buckets);
+  };
   if (params.method === 'GetUserStatus') {
-    const r = await activeLs.getUserStatus({});
+    const r = await activeLs.getUserStatus(!retry && params.forceRefresh ? { forceRefresh: true } : {});
     const us = (r && r.userStatus) || {};
     const cfgs = (us.cascadeModelConfigData && us.cascadeModelConfigData.clientModelConfigs) || [];
     return {
       ok: true,
       data: {
+        ...(r?.quotaSummary?.groups?.length ? { quotaSummary: projectQuota(r.quotaSummary) } : {}),
         userStatus: {
+          ...(us.isUsingLocalGeminiApiKey === true ? { isUsingLocalGeminiApiKey: true } : {}),
           email: typeof us.email === 'string' ? us.email : undefined,
           name: typeof us.name === 'string' ? us.name : undefined,
           cascadeModelConfigData: {
@@ -1076,30 +1070,14 @@ const execWithLs = async (activeLs, retry = false) => {
     const r = direct
       ? await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {})
       : findReduxQuota();
-    const root = (r && r.response) || r || {};
-    const mapB = (b) => {
-      const w = typeof b?.window === 'string' ? b.window.trim() : '';
-      return {
-        bucketId: b?.bucketId, displayName: b?.displayName, description: b?.description,
-        ...(w ? { window: w } : {}), disabled: Boolean(b?.disabled),
-        remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
-        remainingFraction: b?.remainingFraction ?? b?.remaining?.remainingFraction,
-        remainingAmount: numStr(b?.remainingAmount ?? b?.remaining?.remainingAmount),
-        resetTime: ts(b && b.resetTime),
-      };
-    };
-    const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
-      displayName: g?.displayName, description: g?.description,
-      buckets: Array.isArray(g?.buckets) ? g.buckets.map(mapB) : [],
-    })) : [];
-    const buckets = Array.isArray(root.buckets) ? root.buckets.map(mapB) : [];
+    const root = r?.quotaSummary || r?.response || r || {};
     const stamp = [r?.sourceUpdatedAt, r?.fulfilledTimeStamp, r?.fetchedAt].find(v => v !== undefined);
     const meta = direct ? {
       quotaSource: 'api', refreshCapable: r?.refreshCapable !== false,
       readFailed: r?.readFailed === true || r?.quotaReadFailed === true,
       sourceUpdatedAt: stamp === undefined || Number.isFinite(stamp) ? stamp : null,
     } : r;
-    return { ok: true, data: { ...meta, response: (${quotaResponse})(groups, buckets) } };
+    return { ok: true, data: { ...meta, response: projectQuota(root) } };
   }
   if (params.method === 'GetAllCascadeTrajectories') {
     const maxEntries = Number.isInteger(params.maxEntries) && params.maxEntries >= 1 && params.maxEntries <= 4096 ? params.maxEntries : 1024;
@@ -1293,12 +1271,12 @@ const execWithLs = async (activeLs, retry = false) => {
       const csm = cm.chatStartMetadata;
       const cw = csm && csm.contextWindowMetadata;
       const cmMeta = cm.customMetadata && typeof cm.customMetadata === 'object'
-        ? { used_claude: cm.customMetadata.used_claude, used_non_gemini_model: cm.customMetadata.used_non_gemini_model }
+        ? { model_enum: typeof cm.customMetadata.model_enum === 'string' ? cm.customMetadata.model_enum.slice(0, 256) : undefined, used_claude: cm.customMetadata.used_claude, used_non_gemini_model: cm.customMetadata.used_non_gemini_model }
         : undefined;
       gms.push({
         stepIndices: Array.isArray(g.stepIndices) ? g.stepIndices.map(Number) : [],
         chatModel: {
-          model: numVal(cm.model),
+          model: choiceVal(cm.model),
           modelDisplayName: typeof cm.modelDisplayName === 'string' ? cm.modelDisplayName : undefined,
           responseModel: typeof cm.responseModel === 'string' ? cm.responseModel : undefined,
           responseModelFull: typeof cm.responseModelFull === 'string' ? cm.responseModelFull : undefined,
@@ -1306,7 +1284,7 @@ const execWithLs = async (activeLs, retry = false) => {
           timeToFirstToken: dur(cm.timeToFirstToken),
           streamingDuration: dur(cm.streamingDuration),
           usage: {
-            model: numVal(u.model),
+            model: choiceVal(u.model),
             inputTokens: numStr(u.inputTokens),
             outputTokens: numStr(u.outputTokens),
             thinkingOutputTokens: numStr(u.thinkingOutputTokens),

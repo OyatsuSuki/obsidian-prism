@@ -223,7 +223,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const telOff = getDoc()?.documentElement?.getAttribute?.('data-ag-cs-telemetry') === 'off';
       const p = (async () => {
         try {
-          const req = { conversationId: null, force: isF, quotaRefresh: !!(opts?.quotaRefresh ?? isF), selectLatest: false, includeQuota: true };
+          const req = { conversationId: null, force: isF, quotaRefresh: !!(opts?.quotaRefresh ?? isF), ...(opts?.manual ? { manualQuotaForceRefresh: true } : {}), selectLatest: false, includeQuota: true };
           const host = win.agPulseHost, hm = isFn(host?.getMetrics), isPH = host?.__prismFallback, tel = win.__agPrismTelemetry;
           const br = win.__agPrismMetricsBridge, hasBridge = isFn(br?.getMetrics), mc = isFn(win.__agPrismMetricsCall);
           let snap = null;
@@ -488,7 +488,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
         const now = Date.now();
         if (quotaPending || inCooldown(manualAt, 5000, now)) return;
         manualAt = quotaTabAt = now;
-        void refreshQuota(true);
+        void refreshQuota(true, { manual: true });
       });
       refreshBtn.disabled = !!quotaPending;
       ap(wrap, ap(dv(QC + 'toolbar'), sp('', ui.quotaPoolsTitle || 'Model Quota Pools Remaining'), refreshBtn));

@@ -28,6 +28,7 @@ import {
   atomicWriteFileExclusiveSync,
   atomicWriteFileExclusiveAsync,
 } from '../../src/security/net-guard.mjs';
+import { fetchPinnedDirect } from '../../sidecars/daemon/proxy-fetch-transport.mjs';
 import { MachineTranslateClient } from './machine-translate-client.mjs';
 import serviceLocale from '../../src/utils/service-locale.cjs';
 import serviceMessagesCore from '../../src/utils/service-messages-core.cjs';
@@ -2510,11 +2511,21 @@ export class ThoughtTranslatorService {
     });
   }
 
+  _fetchPinnedDirect(url, init, safety) {
+    const pinnedAddresses = safety.resolvedAddresses;
+    return fetchPinnedDirect(url, init, pinnedAddresses[0], {
+      pinnedAddresses,
+      allowPrivateIp: this._allowPrivateIp,
+      allowInsecureHttp: false,
+      allowTunFakeIp: safety.tunFakeIp === true,
+    });
+  }
+
   async _requestMachineRoute({ url, init = {}, channel = 'direct', proxy = null, engine = 'google', routeId = '' }) {
     const safeInit = { ...(init && typeof init === 'object' ? init : {}), redirect: 'error' };
     const useProxy = channel === 'proxy' && Boolean(proxy);
     const isSocks5 = Boolean(useProxy && (proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:'));
-    await verifyOutboundUrlSafety(url, {
+    const safety = await verifyOutboundUrlSafety(url, {
       dnsLookup: this._dnsLookup,
       skipDnsLookup: isSocks5 || ((this._hasCustomFetch || Boolean(this._machineTransport)) && !this._dnsLookup),
       allowUnresolvedForProxy: useProxy,
@@ -2525,6 +2536,9 @@ export class ThoughtTranslatorService {
     }
     if (useProxy && !this._hasCustomFetch) {
       return this._fetchViaProxy(url, safeInit, proxy);
+    }
+    if (!this._hasCustomFetch && safety.resolvedAddresses?.length) {
+      return this._fetchPinnedDirect(url, safeInit, safety);
     }
     if (!this.fetchImpl) {
       throw new Error('Fetch unavailable in runtime');
@@ -2539,7 +2553,7 @@ export class ThoughtTranslatorService {
     const proxy = target.protocol === 'https:' && !this._hasCustomFetch
       ? await this._resolveProxyForUrlAsync(url, proxyOverride) : null;
     const isSocks5 = Boolean(proxy && (proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:'));
-    await verifyOutboundUrlSafety(url, {
+    const safety = await verifyOutboundUrlSafety(url, {
       dnsLookup: this._dnsLookup,
       skipDnsLookup: isSocks5 || (this._hasCustomFetch && !this._dnsLookup),
       allowUnresolvedForProxy: Boolean(proxy),
@@ -2549,6 +2563,9 @@ export class ThoughtTranslatorService {
     if (lan && !this._hasCustomFetch) return this._fetchNode(target, safeInit, null, lan);
     if (proxy) {
       return this._fetchViaProxy(url, safeInit, proxy);
+    }
+    if (!this._hasCustomFetch && safety.resolvedAddresses?.length) {
+      return this._fetchPinnedDirect(url, safeInit, safety);
     }
     if (!this.fetchImpl) {
       throw new Error('Fetch unavailable in runtime');

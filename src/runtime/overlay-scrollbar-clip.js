@@ -124,7 +124,17 @@
 
     const OVH = T('overview-panel-host'), OVM = `${T('overview-panel')},[data-testid^="overview-panel-host-"]`, F = (v) => typeof v === 'function', Mv = (x) => x?.memoizedState;
     const cOv = () => { if (ovT) { clearTimeout(ovT); ovT = 0; } };
-    const isOvD = (h) => { const s = h?.style; if (!h || !live(h) || !s || h.querySelector?.(OVM)) return false; const g = (p) => { const k = `--overview-panel-${p}reserve`; return parseFloat(s.getPropertyValue?.(k) ?? s[k]) || 0; }; return g('') > 0 || g('gutter-') > 0; };
+    const isOvD = (h) => {
+      if (!h || !live(h) || h.querySelector?.(OVM)) return false;
+      const s = h.style;
+      const reserve = (prefix) => {
+        const k = `--overview-panel-${prefix}reserve`;
+        return parseFloat(s?.getPropertyValue?.(k) ?? s?.[k]) > 0;
+      };
+      if (reserve('') || reserve('gutter-') || h.querySelector?.('[data-overview-gutter-reserve="true"]')) return true;
+      const value = fib?.(h)?.child?.memoizedProps?.value;
+      return value?.reservePx > 0 || value?.gutterReservePx > 0;
+    };
     const healOv = (h) => {
       if (!isOvD(h)) return;
       const t = now(), r = ovH.get(h), n = r && t - r[0] < 1500 ? r[1] : 0;

@@ -5185,3 +5185,33 @@ describe("mascot-hop-transition", () => {
     assert.equal(env.timers.size, 0);
   });
 });
+
+test('hover head pats require two reversals and preserve the press-and-hold gesture', async () => {
+  const { stage, findActorEl } = createInteractiveStageHarness({ mascot: 'quad', reducedMotion: false });
+  const actor = id => stage.getLayoutSnapshot().actors.find(a => a.id === id);
+  const move = (el, xs, buttons = 0) => {
+    for (const clientX of xs) el.dispatch('pointermove', { buttons, clientX, clientY: 60 });
+  };
+  try {
+    const el = findActorEl('clawd');
+    move(el, [20, 30, 40, 50, 48, 51, 49]);
+    assert.notEqual(actor('clawd').pose, 'pet');
+    move(el, [30]);
+    el.dispatch('pointerleave');
+    move(el, [40, 50]);
+    move(el, [20, 40, 20, 40], 1);
+    assert.notEqual(actor('clawd').pose, 'pet');
+    for (const id of ['clawd', 'cat', 'dragon', 'whale']) {
+      const pet = findActorEl(id);
+      pet.dispatch('pointerleave');
+      move(pet, [20, 40, 20, 40]);
+      assert.equal(actor(id).pose, 'pet', id);
+      assert.equal(actor(id).sym, 'heart', id);
+    }
+    el.dispatch('pointerdown', { clientX: 40, clientY: 60 });
+    await new Promise(resolve => setTimeout(resolve, 400));
+    el.dispatch('pointerup', { clientX: 40, clientY: 60 });
+    assert.equal(actor('clawd').pose, 'pet');
+    assert.equal(actor('clawd').pokeCount, 0);
+  } finally { stage.dispose(); }
+});

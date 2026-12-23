@@ -44,7 +44,12 @@ function createHostI18nEnv(initialTime = 1000) {
 
   function notifyObservers(mutation) {
     for (const obs of observerInstances) {
-      if (obs.connected) obs.queue.push(mutation);
+      if (!obs.connected) continue;
+      if (mutation.type === 'attributes') {
+        if (!obs.options.attributes || obs.target !== mutation.target) continue;
+        if (obs.options.attributeFilter && !obs.options.attributeFilter.includes(mutation.attributeName)) continue;
+      } else if (!obs.options[mutation.type]) continue;
+      obs.queue.push(mutation);
     }
   }
   function flushObservers() {
@@ -233,13 +238,16 @@ function createHostI18nEnv(initialTime = 1000) {
       remove() { if (this.parentNode) this.parentNode.removeChild(this); },
       setAttribute(k, v) {
         attrs.set(k, String(v));
+        notifyObservers({ type: 'attributes', target: this, attributeName: k });
         if (k === 'id') this.id = String(v);
         if (k === 'class') this.className = String(v);
         if (k === 'contenteditable') this.isContentEditable = String(v) === 'true';
       },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       hasAttribute(k) { return attrs.has(k); },
-      removeAttribute(k) { attrs.delete(k); },
+      removeAttribute(k) {
+        if (attrs.delete(k)) notifyObservers({ type: 'attributes', target: this, attributeName: k });
+      },
       toggleAttribute(k, f) {
         const on = f === undefined ? !attrs.has(k) : Boolean(f);
         if (on) attrs.set(k, ''); else attrs.delete(k);
@@ -283,7 +291,7 @@ function createHostI18nEnv(initialTime = 1000) {
 
   class MockMutationObserver {
     constructor(cb) { this.cb = cb; this.connected = false; this.queue = []; observerInstances.push(this); }
-    observe() { this.connected = true; }
+    observe(target, options) { this.target = target; this.options = options; this.connected = true; }
     disconnect() { this.connected = false; }
     takeRecords() { return []; }
   }
@@ -359,7 +367,7 @@ function createHostI18nEnv(initialTime = 1000) {
   };
   doc.defaultView = win;
 
-  return { win, doc, html, head, body, makeEl, makeText, docListeners, winListeners, setTimeoutFn, clearTimeoutFn, advanceTime };
+  return { win, doc, html, head, body, makeEl, makeText, docListeners, winListeners, observerInstances, setTimeoutFn, clearTimeoutFn, advanceTime };
 }
 
 // ==================== 1. i18n-core & Auto Language Resolution ====================
@@ -1087,5 +1095,77 @@ test('host-i18n Channel 4 gating, POSIX/Windows locale priority, subframe/non-ho
     assert.equal(rules.isSafeText(input), false);
     assert.equal(rules.safeRe.test(input), false);
     assert.ok(performance.now() - t0 < 10);
+  }
+});
+
+test('v2.43 native localization yields in auto mode and allows explicit translation', () => {
+  for (const lang of ['zh-CN', 'zh-TW', 'ja', 'de', 'ko', 'fr', '']) {
+    const env = createHostI18nEnv();
+    env.html.lang = lang;
+    if (!lang) env.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+    const btn = env.makeEl('button', { attrs: { 'data-testid': 'settings-button' }, text: 'Settings' });
+    env.body.append(btn);
+    assert.deepEqual(hostI18nRuntime.detectExternalLocalization(env.win, env.doc), {
+      detected: true, provider: 'native-host-i18n', reason: 'native-host-i18n',
+    });
+    const inst = hostI18nRuntime.mountHostI18n({ root: env.win, doc: env.doc, dict: HOST_ZH_DICT, mode: 'auto' });
+    try {
+      assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n');
+      assert.equal(inst.getStatus().yielded, true);
+      assert.equal(inst.getStatus().translatedCount, 0);
+      assert.equal(btn.textContent, 'Settings');
+      assert.equal(inst.setMode('on').active, true);
+      assert.equal(btn.textContent, '设置');
+    } finally { inst.destroy(); }
+  }
+  for (const lang of ['', 'en', 'EN-US', 'en-GB', 'ja']) {
+    const env = createHostI18nEnv();
+    env.html.setAttribute('lang', lang);
+    if (lang === 'ja') env.html.setAttribute('data-ag-prism-lang-owned', '1');
+    assert.equal(hostI18nRuntime.detectExternalLocalization(env.win, env.doc).detected, false);
+  }
+});
+
+test('native locale bar mounted after boot stops auto translation without overwriting host updates', () => {
+  const env = createHostI18nEnv();
+  const btn = env.makeEl('button', { attrs: { 'data-testid': 'settings-button' }, text: 'Settings' });
+  env.body.append(btn);
+  const inst = hostI18nRuntime.mountHostI18n({ root: env.win, doc: env.doc, dict: HOST_ZH_DICT, mode: 'auto' });
+  try {
+    assert.equal(btn.textContent, '设置');
+    btn.firstChild.nodeValue = 'Einstellungen';
+    env.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+    env.advanceTime(100);
+    assert.equal(inst.getStatus().reason, 'native-host-i18n');
+    assert.equal(btn.textContent, 'Einstellungen');
+  } finally { inst.destroy(); }
+});
+
+test('late html lang alone yields only after Prism ownership clears, with or without the DOM bus', () => {
+  for (const useBus of [false, true]) for (const owned of [false, true]) {
+    const env = createHostI18nEnv();
+    if (useBus) {
+      vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src/runtime/dom-bus.js'), 'utf8'), env.win);
+    }
+    const bus = env.win.__agPrismDomBus;
+    const btn = env.makeEl('button', { attrs: { 'data-testid': 'settings-button' }, text: 'Settings' });
+    env.body.append(btn);
+    const inst = hostI18nRuntime.mountHostI18n({ root: env.win, doc: env.doc, dict: HOST_ZH_DICT, mode: 'auto' });
+    try {
+      assert.equal(btn.textContent, '设置');
+      if (owned) env.html.setAttribute('data-ag-prism-lang-owned', '1');
+      env.html.setAttribute('lang', 'ja');
+      env.advanceTime(100);
+      if (owned) {
+        assert.equal(inst.getStatus().active, true);
+        assert.equal(btn.textContent, '设置');
+        env.html.removeAttribute('data-ag-prism-lang-owned');
+        env.advanceTime(100);
+      }
+      assert.equal(inst.getStatus().reason, 'native-host-i18n');
+      assert.equal(btn.textContent, 'Settings');
+      if (useBus) assert.equal(bus.getDebugState().subscriberCount, 0);
+      assert.ok(env.observerInstances.every(obs => !obs.connected));
+    } finally { inst.destroy(); bus?.dispose(); }
   }
 });

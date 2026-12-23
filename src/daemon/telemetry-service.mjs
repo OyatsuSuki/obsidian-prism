@@ -508,7 +508,7 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
     const diskCache = allowDiskCache ? getUsageDiskCacheScope(tel, scopeKey, false) : new Map();
 
     if (action === 'list-summaries') {
-      const degraded = Boolean(!allowDiskCache || backendPack?.failed || backendPack?.replaced || backendPack?.deferred);
+      const degraded = Boolean(!allowDiskCache || tel._usageReadRetryAt || backendPack?.failed || backendPack?.replaced || backendPack?.deferred);
       const cachedRecords = [];
       const presentIds = new Set();
       for (const s of backendPack.list) {

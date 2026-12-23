@@ -5,7 +5,9 @@ import { BackgroundStatistics } from './background-statistics.mjs';
 import { dirname, join } from 'node:path';
 import { collectionFailure } from './collection-state.mjs';
 import { createHash } from 'node:crypto';
-import { quotaAccountHash, quotaContextKey, runWithQuotaAccountContext } from '../../../../src/daemon/quota-guard.mjs';
+import { extractModelRouting } from './renderer-rpc-normalizers.mjs';
+import { applyLiveExpiry, parseResetMs } from './usage-keys.mjs';
+import { QuotaForceRefreshGuard, quotaAccountHash, quotaContextKey, runWithQuotaAccountContext } from '../../../../src/daemon/quota-guard.mjs';
 import { AntigravityClient } from './client.mjs';
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
 import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './history.mjs';
@@ -73,13 +75,13 @@ export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
     const rawFrac = qi.remainingFraction ?? qi.remaining?.remainingFraction ?? qi.remaining;
     const fracNum = typeof rawFrac === 'number' || (typeof rawFrac === 'string' && rawFrac.trim() !== '') ? Number(rawFrac) : NaN;
     if (!Number.isFinite(fracNum) || fracNum < 0 || fracNum > 1) continue;
-    const label = String(cfg.label || cfg.displayName || cfg.modelOrAlias?.model || cfg.model || cfg.id || '').trim();
-    const modelId = String(cfg.modelOrAlias?.model || cfg.model || cfg.id || '').trim();
+    const label = String(cfg.label || cfg.displayName || cfg.modelId || cfg.modelOrAlias?.model || cfg.modelOrAlias?.choice?.value || cfg.model || cfg.id || '').trim();
+    const modelId = String(cfg.modelId || cfg.modelOrAlias?.model || cfg.modelOrAlias?.choice?.value || cfg.model || cfg.id || '').trim();
     const hay = `${label} ${modelId}`.toLowerCase();
     let family = 'model';
     let displayName = label || modelId || 'Quota Pool';
     if (/claude|anthropic|gpt|openai|\bo[134]\b/.test(hay)) { family = 'claude'; displayName = 'Claude / GPT'; }
-    else if (/gemini|google|neon|carbon|hydrogen|argon|orchestrator/.test(hay)) { family = 'gemini'; displayName = 'Gemini'; }
+    else if (/gemini|google|neon|carbon|hydrogen|argon|helium|(?:^|[^a-z0-9])m(?:427|535)(?![a-z0-9])|orchestrator/.test(hay)) { family = 'gemini'; displayName = 'Gemini'; }
     else if (modelId || label) { family = (modelId || label).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'model'; }
     const resetTime = toIsoResetTime(qi.resetTime ?? qi.resetAt);
     let winKey = '5h';
@@ -142,6 +144,7 @@ export class MetricsStore {
     this.dataDir = resolvedDataDir;
     this.client = client;
     this.quotaScopeKey = opts.quotaScopeKey;
+    this.quotaGuard = opts.quotaGuard || client._quotaForceRefreshGuard || new QuotaForceRefreshGuard();
     this.serverScope = this.quotaScopeKey || client.server?.scopeKey || 'local';
     this.history = history;
     this.onTrajectory = onTrajectory;
@@ -187,6 +190,7 @@ export class MetricsStore {
   setCdpPort(port) { this.client?.setCdpPort?.(port); }
 
   storageScope(identity = this.identity) { return identity || LOCAL_SCOPE; }
+  localApiKey = null;
   quota = null;
   quotaAt = 0;
   quotaSource = null;
@@ -257,13 +261,9 @@ export class MetricsStore {
     return { ...saved.metrics, transcriptRestoredFromHistory: !!saved.metrics.transcriptStats, restoredFromHistory: true, savedAt: saved.savedAt };
   }
 
-  async refreshQuota(force = false) {
+  async refreshQuota(force = false, manual = false) {
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
     const now = Date.now();
-    const parseResetMs = (w) => {
-      const ms = typeof w?.resetAt === 'string' ? Date.parse(w.resetAt) : NaN;
-      return Number.isFinite(ms) ? ms : NaN;
-    };
     const resetDue =
       now - (this.lastResetRefreshAttemptAt || 0) >= 60000 &&
       Array.isArray(this.quota) &&
@@ -273,62 +273,44 @@ export class MetricsStore {
         const ms = parseResetMs(w);
         return Number.isFinite(ms) && ms <= now && this.quotaAt < ms;
       }));
-    const applyLiveExpiry = (groups) => {
-      if (!Array.isArray(groups)) return groups;
-      let changed = false;
-      const next = groups.map((g) => {
-        if (!g?.windows) return g;
-        let gChanged = false;
-        const nextWin = { ...g.windows };
-        for (const k of ['5h', 'weekly']) {
-          const w = nextWin[k];
-          if (!w || w.available === false || w.disabled === true || w.expired) continue;
-          const ms = parseResetMs(w);
-          if (Number.isFinite(ms) && ms <= now) {
-            nextWin[k] = { ...w, expired: true };
-            gChanged = true;
-          }
-        }
-        if (!gChanged) return g;
-        changed = true;
-        return { ...g, windows: nextWin };
-      });
-      return changed ? next : groups;
-    };
     if (!force && this.quotaDegraded && now < this.quotaDegradedRetryAfter) {
-      if (this.quota) this.quota = applyLiveExpiry(this.quota);
+      if (this.quota) this.quota = applyLiveExpiry(this.quota, now);
       return;
     }
     if (!force && now < this.quotaPrimaryRetryAfter) {
       if (this.quota) {
-        this.quota = applyLiveExpiry(this.quota);
+        this.quota = applyLiveExpiry(this.quota, now);
         return;
       }
       if (this.quotaPrimaryLastError) throw this.quotaPrimaryLastError;
     }
     if (!force && !resetDue && !this.quotaDegraded && this.quota && now - this.quotaAt < 60000) {
-      this.quota = applyLiveExpiry(this.quota);
+      this.quota = applyLiveExpiry(this.quota, now);
       return;
     }
     if (!force && now < this.quotaRetryAfter) {
-      if (this.quota) this.quota = applyLiveExpiry(this.quota);
+      if (this.quota) this.quota = applyLiveExpiry(this.quota, now);
       throw (this.quotaLastError || new Error('GetUserStatus temporarily unavailable'));
     }
     if (this.quotaPending) return this.quotaPending;
     if (resetDue) this.lastResetRefreshAttemptAt = now;
-    const forceUpstreamQuota = Boolean(force || resetDue || this.quotaDegraded || !this.quotaAt || (now - this.quotaAt >= 60000));
+    // Never replay an account status payload as a quota summary.
+    const statusKey = identity => quotaContextKey('status:' + this.serverScope, identity);
+    const decision = this.quotaGuard.prepare({ forceRefresh: manual && this.localApiKey === false }, statusKey(this.identity), false);
+    this.quotaCooldownMs = decision.remainingMs || 0;
+    const forceUpstreamQuota = !this.quotaCooldownMs && Boolean(force || resetDue || this.quotaDegraded || !this.quotaAt || now - this.quotaAt >= 60000);
     let epoch = this.epoch;
     this.quotaPending = (async () => {
       let user;
       try {
-        user = await this.client.call('GetUserStatus');
+        user = await this.client.call('GetUserStatus', decision.body);
       } catch (err) {
         if (!this.owned() || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
         this.quotaFailureCount = Math.min((this.quotaFailureCount || 0) + 1, 5);
         const cooldownMs = Math.min(60000, 5000 * (2 ** (this.quotaFailureCount - 1)));
         this.quotaRetryAfter = Date.now() + cooldownMs;
         this.quotaLastError = err;
-        if (this.quota) this.quota = applyLiveExpiry(this.quota);
+        if (this.quota) this.quota = applyLiveExpiry(this.quota, now);
         throw err;
       }
       if (!this.owned() || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
@@ -341,13 +323,19 @@ export class MetricsStore {
         epoch = this.epoch;
       }
       this.identity = identity;
+      this.modelRouting = extractModelRouting(user);
+      this.localApiKey = user.userStatus?.isUsingLocalGeminiApiKey === true;
+      if (decision.body.forceRefresh) this.quotaGuard.recordSuccess(user, statusKey(identity));
       let fetchedAt, source, degraded, reason;
       let primaryQuota = null;
       let quotaErr = null;
       try {
-        const response = await runWithQuotaAccountContext(
+        const embedded = user.quotaSummary ? quotaMetrics(user.quotaSummary) : [];
+        const usable = embedded.some(group => Object.values(group.windows).some(window =>
+          window.available && !window.disabled && (window.remaining != null || window.amount != null)));
+        const response = usable ? user.quotaSummary : await runWithQuotaAccountContext(
           { accountHash: identity || null, scopeKey: this.serverScope },
-          () => this.client.call('RetrieveUserQuotaSummary', forceUpstreamQuota ? { forceRefresh: true } : {})
+          () => this.client.call('RetrieveUserQuotaSummary', forceUpstreamQuota && this.localApiKey === false ? { forceRefresh: true } : {})
         );
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
         source = response?.quotaSource ?? 'api';
@@ -359,7 +347,8 @@ export class MetricsStore {
         fetchedAt = quotaDate(at)?.getTime() ?? 0;
         // Redux can retain the previous account's buckets across failed reads and retries.
         const fresh = source !== 'redux-cache' || (response.fulfilled === true && fetchedAt > this.quotaBarrier);
-        if (!this.quotaBarrier || (!failed && fresh)) primaryQuota = quotaMetrics(response);
+        if (!this.quotaBarrier || (!failed && fresh)) primaryQuota = usable ? embedded : quotaMetrics(response);
+        if (decision.body.forceRefresh && !degraded && fresh) this.quotaGuard.recordSuccess(response, statusKey(identity));
       } catch (err) {
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
         quotaErr = err;
@@ -429,7 +418,8 @@ export class MetricsStore {
   clearScopeState(pending = null) {
     this.epoch++;
     if (this.identity || this.quota) this.quotaBarrier = Date.now();
-    this.identity = null;
+    this.identity = this.modelRouting = null;
+    this.localApiKey = null;
     this.quotaPending = pending;
     this.transcripts?.reset();
     this.quotaSource = null;
@@ -670,7 +660,7 @@ export class MetricsStore {
       const rawStepsCount = Number(raw?.numTotalSteps ?? raw?.trajectory?.steps?.length);
       if (Number.isSafeInteger(rawStepsCount) && rawStepsCount >= 0) entry.lastStepCount = rawStepsCount;
       if (typeof raw?.lastStepSig === 'string' && raw.lastStepSig) entry.lastStepSig = raw.lastStepSig;
-      const fresh = trajectoryMetrics(raw);
+      const fresh = trajectoryMetrics(raw, null, this.modelRouting);
       fresh.delegatedConversations = [...new Set([...delegatedIds(id, raw, this.client.reader?.summaries || {}), ...(entry.data?.delegatedConversations || [])])].slice(0, 128);
       fresh.taskUsage = this.delegated.request(scope, id, raw, { saved: entry.data?.taskUsage, knownIds: fresh.delegatedConversations, force, isCurrent: current });
       try {
@@ -704,7 +694,7 @@ export class MetricsStore {
     return entry.pending;
   }
 
-  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, includeQuota = true, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
+  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, manualQuotaForceRefresh = false, includeQuota = true, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
     if (cdpPort) this.setCdpPort(cdpPort);
     let connection = 'live', error = null, speed = null, sessionError = null, collection = null;
     try {
@@ -725,7 +715,7 @@ export class MetricsStore {
       }
       if (includeQuota !== false) {
         try {
-          await this.refreshQuota(force || quotaRefresh);
+          await this.refreshQuota(force || quotaRefresh || manualQuotaForceRefresh, manualQuotaForceRefresh);
         } catch (e) {
           connection = this.quota ? 'stale' : 'offline';
           error = e.message;
@@ -776,6 +766,7 @@ export class MetricsStore {
       collection,
       serverTime: new Date().toISOString(),
       quotaContext: quotaContextKey(this.serverScope, this.identity),
+      ...(includeQuota && manualQuotaForceRefresh && this.quotaCooldownMs > 0 ? { quotaCooldownMs: this.quotaCooldownMs } : {}),
       quotaSource: this.quotaSource,
       quotaDegraded: this.quotaDegraded,
       quotaUpdatedAt: quotaDate(this.quotaAt)?.toISOString() ?? null,

@@ -7,16 +7,7 @@ function isEligibleTarget(target) {
   const title = String(target.title || '').trim();
   if (!url) return false;
   const lowUrl = url.toLowerCase();
-  if (
-    lowUrl.startsWith('devtools://') ||
-    lowUrl.startsWith('data:') ||
-    lowUrl.startsWith('about:') ||
-    lowUrl.startsWith('chrome:') ||
-    lowUrl.startsWith('chrome-extension:') ||
-    lowUrl.startsWith('edge:') ||
-    lowUrl.startsWith('blob:') ||
-    lowUrl.startsWith('plugin:')
-  ) {
+  if (/^(?:devtools:\/\/|(?:data|about|chrome(?:-extension)?|edge|blob|plugin|agy-(?:mcp-app|browser-stream|favicon)):)/.test(lowUrl)) {
     return false;
   }
   if (/^(?:untitled|launchpad)$/i.test(title) || /\/launchpad(?:\.html)?(?:[?#]|$)/i.test(lowUrl)) return false;
@@ -41,12 +32,13 @@ function isEligibleTarget(target) {
   return false;
 }
 
-const SENSITIVE_URL_QUERY_RE = /([?&](?:token|auth|signature|key|secret)=)[^&\s#"']+/gi;
+const SENSITIVE_URL_QUERY_RE = /([?&](?:token|auth|signature|key|secret|csrf|_workstationAccessToken|_cloudshellAccessToken)=)[^&\s#"']+/gi;
 
 function redactSensitiveUrl(rawUrl) {
   if (rawUrl === null || rawUrl === undefined) return '';
   return String(rawUrl)
     .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, '$1***@')
+    .replace(/#([^\s"'<>]+)/g, (_, frag) => '#' + frag.replace(/(^|&)t=[^&]+/gi, '$1t=<REDACTED>'))
     .replace(SENSITIVE_URL_QUERY_RE, '$1<REDACTED>');
 }
 

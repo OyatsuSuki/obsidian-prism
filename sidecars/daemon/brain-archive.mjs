@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isTrustedWindowsGeminiRootJunction } from '../../src/utils/fs-safe.cjs';
 import { isDarwinSystemRootSymlink } from '../../src/utils/fs-atomic.cjs';
 import {
   parseDarwinVmStatAvailableMb,
@@ -15,6 +16,11 @@ export {
   parseLinuxMeminfoAvailableMb,
   getAvailableOsMemoryMbAsync,
 };
+
+function safeBrainDirStat(dir, fsImpl = fs) {
+  const st = fsImpl.lstatSync(dir);
+  return st.isSymbolicLink() && isTrustedWindowsGeminiRootJunction(dir, { fsImpl }) ? fsImpl.statSync(dir) : st;
+}
 
 const GUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -68,7 +74,7 @@ export function scanBrainStorageSync(brainDir) {
   const dirsById = new Map();
   let rootStat = null;
   try {
-    rootStat = fs.lstatSync(safeBrainDir);
+    rootStat = safeBrainDirStat(safeBrainDir);
   } catch {
     rootStat = null;
   }
@@ -170,6 +176,9 @@ export async function scanBrainStorageAsync(brainDir, { concurrency = 8, budgetM
   let rootStat = null;
   try {
     rootStat = await fs.promises.lstat(safeBrainDir);
+    if (rootStat.isSymbolicLink() && isTrustedWindowsGeminiRootJunction(safeBrainDir)) {
+      rootStat = await fs.promises.stat(safeBrainDir);
+    }
   } catch {
     rootStat = null;
   }
@@ -236,7 +245,7 @@ export function assertChainNoSymlinkSync(targetPath, label = 'path', { fsImpl = 
     try {
       const st = fsImpl.lstatSync(cur);
       if (st.isSymbolicLink()) {
-        if (isDarwinSystemRootSymlink(cur, { platform, fsImpl })) continue;
+        if (isDarwinSystemRootSymlink(cur, { platform, fsImpl }) || isTrustedWindowsGeminiRootJunction(cur, { platform, fsImpl })) continue;
         throw new Error(`Refusing symlink in ${label}: ${cur}`);
       }
     } catch (err) {
@@ -386,7 +395,7 @@ export function archiveBrainForItems({
     return { movedBrainCount: 0, movedBrainBytes: 0, failedBrain: [] };
   }
   try {
-    const st = fsImpl.lstatSync(resolvedBrain);
+    const st = safeBrainDirStat(resolvedBrain, fsImpl);
     if (st.isSymbolicLink() || !st.isDirectory()) {
       return { movedBrainCount: 0, movedBrainBytes: 0, failedBrain: [] };
     }

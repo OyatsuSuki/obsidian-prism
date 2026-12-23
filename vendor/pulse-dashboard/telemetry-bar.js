@@ -180,7 +180,7 @@
    doc.querySelectorAll(`[${NATIVE_ATTR}="1"]`).forEach((n) => { n.remove(); });
    try { getFusion()?.clearNativeQuotaAlerts?.(doc); } catch {}
   };
-  const ensureClassicCard = () => classicCard || (getFusion()?.createClassicCard ? (classicCard = getFusion().createClassicCard({ win, doc, onRefresh: (a) => refresh({ immediate: true, force: true, quotaRefresh: true, includeQuota: true, conversationId: convIdForEl(win, doc, a || activeClassicFooter) }) })) : null);
+  const ensureClassicCard = () => classicCard || (getFusion()?.createClassicCard ? (classicCard = getFusion().createClassicCard({ win, doc, onRefresh: (a) => refresh({ immediate: true, force: true, quotaRefresh: true, manualQuotaForceRefresh: true, includeQuota: true, conversationId: convIdForEl(win, doc, a || activeClassicFooter) }) })) : null);
   const buildClassicPayload = (f) => {
    const snap = snapFor(f), { kpis, pills } = buildPopoverRows(snap?.speed, getStrings(cfg.language), convIdForEl(win, doc, f));
    return { snap, lang: cfg.language, kpis, pills, pct: readNativeContextPct(doc, snap, trigFor(f)), fmtCompact: formatCompactTokens };
@@ -357,7 +357,7 @@
    }
    lastKey = key;
    capSet(revisions, key, revision, 16);
-   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, includeQuota, selectLatest: true, includeConversations: false })
+   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, ...(o.manualQuotaForceRefresh ? { manualQuotaForceRefresh: true } : {}), includeQuota, selectLatest: true, includeConversations: false })
     .then((snap) => {
      if (!snap || typeof snap !== 'object' || !guardLive() || revisions.get(key) !== revision) return latestSnap;
      if (revision < contextRevision && snap.quotaContext !== latestSnap?.quotaContext) return latestSnap;

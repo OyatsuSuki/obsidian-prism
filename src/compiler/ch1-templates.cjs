@@ -17,6 +17,21 @@ const {
 } = require('../config/schema.cjs');
 const { minifySingleSource } = require('./js-string-pool.cjs');
 
+// Retire the old setter on upgrade and removal. Already wrapped modules
+// remain intact until the renderer reloads because their originals are private.
+const LEGACY_GFM_CLEANUP = `try {
+  const G = globalThis, key = 'remark-gfm';
+  if (G.__agStGfm) {
+    const descriptor = Object.getOwnPropertyDescriptor(G, key);
+    if (descriptor?.configurable && descriptor.get && descriptor.set) {
+      const value = G[key];
+      if (value === undefined) delete G[key];
+      else Object.defineProperty(G, key, { value, writable: true, configurable: true, enumerable: true });
+    }
+    delete G.__agStGfm;
+  }
+} catch {}`;
+
 // Channel 1 自身实际消费的最小运行时 key 集（Omni / InlineDiff 均在各自独立通道内自带完整 8 语表，无需重复打入 Channel 1 bootCfg）
 const CH1_RUNTIME_UI_KEYS = Object.freeze([
   'cacheRead', 'cacheShort', 'effortTitle', 'fiveHourLabel',
@@ -264,17 +279,13 @@ function createCh1Templates({
       const T = (x) => { try { return x(); } catch {} }, p = (s) => s.split(','), j = (s, h) => p(s).map(h);
       const g = (i) => D.getElementById?.(i), Q = (s) => D.querySelectorAll?.(s) || [], q = (s) => T(() => D.querySelector(s));
       const V = ${JSON.stringify(pluginVersion)}, I = ${JSON.stringify(STYLE_ID)}, L = ${JSON.stringify(LEGACY_STYLE_ID)}, U = 'Sidecar daemon offline';
-      if (!G.__agStGfm && T(() => W.top == W)) {
-        const k = 'remark-gfm', Z = Object, d = T(() => Z.getOwnPropertyDescriptor(G, k)), w = (v) => {
-          const o = O(v) && f(v.default) && !v.default.__agSt && v.default;
-          if (!o) return v;
-          const n = function (x) { return o.call(this, x?.singleTilde != null ? x : { ...x, singleTilde: !1 }); };
-          n.__agSt = 1;
-          return { ...v, __esModule: !0, default: n };
-        };
-        let c = d && w(d.value);
-        if (!d || d.configurable) T(() => Z.defineProperty(G, k, { configurable: !0, enumerable: !0, get: () => c, set: (v) => { const b = !c && !d; c = w(v); if (b && c?.default?.__agSt) G.__agStGfm = 2; } }));
-        G.__agStGfm = 1;
+      // Release the previous runtime's DOM-bus subscription before refresh or replacement.
+      ${LEGACY_GFM_CLEANUP}
+      const legacyGuard = '__agPrismStGuard';
+      if (W[legacyGuard] || G[legacyGuard]) {
+        T(() => (W[legacyGuard] || G[legacyGuard]).destroy?.(D));
+        T(() => delete W[legacyGuard]);
+        T(() => delete G[legacyGuard]);
       }
       const X = (s) => {
         if (!S(s) || !s.includes(':is(')) return s;
@@ -442,7 +453,7 @@ function createCh1Templates({
       };
       const m = (e) => {
         T(() => W.__agPrismRippleWorker?.disposeAll?.());
-        j('__agPrismTelemetry,__agPrismEffortSlider,__agPrismThought,__agPrismOmni,__agPrismContextMenu,__agPrismStGuard' + (e ? ',' + e : ''), (k) => T(() => W[k]?.destroy?.()));
+        j('__agPrismTelemetry,__agPrismEffortSlider,__agPrismThought,__agPrismOmni,__agPrismContextMenu' + (e ? ',' + e : ''), (k) => T(() => W[k]?.destroy?.()));
       };
       const s = () => {
         m('__agPrism,__agPrismInlineDiff,__agPrismHostI18n,__agPrismPeriodicStub,__agPrismPeriodicPicker,__agPrismProjectPartitions,__agPrismCssMgr');
@@ -454,7 +465,7 @@ function createCh1Templates({
         });
         j('__agPrismRepoBridge,__agPrismThoughtBridge,__agPrismUsageBridge,__agPrismOmniBridge', (k) => T(() => W[k]?.dispose?.()));
         [I, L, ...p('ag-prism-settings-v101-css,ag-prism-studio-v101-css,ag-prism-omni-css,ag-prism-inline-diff-css,ag-prism-periodic-stub-css,ag-prism-periodic-picker-css')].map((i) => T(() => g(i)?.remove()));
-        j('__agPrismCssMgr,__agPrismStGuard,__agPrismPeriodicStub,__agPrismPeriodicStubFactory,__agPeriodicPendingOpen,__agPeriodicFullLoaded,__agPeriodicStubHash,__agPrismThought,__agPrismThoughtSettingsUi,__agPrismInlineDiff,__agPrismInlineDiffFactory,__agPrismInlineDiffResolve,__agPrismOmni,__agPrismContextMenu,__agPrism,__agClaudeStyle', (k) => { delete W[k]; delete G[k]; });
+        j('__agPrismCssMgr,__agPrismPeriodicStub,__agPrismPeriodicStubFactory,__agPeriodicPendingOpen,__agPeriodicFullLoaded,__agPeriodicStubHash,__agPrismThought,__agPrismThoughtSettingsUi,__agPrismInlineDiff,__agPrismInlineDiffFactory,__agPrismInlineDiffResolve,__agPrismOmni,__agPrismContextMenu,__agPrism,__agClaudeStyle', (k) => { delete W[k]; delete G[k]; });
         j(',Factory,Ui,Host', (x) => { const k = '__agPrismProjectPartitions' + x; delete W[k]; delete G[k]; });
       };
       const r = () => String(D.readyState || '');
@@ -463,7 +474,7 @@ function createCh1Templates({
         if (T(() => W.top && W.top !== W)) return x;
         const a = S(W.location?.href) ? W.location.href : ''; if (!a) return k;
         const l = a.toLowerCase(), t = String(D.title || '');
-        if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/.test(l)) return x;
+        if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin|agy-(?:mcp-app|browser-stream|favicon)):)/.test(l)) return x;
         if (/^(?:vscode-file|app):\\/\\/|^about:/.test(l)) return /^(?:untitled|launchpad)$/i.test(t.trim()) || /\\/launchpad(?:\\.html)?(?:[?#]|$)/.test(l) ? x : k;
         const z = /^(https?):\\/\\/(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(\\/[^?#]*)?(?:[?#]|$)/.exec(l);
         if (!z) return /^https?:/.test(l) ? x : k;
@@ -501,7 +512,6 @@ function createCh1Templates({
           J(z);
           const c = (f(z?.getState) ? z.getState()?.cfg : null) || b;
           T(() => M()?.sync?.());
-          T(() => G.__agPrismStGuard?.start?.(D));
           const x = W.__agPrismOmni;
           T(() => (c?.omniModule == 'off' ? x?.destroy?.() : x?.sync?.(c, W.__agPrismOmniServerMeta || null)));
           a.hasAttribute('data-ag-prism') || a.setAttribute('data-ag-prism', V);
@@ -537,6 +547,7 @@ function createCh1Templates({
 }
 
 module.exports = {
+  LEGACY_GFM_CLEANUP,
   CH1_RUNTIME_UI_KEYS,
   normalizeLangIdNode,
   extractSingleLangRuntimeSlice,
