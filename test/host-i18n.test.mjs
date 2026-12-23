@@ -693,6 +693,43 @@ test('2.43 native host i18n rolls back auto translations after the startup detec
   }
 });
 
+for (const standaloneCharData of [false, true]) {
+  test(`late attribute-only html.lang yields only after Prism releases ownership (${standaloneCharData ? 'standalone' : 'domBus'})`, () => {
+    for (const owned of [false, true]) {
+      const env = createConflictDomEnv({ standaloneCharData });
+      const html = env.doc.documentElement;
+      const btn = env.body.append(env.mkEl('button', { text: 'Settings' }));
+      const inst = runtime.mountHostI18n({
+        root: env.win, doc: env.doc, mode: 'auto', dict: { exact: { Settings: '设置' } },
+        nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+        rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+      });
+      try {
+        env.setTimeoutFn(() => {}, 2000);
+        env.drainAllTimers();
+        assert.equal(btn.textContent, '设置');
+        if (owned) html.setAttribute('data-ag-prism-lang-owned', '1');
+        html.setAttribute('lang', 'ja');
+        env.drainMicrotasks();
+        if (owned) {
+          assert.equal(inst.getStatus().active, true);
+          assert.equal(btn.textContent, '设置');
+          html.removeAttribute('data-ag-prism-lang-owned');
+          env.drainMicrotasks();
+        }
+        assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n');
+        assert.equal(inst.getStatus().yielded, true);
+        assert.equal(btn.textContent, 'Settings');
+        assert.equal(html.getAttribute('lang'), 'ja');
+        assert.ok(env.observers.every(o => !o.active), 'yield disconnects observers');
+      } finally {
+        inst.destroy();
+        env.dispose();
+      }
+    }
+  });
+}
+
 test('Layer 2 zero-signature unknown external plugin auto-yield via Chrome UI sampling & anchor words', () => {
   const dict = { exact: { Settings: '设置', Cancel: '取消', Save: '保存' }, patterns: [] };
 
@@ -5732,7 +5769,7 @@ function createConflictDomEnv(envOpts = {}) {
   };
 
   return {
-    doc, win, body, mkEl, mkText, MicroMO, revMod, timers,
+    doc, win, body, mkEl, mkText, MicroMO, revMod, timers, observers,
     nowFn: () => now, setTimeoutFn, clearTimeoutFn, rafFn, cancelRafFn,
     drainMicrotasks, drainAllTimers,
     dispose: () => domBusMod.dispose(doc, win),

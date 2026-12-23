@@ -644,7 +644,7 @@ if (win && _t2OwnIg) try { win.__agPrismT2OwnIg = _t2OwnIg; } catch (e) {}
 var exemptElements=new WeakSet(),exemptNodes=new WeakSet(),processedAlerts=new WeakSet(),_xa=new WeakMap();
 var _mTx = _cwnt(), _mAt = _cwnt(), _t2M = _cwnt(), _blkT = _cwnt(), _ancE = _cwnt();
 var tier1State = null, offRetryTimers = new Set(), inOffRetryPass = false;
-var observer = null, observing = false, dirtyObserver = null, _dpa = false, winBlurObserver = null;
+var observer = null, observing = false, dirtyObserver = null, _dpa = false, rootUnsubs = [];
 var _pffs = false, _psrs = false, _pcvr = false;
 var _pns = [], _pnSet = new Set(), _phcn = [];
 var rafId = null, hoverScanTimer = null, hoverRafId = null, hoverCardTimer = null, focusWakeTimer = null, slashPopupScanTimer = null, slashPopupOpenHint = false, layer2bTimers = [];
@@ -820,7 +820,7 @@ if (focusWakeTimer !== null) { try { clearTimeoutFn(focusWakeTimer); } catch (e)
 function _catl() {
 _dDrt(); _clrScChar(); _onDomMut = null; dirtyObserver = null; clearOffRetryTimers(); _cpwt();
 while (layer2bTimers.length > 0) { try { clearTimeoutFn(layer2bTimers.pop()); } catch (e) {} }
-if (winBlurObserver) { try { winBlurObserver.disconnect(); } catch (e) {} winBlurObserver = null; }
+while (rootUnsubs.length) { try { rootUnsubs.pop()(); } catch (e) {} }
 if (doc && isFn(doc.removeEventListener)) {
 if (domReadyHandler) doc.removeEventListener('DOMContentLoaded', domReadyHandler);
 if (hoverHandler) {
@@ -2306,34 +2306,34 @@ if (!state.active || state.destroyed) return;
 if (observer && (!isPaused() || (state.mode === 'auto' && nowFn() - bootAt <= _L2W))) {
 _rObs();
 }
-var rootAttrs = ['data-ag-cs-win-blur', 'data-ag-pp-open'];
-if (state.mode === 'auto') rootAttrs.push('lang');
-var onWinBlurMuts = function (muts) {
+function watchRootAttrs(id, attrs, onChange) {
+function handler(muts) {
 if (!state.active || state.destroyed) return;
-var sawPauseAttr = false;
-for (var wi = 0; wi < muts.length; wi++) {
-var attrName = muts[wi].attributeName;
-if (muts[wi].type !== 'attributes') continue;
-if (attrName === 'lang' && state.mode === 'auto' && muts[wi].target === doc.documentElement) {
-var langCheck = detectLayer1External(win, doc, ownedLang);
-if (langCheck.provider === 'native-host-i18n') return yieldAndRollback('external-ui-zh', langCheck.provider);
+for (var i = 0; i < muts.length; i++) {
+var m = muts[i];
+if (m.type === 'attributes' && (!m.target || m.target === doc.documentElement) && attrs.indexOf(m.attributeName) !== -1) return onChange();
 }
-if (!attrName || attrName === 'data-ag-cs-win-blur' || attrName === 'data-ag-pp-open') sawPauseAttr = true;
 }
-if (!sawPauseAttr) return;
-if (isPaused()) _eHib();
-else if (hibernating || !observing) _wHib();
-};
-if (doc.documentElement) {
 if (domBusInst && isFn(domBusInst.subscribe)) {
-winBlurObserver = { disconnect: domBusInst.subscribe('host-i18n-blur', onWinBlurMuts, { doc: doc, win: win, priority: 'high', observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: rootAttrs } }) };
+rootUnsubs.push(domBusInst.subscribe(id, handler, { doc: doc, win: win, priority: 'high', observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: attrs } }));
 } else if (MutationObserverClass) {
 try {
-winBlurObserver = new MutationObserverClass(onWinBlurMuts);
-winBlurObserver.observe(doc.documentElement, { attributes: true, attributeFilter: rootAttrs });
-} catch (e) { winBlurObserver = null; }
+var mo = new MutationObserverClass(handler);
+mo.observe(doc.documentElement, { attributes: true, attributeFilter: attrs });
+rootUnsubs.push(function () { mo.disconnect(); });
+} catch (e) {}
 }
 }
+if (state.mode === 'auto') {
+watchRootAttrs('host-i18n-lang', ['lang', 'data-ag-prism-lang-owned'], function () {
+var langCheck = detectLayer1External(win, doc, ownedLang);
+if (langCheck.provider === 'native-host-i18n') yieldAndRollback('external-ui-zh', langCheck.provider);
+});
+}
+watchRootAttrs('host-i18n-blur', ['data-ag-cs-win-blur', 'data-ag-pp-open'], function () {
+if (isPaused()) _eHib();
+else if (hibernating || !observing) _wHib();
+});
 // Layer 2b delayed-plugin check within 1200ms window (auto mode only)
 if (state.mode === 'auto') {
 var checkDelays = [450, 1150];
