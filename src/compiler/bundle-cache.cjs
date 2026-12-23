@@ -483,7 +483,8 @@ function createBundleCache({
   }
 
   function buildInjectExpression(customConfig, opts = null) {
-    const config = customConfig ? reconcileConfigAliases(customConfig) : readConfig();
+    const baseConfig = customConfig ? reconcileConfigAliases(customConfig) : readConfig();
+    const config = opts?.force === true ? { ...baseConfig, __forceSingleTilde: true } : baseConfig;
     let _lazyUiSlice = undefined;
     const getUiSlice = () => {
       if (_lazyUiSlice === undefined) _lazyUiSlice = templates.buildRuntimeUiSlicePayload(config);

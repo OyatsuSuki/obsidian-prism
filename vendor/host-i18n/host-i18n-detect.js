@@ -94,7 +94,24 @@ if (o.__AGY_ZHCN_PANEL_ONLY__ === true || (o.__AGY_ZHCN__ && typeof o.__AGY_ZHCN
 }
 return false;
 }
-function detectLayer1External(rootObj, doc) {
+function detectNativeHostI18n(doc, ownedLang) {
+var el = doc && doc.documentElement;
+if (el && !hasAttr(el, 'data-ag-prism-lang-owned')) {
+var lang = String(getAttr(el, 'lang') || el.lang || '').trim();
+if (lang && lang !== ownedLang && !/^en(?:$|[-_])/i.test(lang)) {
+return { hit: true, provider: 'native-host-i18n', detail: 'html-lang:' + lang };
+}
+}
+try {
+if (doc && isFn(doc.querySelector) && doc.querySelector('[data-testid="auto-locale-butter-bar"]')) {
+return { hit: true, provider: 'native-host-i18n', detail: 'dom:auto-locale-butter-bar' };
+}
+} catch (e) {}
+return null;
+}
+function detectLayer1External(rootObj, doc, ownedLang) {
+var nativeHost = detectNativeHostI18n(doc, ownedLang);
+if (nativeHost) return nativeHost;
 var acePanelOnly = isAcePanelOnly(rootObj);
 if (rootObj) {
 for (var g = 0; g < EXTERNAL_GLOBAL_SIGNATURE_GROUPS.length; g++) {
@@ -158,12 +175,6 @@ for (var j = 0; j < KNOWN_EXTERNAL_ATTRS.length; j++) {
 var attr = KNOWN_EXTERNAL_ATTRS[j];
 if ((docEl && hasAttr(docEl, attr)) || (body && hasAttr(body, attr))) {
 return { hit: true, provider: 'generic-external', detail: 'attr:' + attr };
-}
-}
-if (docEl && !hasAttr(docEl, 'data-ag-prism-lang-owned')) {
-var htmlLang = String(getAttr(docEl, 'lang') || docEl.lang || '').trim();
-if (/^zh(?:$|[-_])/i.test(htmlLang)) {
-return { hit: true, provider: 'html-lang-zh', detail: 'html-lang:' + htmlLang };
 }
 }
 }
@@ -257,8 +268,9 @@ ratio: ratio,
 };
 }
 function detectExternalLocalization(rootObj, doc, options) {
-if (options && (options.locale === 'tr' || options.locale === 'vi' || options.locale === 'pt-BR')) return { detected: false, layer: 0, reason: null, provider: null, detail: null };
-var l1 = detectLayer1External(rootObj, doc);
+var nativeOnly = options && (options.locale === 'tr' || options.locale === 'vi' || options.locale === 'pt-BR');
+var l1 = nativeOnly ? detectNativeHostI18n(doc, options.ownedLang) : detectLayer1External(rootObj, doc);
+if (!l1) return { detected: false, layer: 0, reason: null, provider: null, detail: null };
 if (l1.hit) return { detected: true, layer: 1, reason: 'external-ui-zh', provider: l1.provider || 'generic-external', detail: l1.detail };
 var l2 = detectLayer2ChromeZh(doc, options);
 if (l2.hit) return { detected: true, layer: 2, reason: 'external-ui-zh', provider: 'generic-zh-dom', detail: l2 };

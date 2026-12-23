@@ -621,6 +621,78 @@ test('Layer 1 auto-yield: known global flags, root attributes, and html[lang="zh
   assert.equal(envLang.observerInstances.length, 0);
 });
 
+test('2.43 native host i18n yields in auto for non-English lang or the locale bar, preserving explicit on', () => {
+  const dict = { exact: { Settings: '设置' }, patterns: [] };
+  for (const lang of ['zh-CN', 'zh-TW', 'ja', 'de', 'fr', 'ko', 'en', 'EN-us', '', null]) {
+    const env = createTestEnv();
+    if (lang !== null) env.doc.documentElement.setAttribute('lang', lang);
+    const btn = env.makeEl('button', { text: 'Settings' });
+    env.doc.body.append(btn);
+    if (lang === null) env.doc.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+    const inst = runtime.mountHostI18n({ root: env.win, doc: env.doc, dict, mode: 'auto' });
+    const native = !['en', 'EN-us', ''].includes(lang);
+    assert.equal(inst.getStatus().detectedProvider, native ? 'native-host-i18n' : null, lang);
+    assert.equal(inst.getStatus().yielded, native, lang);
+    assert.equal(btn.textContent, native ? 'Settings' : '设置', lang);
+    if (native) assert.equal(env.observerInstances.length, 0);
+    inst.setMode('on');
+    assert.equal(btn.textContent, '设置');
+    inst.destroy();
+  }
+});
+
+test('2.43 native host i18n takes priority over Ch4 locale writes and rolls back late detection', () => {
+  for (const locale of ['tr', 'vi', 'pt-BR']) {
+    const env = createTestEnv(1000);
+    const html = env.doc.documentElement;
+    html.setAttribute('lang', 'ja');
+    const btn = env.makeEl('button', { text: 'Settings' });
+    env.doc.body.append(btn);
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, locale, mode: 'auto', dict: { exact: { Settings: 'Translated' } },
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+    });
+    assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n');
+    assert.equal(html.getAttribute('lang'), 'ja');
+    html.setAttribute('lang', 'en');
+    inst.setMode('auto', true);
+    env.advanceTime(500);
+    assert.equal(html.getAttribute('lang'), locale);
+    assert.equal(btn.textContent, 'Translated');
+    env.doc.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+    env.advanceTime(700);
+    assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n');
+    assert.equal(btn.textContent, 'Settings');
+    assert.equal(html.getAttribute('lang'), 'en');
+    inst.destroy();
+  }
+});
+
+test('2.43 native host i18n rolls back auto translations after the startup detection window', () => {
+  for (const signal of ['lang', 'bar']) {
+    const env = createTestEnv(1000);
+    const btn = env.makeEl('button', { text: 'Settings' });
+    env.doc.body.append(btn);
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, mode: 'auto', dict: { exact: { Settings: '设置' } },
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+    });
+    env.advanceTime(2000);
+    assert.equal(btn.textContent, '设置');
+    if (signal === 'lang') {
+      env.doc.documentElement.setAttribute('lang', 'fr');
+      const observer = env.observerInstances.find(o => o.options?.attributeFilter?.includes('lang'));
+      observer?.cb([{ type: 'attributes', attributeName: 'lang', target: env.doc.documentElement }]);
+    } else {
+      env.doc.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+      env.flushObservers();
+    }
+    assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n', signal);
+    assert.equal(btn.textContent, 'Settings');
+    inst.destroy();
+  }
+});
+
 test('Layer 2 zero-signature unknown external plugin auto-yield via Chrome UI sampling & anchor words', () => {
   const dict = { exact: { Settings: '设置', Cancel: '取消', Save: '保存' }, patterns: [] };
 

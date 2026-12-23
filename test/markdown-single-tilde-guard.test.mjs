@@ -131,6 +131,44 @@ test('Fiber-free single-tilde guard contains ZERO __reactFiber$ references and m
   assert.ok(raw.length <= 40 * 1024, 'guard file must be <= 40 KB');
 });
 
+test('2.43 native singleTilde skips both layers unless forced, preserving older and unknown hosts', () => {
+  const src = fs.readFileSync(GUARD_PATH, 'utf8');
+  for (const [userAgent, appVersion, force, active] of [
+    ['Antigravity/2.43.0 Chrome/152.0.7977.167 Electron/44.9.1', undefined, false, false],
+    ['Antigravity/2.50.0', undefined, false, false],
+    ['Antigravity/3.0.0', undefined, false, false],
+    ['Chrome/152.0', '2.43.0', false, false],
+    ['Antigravity/2.42.0', '2.43.1', false, false],
+    ['Antigravity/2.43.0', undefined, true, true],
+    ['Antigravity/2.42.9', undefined, false, true],
+    ['Chrome/152.0', '2.38.0', false, true],
+    ['Chrome/152.0', undefined, false, true],
+  ]) {
+    const label = JSON.stringify({ userAgent, appVersion, force });
+    const document = makeMiniDoc();
+    const ctx = vm.createContext({
+      navigator: { userAgent }, __APP_CONFIG__: { appVersion },
+      document: { readyState: 'loading', addEventListener() {} },
+    });
+    ctx.window = ctx.top = ctx;
+    vm.runInContext(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG, { force, noDiskCache: true }), ctx);
+    assert.equal(!!Object.getOwnPropertyDescriptor(ctx, 'remark-gfm')?.set, active, label);
+    assert.equal(ctx.__agStGfm, active ? 1 : undefined, label);
+
+    let subscriptions = 0, scans = 0;
+    ctx.__agDomBus = { subscribe() { subscriptions++; return () => {}; } };
+    const query = document.querySelectorAll.bind(document);
+    document.querySelectorAll = sel => { scans++; return query(sel); };
+    vm.runInContext(src, ctx);
+    const guard = ctx.__agPrismStGuard;
+    assert.equal(guard.start(document, { force }).active, active, label);
+    assert.equal(subscriptions, Number(active), label);
+    assert.equal(scans > 0, active, label);
+    assert.equal(!!document.getElementById(guard.STYLE_ID), active, label);
+    guard.destroy(document);
+  }
+});
+
 test('Layer 1 pre-boot trap wraps remark-gfm, forces singleTilde:false, and keeps Ch1 auto < 450,000 B', () => {
   assert.ok(fs.existsSync(GUARD_PATH), 'src/runtime/markdown-single-tilde-guard.js must exist');
   assert.ok(

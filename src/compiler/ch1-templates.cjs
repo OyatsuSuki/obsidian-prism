@@ -271,7 +271,11 @@ function createCh1Templates({
       const T = (x) => { try { return x(); } catch {} }, p = (s) => s.split(','), j = (s, h) => p(s).map(h);
       const g = (i) => D.getElementById?.(i), Q = (s) => D.querySelectorAll?.(s) || [], q = (s) => T(() => D.querySelector(s));
       const V = ${JSON.stringify(pluginVersion)}, I = ${JSON.stringify(STYLE_ID)}, L = ${JSON.stringify(LEGACY_STYLE_ID)}, U = 'Sidecar daemon offline';
-      if (!G.__agStGfm && T(() => W.top == W)) {
+      const boot = __AG_INJ_BOOTCFG__;
+      // Antigravity 2.43+ sets singleTilde:false in all three Markdown pipelines.
+      const nativeTilde = /\\bAntigravity\\/(?:2\\.(?:4[3-9]|[5-9]\\d|\\d{3,})|(?:[3-9]|\\d{2,})\\.\\d+)\\b/i;
+      if (!G.__agStGfm && T(() => W.top == W) && (boot.__forceSingleTilde === true ||
+          !T(() => nativeTilde.test(G.navigator?.userAgent) || nativeTilde.test('Antigravity/' + W.__APP_CONFIG__?.appVersion)))) {
         const k = 'remark-gfm', Z = Object, d = T(() => Z.getOwnPropertyDescriptor(G, k)), w = (v) => {
           const o = O(v) && f(v.default) && !v.default.__agSt && v.default;
           if (!o) return v;
@@ -502,7 +506,7 @@ function createCh1Templates({
         r() != 'complete' && W.addEventListener?.('load', () => { h() == 'reject' && s(); }, o);
         try {
           K(); B();
-          const b = __AG_INJ_BOOTCFG__;
+          const b = boot;
           _c = b;
           if (T_(b?.themeId)) {
             a.setAttribute('data-ag-theme-id', b.themeId);
@@ -531,7 +535,7 @@ function createCh1Templates({
           J(z);
           const c = (f(z?.getState) ? z.getState()?.cfg : null) || b;
           T(() => M()?.sync?.());
-          T(() => G.__agPrismStGuard?.start?.(D));
+          T(() => G.__agPrismStGuard?.start?.(D, { force: b.__forceSingleTilde }));
           const x = W.__agPrismOmni;
           T(() => (c?.omniModule == 'off' ? x?.destroy?.() : x?.sync?.(c, W.__agPrismOmniServerMeta || null)));
           a.hasAttribute('data-ag-prism') || a.setAttribute('data-ag-prism', V);

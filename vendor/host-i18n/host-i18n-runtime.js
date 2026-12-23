@@ -611,7 +611,7 @@ var doc = opts.doc || (win && win.document) || (typeof document !== 'undefined' 
 try { if (win && win.__agPrismHostI18n && isFn(win.__agPrismHostI18n.destroy)) win.__agPrismHostI18n.destroy(); } catch (e) {}
 var mode = opts.mode === 'on' || opts.mode === 'off' ? opts.mode : 'auto';
 var locale = opts.locale === 'tr' || opts.locale === 'vi' || opts.locale === 'pt-BR' || opts.locale === 'zh-TW' ? opts.locale : 'zh-CN';
-var initialHtmlLang = doc && doc.documentElement ? getAttr(doc.documentElement, 'lang') : null;
+var initialHtmlLang, ownedLang = null;
 var nowFn = isFn(opts.nowFn) ? opts.nowFn : function () { return Date.now(); };
 var perfNowFn = isFn(opts.perfNowFn) ? opts.perfNowFn : isFn(opts.nowFn) ? nowFn : (typeof performance !== 'undefined' && isFn(performance.now) ? function () { return performance.now(); } : nowFn);
 var setTimeoutFn = isFn(opts.setTimeoutFn) ? opts.setTimeoutFn : function (fn, ms) { return setTimeout(fn, ms); };
@@ -895,6 +895,11 @@ state.detectedProvider = yieldedFlag ? providerName || null : null; state.yielde
 hibernating = _pwb = _hd = _mwp = _isd = inOffRetryPass = false;
 lastFastPassAt = lastFastPassCount = 0;
 _catl(); _rbas(); _rt1s(); _rtrc();
+if (ownedLang && doc.documentElement && getAttr(doc.documentElement, 'lang') === ownedLang) try {
+if (initialHtmlLang === null) doc.documentElement.removeAttribute('lang');
+else doc.documentElement.setAttribute('lang', initialHtmlLang);
+} catch (e) {}
+ownedLang = null;
 _pns.length = 0; _pnSet.clear(); _den.clear(); _gcr.length = 0;
 if (removeRootAttrFlag) removeRootStatusAttr(); else setRootStatusAttr(nextStatus);
 }
@@ -902,7 +907,7 @@ function yieldAndRollback(reason, providerName) {
 if (state.yielded || state.status === 'yielded') return;
 var rp = providerName || null;
 if (!rp && (reason === 'external-ui-zh' || reason === 'conflict-breaker')) {
-var l1 = detectLayer1External(win, doc);
+var l1 = detectLayer1External(win, doc, ownedLang);
 rp = l1.hit ? l1.provider : reason === 'external-ui-zh' ? 'generic-zh-dom' : 'conflict-breaker';
 }
 teardownRuntime('yielded', reason, true, rp, false);
@@ -992,7 +997,7 @@ _core(el);exemptElements.add(el);_blkT.add(el);
 if(!isAttrConflict)exemptDirectTextChildren(el);
 if(state.status!=='off-blocked'){
 state.status='off-blocked';state.reason='external-override-blocked';
-if(!state.detectedProvider){var l1Blk=detectLayer1External(win,doc);if(l1Blk.hit)state.detectedProvider=l1Blk.provider;}
+if(!state.detectedProvider){var l1Blk=detectLayer1External(win,doc,ownedLang);if(l1Blk.hit)state.detectedProvider=l1Blk.provider;}
 setRootStatusAttr('off-blocked');
 try{var pApi=win&&(win.__agPrism||win.__agClaudeStyle);if(pApi&&isFn(pApi.sync))pApi.sync();}catch(e){}
 }
@@ -2108,7 +2113,12 @@ if (addedTag === 'INPUT' || addedTag === 'TEXTAREA') {
 if (!pausedNow && targetBound.state !== -1 && targetBound.state !== 3 && (!targetBound.blocked || (targetBound.state === 1 && hasMatchingAncestor(targetEl, isAgentInputBoxSelf, 16))) && !exemptElements.has(addedNode)) { realMut = true; _fc.push(addedNode); }
 continue;
 }
-if (exemptElements.has(addedNode) || isChatProseSelf(addedNode) || _idi(addedNode) || isFocusGuard(addedNode)) continue;
+var addedTid = getTid(addedNode);
+if (state.mode === 'auto' && addedTid === 'auto-locale-butter-bar') {
+yieldAndRollback('external-ui-zh', 'native-host-i18n');
+return;
+}
+if (exemptElements.has(addedNode) || isChatProseSelf(addedNode, null, addedTid) || _idi(addedNode, addedTid) || isFocusGuard(addedNode)) continue;
 var addedRole = getAttr(addedNode, 'role');
 if (addedRole === 'dialog' || addedRole === 'listbox' || addedRole === 'menu' || isFloatingElement(addedNode, doc)) slashPopupOpenHint = true;
 if (_ihcp(addedNode)) {
@@ -2129,7 +2139,7 @@ if (inLayer2b && _iedm(addedNode)) return;
 if (!pausedNow) { _pendingScAttach.add(addedNode); bulkDeferred.push(addedNode); }
 continue;
 }
-} else if (convAddedCount > 16 || CONV_BULK_TESTIDS[getTid(addedNode)] || getChildElementCount(addedNode) >= 16) {
+} else if (convAddedCount > 16 || CONV_BULK_TESTIDS[addedTid] || getChildElementCount(addedNode) >= 16) {
 realMut = true;
 if (inLayer2b && _iedm(addedNode)) return;
 if (!pausedNow) { _pendingScAttach.add(addedNode); bulkDeferred.push(addedNode); }
@@ -2296,12 +2306,19 @@ if (!state.active || state.destroyed) return;
 if (observer && (!isPaused() || (state.mode === 'auto' && nowFn() - bootAt <= _L2W))) {
 _rObs();
 }
+var rootAttrs = ['data-ag-cs-win-blur', 'data-ag-pp-open'];
+if (state.mode === 'auto') rootAttrs.push('lang');
 var onWinBlurMuts = function (muts) {
 if (!state.active || state.destroyed) return;
 var sawPauseAttr = false;
 for (var wi = 0; wi < muts.length; wi++) {
 var attrName = muts[wi].attributeName;
-if (muts[wi].type === 'attributes' && (!attrName || attrName === 'data-ag-cs-win-blur' || attrName === 'data-ag-pp-open')) { sawPauseAttr = true; break; }
+if (muts[wi].type !== 'attributes') continue;
+if (attrName === 'lang' && state.mode === 'auto' && muts[wi].target === doc.documentElement) {
+var langCheck = detectLayer1External(win, doc, ownedLang);
+if (langCheck.provider === 'native-host-i18n') return yieldAndRollback('external-ui-zh', langCheck.provider);
+}
+if (!attrName || attrName === 'data-ag-cs-win-blur' || attrName === 'data-ag-pp-open') sawPauseAttr = true;
 }
 if (!sawPauseAttr) return;
 if (isPaused()) _eHib();
@@ -2309,11 +2326,11 @@ else if (hibernating || !observing) _wHib();
 };
 if (doc.documentElement) {
 if (domBusInst && isFn(domBusInst.subscribe)) {
-winBlurObserver = { disconnect: domBusInst.subscribe('host-i18n-blur', onWinBlurMuts, { doc: doc, win: win, priority: 'high', observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: ['data-ag-cs-win-blur', 'data-ag-pp-open'] } }) };
+winBlurObserver = { disconnect: domBusInst.subscribe('host-i18n-blur', onWinBlurMuts, { doc: doc, win: win, priority: 'high', observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: rootAttrs } }) };
 } else if (MutationObserverClass) {
 try {
 winBlurObserver = new MutationObserverClass(onWinBlurMuts);
-winBlurObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-ag-cs-win-blur', 'data-ag-pp-open'] });
+winBlurObserver.observe(doc.documentElement, { attributes: true, attributeFilter: rootAttrs });
 } catch (e) { winBlurObserver = null; }
 }
 }
@@ -2325,7 +2342,7 @@ for (var d = 0; d < checkDelays.length; d++) {
 var tid = setTimeoutFn(function () {
 if (!state.active || state.destroyed || state.mode !== 'auto') return;
 if (nowFn() - bootAt > _L2W + 100) return;
-var l1 = detectLayer1External(win, doc);
+var l1 = detectLayer1External(win, doc, ownedLang);
 if (l1.hit) {
 yieldAndRollback('external-ui-zh', l1.provider);
 return;
@@ -2512,15 +2529,26 @@ win.addEventListener('focus', focusHandler);
 function boot(targetMode) {
 mode = targetMode === 'on' || targetMode === 'off' ? targetMode : 'auto';
 state.mode = mode;
-if ((locale === 'tr' || locale === 'vi' || locale === 'pt-BR') && doc && doc.documentElement) try { doc.documentElement.setAttribute('lang', locale); } catch (e) {}
 selectEngineForMode(mode);
 state.destroyed = state.yielded = false; state.reason = state.detectedProvider = null;
 bootAt = nowFn();
 _pwb = _isd = _mwp = _hd = _dpa = _pffs = _psrs = _pcvr = inOffRetryPass = false;
 hibernating = Boolean(isDocHidden() || ((isWinBlurAttrSet() || isPeriodicPickerOpen()) && !canDrainVisibleBlur()));
 _den.clear(); _gcr.length = 0;
+// Detect native localization before writing Ch4's locale, including on mode switches.
+var extCheck = mode === 'auto' && detectExternalLocalization(win, doc, { locale: locale });
+if (extCheck && extCheck.detected) {
+state.active = false; state.status = 'yielded'; state.reason = extCheck.reason || 'external-ui-zh';
+state.detectedProvider = extCheck.provider || 'generic-external'; state.yielded = true; setRootStatusAttr('yielded');
+return;
+}
+if ((locale === 'tr' || locale === 'vi' || locale === 'pt-BR') && doc && doc.documentElement) try {
+initialHtmlLang = getAttr(doc.documentElement, 'lang');
+doc.documentElement.setAttribute('lang', locale);
+ownedLang = locale;
+} catch (e) {}
 if (mode === 'off') {
-var l1Pre = detectLayer1External(win, doc);
+var l1Pre = detectLayer1External(win, doc, ownedLang);
 if (l1Pre.hit) state.detectedProvider = l1Pre.provider || null;
 _at1s(); state.active = true; state.status = 'off-enforced'; setRootStatusAttr('off-enforced');
 if (doc) {
@@ -2531,14 +2559,6 @@ doc.addEventListener('DOMContentLoaded', domReadyHandler, { once: true });
 }
 return;
 }
-if (mode === 'auto') {
-var extCheck = detectExternalLocalization(win, doc, { locale: locale });
-if (extCheck.detected) {
-state.active = false; state.status = 'yielded'; state.reason = extCheck.reason || 'external-ui-zh';
-state.detectedProvider = extCheck.provider || 'generic-external'; state.yielded = true; setRootStatusAttr('yielded');
-return;
-}
-}
 state.active = true;
 state.status = 'active';
 setRootStatusAttr('active');
@@ -2547,7 +2567,7 @@ if (doc.readyState === 'loading' && isFn(doc.addEventListener)) {
 domReadyHandler = function () {
 if (!state.active || state.destroyed) return;
 if (state.mode === 'auto') {
-var recheck = detectExternalLocalization(win, doc, { locale: locale });
+var recheck = detectExternalLocalization(win, doc, { locale: locale, ownedLang: ownedLang });
 if (recheck.detected) { yieldAndRollback(recheck.reason || 'external-ui-zh', recheck.provider); return; }
 }
 _alo();
@@ -2570,7 +2590,6 @@ restoredCount: isOffMode ? modUnits : 0, blockedCount: isOffMode ? _blkT.countAc
 destroy: function () {
 teardownRuntime('off', 'destroyed', false, null, true);
 if (win && win.__agPrismT2OwnIg === _t2OwnIg) try { delete win.__agPrismT2OwnIg; } catch (e) { win.__agPrismT2OwnIg = null; }
-if ((locale === 'tr' || locale === 'vi' || locale === 'pt-BR') && doc && doc.documentElement && getAttr(doc.documentElement, 'lang') === locale) try { if (initialHtmlLang === null) doc.documentElement.removeAttribute('lang'); else doc.documentElement.setAttribute('lang', initialHtmlLang); } catch (e) {}
 },
 setMode: function (nextMode, forceReboot) {
 var norm = nextMode === 'on' || nextMode === 'off' ? nextMode : 'auto';
