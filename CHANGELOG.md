@@ -5,6 +5,23 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.3] - 2026-12-27
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.3`**：新增本地外部用量汇总接入（`obsidian-prism-external-usage`）以便在首页仪表盘聚合第三方会话 Token 统计；同步上游 `RMvdesi/obsidian-prism` **`v1.1.2` / `v1.1.3`（至 `f4de4e9c`）** 面向 **Antigravity `2.43.1`** 的全部高价值遥测、模型占位符解析、原生多语言兼容、配额刻度与稳定性修复，完整保留精简 11 通道与 53 键 Schema 架构。
+
+### 外部用量汇总接入（Home Studio / Telemetry）
+- **新增只读外部用量加载器（`src/daemon/telemetry-external.mjs`）**：从 `~/.gemini/config/obsidian-prism-external-usage/` 读取并校验外部来源的会话用量快照（单文件 `8 MiB`、最多 `16` 文件、单文件 `8,000` 条、总量 `16,000` 条上限，防符号链接穿越与敏感路径过滤），按本地作用域自动合并至首页仪表盘统计与热力图，同时在 `sidecars/daemon/sensitive-path-rules.json` 登记隔离规则并附带完整单元测试（`test/telemetry-external.test.mjs`）。
+
+### Antigravity `2.43.1` 遥测、模型别名与配额加固（上游 `v1.1.2`–`v1.1.3` 精选同步）
+- **23 组 `2.43.1` `MODEL_PLACEHOLDER_*` 全量解析与 UI 兜底（`#533`）**：在 `context.mjs`、`metrics.mjs`、`usage.mjs`、`usage-core.js` 与 `telemetry-popover-fusion.js` 同步全部 23 组已核验占位符别名（含 `Claude Opus/Sonnet 5.5`、`Gemini Neon/Carbon/Helium/Hydrogen/Flash Next` 与 `Orchestrator (Neon/Carbon)`）及 `resolveDisplayModel`，避免原始占位符枚举泄漏至卡片与统计列表。
+- **云端切片回退、`rawCount` 分页防漂移与重负载实时上下文保留**：新增 `cloud-slice-fallback.mjs` 在云端 `getCascadeTrajectory` 返回 `unimplemented` 时只读投影 `AgentManager` 内存切片；在 `renderer-rpc-adapter.mjs`、`client.mjs`、`trajectory-reader.mjs`、`telemetry-scope.mjs` 与 `telemetry-service.mjs` 统一按 `rawCount` 推进分页并修正过滤后 `numTotalGeneratorMetadata`；在 `context-resolver.mjs` 区分 `stepCount` 与 `numTotalSteps` 并识别 `CORTEX_STEP_TYPE_23` / `type === 23` 检查点。
+- **周配额重置锚点与线性预期余量刻度（`#516` / `#517`）**：抽离 `quota-fallback.mjs` 结合已知重置锚点与 `windowDuration`/`period`/`bucketId` 准确区分 5h 与周配额窗口；在 `usage-core.js` 新增 4 语言 `quotaPaceMeta`，并在首页仪表盘配额条渲染线性预期余量参考刻度（`.ag-cs-qbar-mark`）。
+
+### 原生多语言兼容、样式修复与稳定性加固
+- **Antigravity `2.43+` 原生多语言兼容**：在 `vendor/effort-slider/{slider-coexist.js,upstream-client.js}` 与 `src/compat/host-selectors.cjs` 支持无括号中英推理等级、全角括号、本地化模型选择前缀及 `编辑模型` 守卫，并保护初始化重渲染时的已记忆推理等级；在 `vendor/thought-translator/thought-client.js` 识别原生非英文宿主界面与中文前缀工具摘要以跳过冗余步骤翻译；在 `src/frontend/host-workbench-enhancer.js` 补齐 `language/语言/語言` 设置导航识别、多语言轮次圆点解析与大纲浮层跨桥接区 `pointerleave` 防闪烁（`#524`）。
+- **Antigravity `2.43.1` 节日帽与界面交互修复**：在 `src/frontend/style.css` 排除 `live-docked` 内联胶囊误样式（`#513`）并豁免 `holiday-hat-button` 动效覆盖（保持 `style.css` 精确零字节增长）；点击节日帽或重置配额按钮后防抖自动刷新配额；内联 Diff 改用 `data-ag-bypass-inline-diff="1"` 放行原生点击（`#506`），提示建议器改用 Lexical 离散更新，Git 状态缓存增加 20ms mtime 容差。
+- **Windows Junction 与静默更新守卫（`#505` / `#531`）**：在 `src/utils/fs-safe.cjs` 支持受信任的 `~/.gemini` 根级 NTFS Junction；新增 `sidecars/daemon/update-installer-watch.mjs` 捕获 Windows 静默更新子进程快速失败并防止重入启动。
+
 ## [1.3.0-oyatsu.2] - 2026-12-24
 
 > **Oyatsu 精选维护版 `v1.3.0-oyatsu.2`**：因 Antigravity `2.43.0` 已上线官方原生语言切换，彻底移除 Ch4 宿主界面汉化组件并升级 Prism 自动语言跟随原生 `<html lang>`；同时修复网页搜索及折叠工具步骤展开后标题文本仍被单行截断的问题。

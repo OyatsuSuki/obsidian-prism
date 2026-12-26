@@ -3,10 +3,12 @@ import path from 'node:path';
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
+import { metadataPageSize } from '../../vendor/pulse-dashboard/sidecars/panel/trajectory-reader.mjs';
 import { discoverLocalConversations } from '../../vendor/pulse-dashboard/sidecars/panel/local-conversations.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { GUID_RE, RPC_ROUTE_STORAGE, USAGE_CACHE_MAX_SCOPES, LOCAL_COLD_WAKEUP_CAP } from './constants.mjs';
 import {
+  extractSummaryWorkspace,
   normalizeUsageScopeKey,
   resolveUsageScopeKey,
   sanitizeUsageRecord,
@@ -14,6 +16,7 @@ import {
   createScopedRendererClient,
   rendererCacheOwner,
 } from './telemetry-scope.mjs';
+import { appendExternalSummaries } from './telemetry-external.mjs';
 import { getUsageDiskCacheScope, putUsageDiskCache } from './telemetry-cache.mjs';
 
 const require = createRequire(import.meta.url);
@@ -39,14 +42,18 @@ export async function fetchFullGeneratorMetadata(client, id) {
     if (page?.numTotalSteps !== undefined && page?.numTotalSteps !== null) {
       totalSteps = Math.max(totalSteps, Number(page.numTotalSteps) || 0);
     }
-    if (!chunk.length) break;
+    const count = metadataPageSize(page, chunk);
+    if (!count) {
+      if (totalGm !== null && curOffset < totalGm) throw new Error('incomplete_generator_metadata');
+      break;
+    }
     allItems.push(...chunk);
-    curOffset += chunk.length;
+    curOffset += count;
     if (totalGm !== null && curOffset >= totalGm) break;
   }
   return {
     numTotalSteps: totalSteps,
-    numTotalGeneratorMetadata: totalGm !== null ? totalGm : allItems.length,
+    numTotalGeneratorMetadata: allItems.length,
     trajectory: {
       cascadeId: id,
       steps: [],
@@ -222,29 +229,6 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
       }
       return 0;
     };
-    const extractWs = (sum) => {
-      const wsArr = sum?.workspaces || sum?.trajectoryMetadata?.workspaces;
-      const out = [];
-      if (Array.isArray(wsArr)) {
-        for (const w of wsArr) {
-          const uri = String(w?.workspaceFolderAbsoluteUri || w?.gitRootAbsoluteUri || w?.uri || w?.path || '').trim();
-          if (uri) out.push(uri);
-        }
-      }
-      const single = String(sum?.workspaceUri || sum?.workspacePath || sum?.trajectoryMetadata?.workspaceUri || '').trim();
-      if (single && !out.includes(single)) out.push(single);
-      let workspace = '';
-      if (out.length > 0) {
-        try {
-          const decoded = decodeURIComponent(out[0].replace(/^file:\/\//i, '')).replace(/[\\/]+$/, '');
-          workspace = decoded.split(/[\\/]/).filter(Boolean).pop() || '';
-        } catch {
-          workspace = out[0].replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() || '';
-        }
-      }
-      return { workspace, workspaces: out };
-    };
-
     for (const [rawId, sum] of entries) {
       const id = String(rawId || sum?.cascadeId || sum?.id || '').trim();
       if (!GUID_RE.test(id) || !sum || typeof sum !== 'object') continue;
@@ -285,7 +269,7 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
       const stepCount = Math.max(0, Number(sum.stepCount ?? sum.numTotalSteps ?? 0) || 0);
       const lastModifiedSec = toSec(sum.lastModifiedTime || sum.modifiedAt || sum.updatedAt);
       const createdSec = toSec(sum.createdTime || sum.createdAt) || lastModifiedSec;
-      const { workspace, workspaces } = extractWs(sum);
+      const { workspace, workspaces } = extractSummaryWorkspace(sum);
       const item = {
         id,
         stepCount,
@@ -440,6 +424,7 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
             byId.set(lid, localItem);
           }
         } catch {}
+        try { await appendExternalSummaries(tel, list, byId); } catch {}
       }
       if (subMap && subMap.size > 0) {
         for (const item of list) {
@@ -507,6 +492,8 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
     const allowDiskCache = !(hasEntrySession && scopeKey === 'local' && entry?._usageScopeVerified !== true);
     const diskCache = allowDiskCache ? getUsageDiskCacheScope(tel, scopeKey, false) : new Map();
 
+    const external = allowDiskCache && scopeKey === 'local'
+      ? (await tel.loadExternalUsageRecords?.().catch(() => null))?.byId : null;
     if (action === 'list-summaries') {
       const degraded = Boolean(!allowDiskCache || tel._usageReadRetryAt || backendPack?.failed || backendPack?.replaced || backendPack?.deferred);
       const cachedRecords = [];
@@ -516,7 +503,7 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
         if (!sid) continue;
         const lowerId = sid.toLowerCase();
         presentIds.add(lowerId);
-        const hit = diskCache.get(lowerId);
+        const hit = s.externalSource ? external?.get(lowerId) : diskCache.get(lowerId);
         if (hit?.record?.days) {
           cachedRecords.push({ id: sid, mode: 'full', record: sanitizeUsageRecord(sid, hit.record) });
         }
@@ -564,6 +551,16 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
       const workspaces =
         Array.isArray(item.workspaces) && item.workspaces.length ? item.workspaces : backendSum?.workspaces || [];
       const gmOffset = Math.max(0, Math.floor(Number(item.gmOffset || 0)));
+      const ext = external?.get(lowId);
+      if (ext && (!backendSum || backendSum.externalSource)) {
+        records.push({
+          id, mode: 'full', subagent: Boolean(ext.subagent || subagent),
+          ...(ext.parentId || parentId ? { parentId: ext.parentId || parentId } : {}),
+          ...(ext.workspace || workspace ? { workspace: ext.workspace || workspace } : {}),
+          record: sanitizeUsageRecord(id, ext.record),
+        });
+        continue;
+      }
       const diskHit = diskCache.get(lowId) || null;
       if (!opts?.force && diskHit && diskHit.record?.days) {
         const hitByStepAndMtime =
@@ -605,12 +602,13 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
       };
       try {
         if (client?.server?.mode === 'renderer-proxy' && typeof client.trajectory === 'function') {
-          const fullTraj = await client.trajectory(id, { force: Boolean(opts?.force), summary: summaryStub });
+          const fullTraj = await client.trajectory(id, { force: Boolean(opts?.force), summary: summaryStub, dbSize: diskMeta?.dbSize });
           recordDiscoveredSubagents(tel, id, fullTraj, workspace, scopeKey);
           const allSteps = Array.isArray(fullTraj?.trajectory?.steps) ? fullTraj.trajectory.steps : [];
           const allGms = Array.isArray(fullTraj?.trajectory?.generatorMetadata) ? fullTraj.trajectory.generatorMetadata : [];
           const realStepCount = Math.max(stepCount, Number(fullTraj?.numTotalSteps || 0), allSteps.length);
           const totalGm = Math.max(Number(fullTraj?.numTotalGeneratorMetadata || 0), allGms.length);
+          if (fullTraj?.metadataIncomplete) throw new Error('incomplete_generator_metadata');
           const firstStepTs = allSteps.find((s) => s?.metadata?.createdAt)?.metadata?.createdAt;
           let lastStepTs = null;
           for (let si = allSteps.length - 1; si >= 0; si -= 1) {
@@ -701,9 +699,13 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
             if (page?.numTotalGeneratorMetadata !== undefined && page?.numTotalGeneratorMetadata !== null) {
               totalGm = Number(page.numTotalGeneratorMetadata);
             }
-            if (!chunk.length) break;
+            const count = metadataPageSize(page, chunk);
+            if (!count) {
+              if (totalGm !== null && curOffset < totalGm) throw new Error('incomplete_generator_metadata');
+              break;
+            }
             deltaItems.push(...chunk);
-            curOffset += chunk.length;
+            curOffset += count;
             if (totalGm !== null && curOffset >= totalGm) break;
           }
           if (totalGm !== null && totalGm < gmOffset) {
@@ -724,7 +726,7 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
               record: fullRec,
             });
           } else {
-            const nextGmCount = totalGm !== null ? Math.max(gmOffset + deltaItems.length, totalGm) : gmOffset + deltaItems.length;
+            const nextGmCount = curOffset;
             const deltaSummary = {
               stepCount,
               lastModifiedTime: lastModifiedSec > 0 ? { seconds: lastModifiedSec } : { seconds: Math.floor(Date.now() / 1000) },

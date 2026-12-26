@@ -2457,6 +2457,27 @@ test('Effort observes only the current trigger and keeps the body fallback attac
   } finally { ctl.destroy(); }
 });
 
+test('Initial host effort and repeated renders preserve saved choices until the host actually changes', () => {
+  const { win, doc } = createLightweightDom();
+  const lib = require('../vendor/effort-slider/upstream-client.js');
+  let saved = JSON.stringify({ models: { 'Gemini Carbon': 'high' } });
+  win.localStorage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+  const trigger = doc.querySelector('[data-testid="model-selector-trigger"]');
+  const modelOptions = ['Low', 'Medium', 'High'].map((eff, value) => ({ label: 'Gemini Carbon (' + eff + ')', value }));
+  const efforts = new Map(['low', 'medium', 'high'].map((eff, i) => [eff, modelOptions[i]]));
+  const props = { selectedModel: modelOptions[0], modelOptions, effortIndex: new Map([['Gemini Carbon', efforts]]) };
+  trigger.__reactFiber$test = { memoizedProps: { value: props } };
+  const observer = lib.installAntigravityObserver({ document: doc, window: win, memoryOnly: true });
+  try {
+    observer.rescan();
+    observer.rescan();
+    assert.equal(observer.getMemory().models['Gemini Carbon'], 'high');
+    props.selectedModel = modelOptions[1];
+    observer.rescan();
+    assert.equal(JSON.parse(saved).models['Gemini Carbon'], 'medium');
+  } finally { observer.stop(); }
+});
+
 test('Effort recency matches persisted state and hover reset detaches both leave listeners', () => {
   const { win, doc, makeEl } = createLightweightDom();
   const lib = require('../vendor/effort-slider/upstream-client.js');

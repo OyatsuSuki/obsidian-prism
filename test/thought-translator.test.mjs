@@ -5317,3 +5317,31 @@ test('2.42 merged and streaming tool status labels translate locally and leave t
     assert.equal(calls, 0);
   } finally { api.destroy(); }
 });
+
+test('Native localization leaves tool status alone and Prism-owned lang still allows translation', () => {
+  const src = ['tool-step-verbs.js', 'thought-client.js'].map(name =>
+    fs.readFileSync(path.join(ROOT_DIR, 'vendor/thought-translator', name), 'utf8')).join(';\n');
+  for (const [attrs, expected] of [
+    [{ 'data-ag-native-i18n': 'ja', lang: 'en' }, 'Preparing tool calls'],
+    [{ lang: 'de' }, 'Preparing tool calls'],
+    [{ lang: 'de', 'data-ag-prism-lang-owned': '1' }, '正在准备工具调用'],
+    [{ lang: 'en-US' }, '正在准备工具调用'],
+  ]) {
+    const { doc, sandbox } = createMockDomEnv({
+      __agPrismThoughtBridge: { call: async () => ({}), translateStream: async () => ({}) },
+    });
+    for (const [k, v] of Object.entries(attrs)) doc.documentElement.setAttribute(k, v);
+    doc.documentElement.setAttribute('data-ag-cs-lang', 'zh-CN');
+    const status = doc.createElement('span');
+    status.setAttribute('data-testid', 'ephemeral-tool-status');
+    status.appendChild(doc.createTextNode('Preparing tool calls'));
+    doc.body.appendChild(status);
+    vm.runInNewContext(src, sandbox);
+    const api = sandbox.__agPrismThought;
+    try {
+      api.sync({ thoughtTranslate: 'ai', language: 'zh-CN', translateToolSummaries: true });
+      api.scanImmediate();
+      assert.equal(status.textContent, expected);
+    } finally { api.destroy(); }
+  }
+});

@@ -10,7 +10,7 @@ const contextWindowMetadata={estimatedTokensUsed:scalar,maxContextTokens:scalar}
 const contextWindowUsage={generatorMetadataIndex:scalar,lastStepIndex:scalar,estimatedTokensUsed:scalar,maxContextTokens:scalar,estimatedAfterCompaction:scalar};
 const compactedAtStepIndices={'*':scalar};
 const compactionInfo={compactedAtStepIndices};
-const generators={'*':{stepIndices:{'*':scalar},chatModel:{usage,model:scalar,modelDisplayName:scalar,responseModel:scalar,
+const generators={'*':{stepIndices:{'*':scalar},chatModel:{usage,model:scalar,modelDisplayName:scalar,selectedModel:scalar,responseModel:scalar,responseModelFull:scalar,
  streamingDuration:duration,timeToFirstToken:duration,retryInfos:{'*':{usage}},
  chatStartMetadata:{createdAt:scalar,startStepIndex:scalar,checkpointIndex:scalar,stepsCoveredByCheckpoint:scalar,contextWindowMetadata}}}};
 const subagentResult={conversationId:guid},subagentResults={'*':subagentResult};

@@ -81,7 +81,7 @@
     A_NAV = 'data-ag-cs-settings-nav',
     A_ACT = 'data-ag-cs-nav-active';
   const S_NAV_KW =
-    /\b(?:general|appearance|shortcuts?|keybindings?|account|models?|agent|browser|mcp|notifications?|about|theme|editor|privacy|extensions?|plugins?|rules|workflows?|customiz|keyboard|billing|usage|terminal|voice|audio|skills?)\b|通用|常规|常規|一般|外观|外觀|外観|快捷键|快捷鍵|ショートカット|账户|帳戶|模型|智能体|浏览器|瀏覽器|通知|关于|關於|主题|主題|编辑器|編輯器|隐私|隱私|扩展|擴展|插件|规则|規則|工作流|键盘|鍵盤|用量|终端|終端|语音|語音|技能/i;
+    /\b(?:general|appearance|shortcuts?|keybindings?|account|models?|agent|browser|mcp|notifications?|about|theme|editor|privacy|extensions?|plugins?|rules|workflows?|customiz|keyboard|billing|usage|terminal|voice|audio|skills?|language)\b|通用|常规|常規|一般|外观|外觀|外観|快捷键|快捷鍵|ショートカット|账户|帳戶|模型|智能体|浏览器|瀏覽器|通知|关于|關於|主题|主題|编辑器|編輯器|隐私|隱私|扩展|擴展|插件|规则|規則|工作流|键盘|鍵盤|用量|终端|終端|语音|語音|技能|语言|語言/i;
   const S_ACT_BG = /^(?:(?:dark|light):)?(?:bg-secondary|bg-sidebar-secondary|bg-sidebar-accent|bg-accent|bg-muted)(?:\/\d+)?$/;
   const S_ACT_BG2 = /^(?:(?:dark|light):)?(?:bg-secondary|bg-sidebar-secondary|bg-sidebar-accent)(?:\/\d+)?$/;
   const normLbl = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -809,10 +809,10 @@ return true;
     }
 
     function parseTurnDotMeta(dot) {
-      const aria = String(ga(dot, 'aria-label') || ''), m = aria.match(/(\d+)\s*(?:of|\/)\s*(\d+)/i);
-      if (m) return { turn: parseInt(m[1], 10) || 0, total: parseInt(m[2], 10) || 0 };
-      const tail = aria.match(/(?:of|\/)\s*(\d+)/i), lead = aria.match(/(\d+)/);
-      return { turn: lead ? parseInt(lead[1], 10) || 0 : 0, total: tail ? parseInt(tail[1], 10) || 0 : 0 };
+      const a = String(ga(dot, 'aria-label') || ''), ns = a.match(/\d+/g);
+      if (!ns) return { turn: 0, total: 0 };
+      if (ns.length >= 2) return { turn: +ns[0] || 0, total: +ns[1] || 0 };
+      return /(?:of|\/|共)\s*\d+/i.test(a) ? { turn: 0, total: +ns[0] || 0 } : { turn: +ns[0] || 0, total: 0 };
     }
 
     function isTurnDotActive(dot) {
@@ -871,6 +871,7 @@ return true;
       if (!openOutlineRaf) openOutlineRaf = win.requestAnimationFrame(() => { const r = pendingOpenRail; openOutlineRaf = 0; pendingOpenRail = null; if (!isDead()) openNavOutline(r); });
     }
     const cancelHideOutlineTimer = () => { hideOutlineTimer = cTO(hideOutlineTimer); if (outlineFsm === S_CG) setOutFsm(S_OP); };
+    const insideOutline = (target, rail = activeNavRail) => target && (isDescOf(outlinePopover, target) || isDescOf(rail, target));
     function scheduleHideOutline() { cancelOpenOutlineRaf(); cancelHideOutlineTimer(); if (outlineOpen) setOutFsm(S_CG); hideOutlineTimer = setTimeout(() => { hideOutlineTimer = 0; closeNavOutline(); }, OUTLINE_HIDE_DELAY_MS); }
 
     function ensureOutlinePopover(hostParent) {
@@ -895,7 +896,7 @@ return true;
       const pop = markOwn(mk('div', 'ag-cs-nav-outline-popover', null, mk('div', 'ag-cs-nav-outline-head', null, title, foldBtn), mk('div', 'ag-cs-nav-outline-search-wrap', null, search), list));
       sa(pop, 'role', 'region'); pop.hidden = true;
       pop.addEventListener('pointerenter', cancelHideOutlineTimer);
-      pop.addEventListener('pointerleave', () => { if (doc.activeElement !== search) scheduleHideOutline(); });
+      pop.addEventListener('pointerleave', (ev) => { if (doc.activeElement !== search && !insideOutline(ev?.relatedTarget)) scheduleHideOutline(); });
       hostParent.appendChild(pop);
       outlinePopover = pop; outlineTitleEl = title; outlineFoldBtn = foldBtn; outlineSearchInput = search; outlineListEl = list;
       lastOutlineStructSig = ''; lastOutlineActiveIdx = -1; activeOutlineBtn = null; outlineItemBtnByIdx.clear();
@@ -1047,7 +1048,7 @@ return true;
           if (outlineOpen && activeNavRail === rail && outlinePopover && outlinePopover.isConnected !== false) { cancelHideOutlineTimer(); return; }
           if (!isHostGroupCardVisible()) scheduleOpenNavOutline(rail);
         };
-        const onLeave = () => { lHT = null; lHTy = ''; scheduleHideOutline(); };
+        const onLeave = (ev) => { lHT = null; lHTy = ''; if (!insideOutline(ev?.relatedTarget, rail)) scheduleHideOutline(); };
         const railEvs = [['pointerenter', onPointerHover], ['pointerover', onPointerHover], ['pointerleave', onLeave]];
         for (const [ev, fn] of railEvs) rail.addEventListener(ev, fn, PO);
         navRailUnsubscribers.push({

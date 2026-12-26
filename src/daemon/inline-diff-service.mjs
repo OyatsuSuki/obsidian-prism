@@ -416,13 +416,13 @@ async function getRepoGitStatusSnapshot(realRepoRoot, indexMtimeMs, { timeoutMs,
       now - cached.at < INLINE_DIFF_GIT_TTL_MS &&
       cached.indexMtimeMs === indexMtimeMs &&
       !cached.truncated &&
-      !(fileMtimeMs > cached.startedAt)
+      !(fileMtimeMs >= cached.startedAt - 20)
     ) {
       inlineDiffStats.statusCacheHits += 1;
       return cached;
     }
     const inflight = repoStatusInFlight.get(repoKey);
-    if (inflight && !(fileMtimeMs > inflight.startedAt)) {
+    if (inflight && !(fileMtimeMs >= inflight.startedAt - 20)) {
       inlineDiffStats.statusInFlightDedups += 1;
       return inflight.promise;
     }

@@ -92,7 +92,7 @@ export function isSensitiveInlineDiffPath(filePath) {
   for (const b of basesToCheck) {
     if (b.startsWith('.env')) return true;
     if (b.endsWith('_history')) return true;
-    if (/^obsidian-prism-(?:thought|suggester|wallpaper|sidebar|storage-guard|usage-rollup)/.test(b) && (b.endsWith('.json') || b.endsWith('.json.tmp'))) {
+    if (/^obsidian-prism-(?:thought|suggester|wallpaper|sidebar|storage-guard|usage-rollup|external-usage)/.test(b) && (b.endsWith('.json') || b.endsWith('.json.tmp'))) {
       return true;
     }
     if (/^config\.backup(?:\.|$)/.test(b)) return true;

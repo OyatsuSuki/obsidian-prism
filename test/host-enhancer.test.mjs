@@ -909,6 +909,9 @@ test('style.css covers all 6 Wave-2 config hooks, eliminates double borders & en
     assert.equal(hasOwnRule, false, `Channel 1 style.css must decouple Inline Diff rule ${ch6Sel} into Channel 6`);
     assert.ok(inlineDiffMod.INLINE_DIFF_CSS.includes(ch6Sel), `Channel 6 inline-diff-client.js CSS must cover ${ch6Sel}`);
   }
+  const pills = css.split('\n').find(line => line.includes('[data-testid="best-of-n-inline"]'));
+  assert.ok(pills);
+  assert.doesNotMatch(pills, /live-docked|agy-live-dock-slot/);
   for (const d11Sel of [
     '[data-ag-perm-selected="1"]',
     '[data-testid="permissions-sandbox-hint"]',
@@ -927,7 +930,6 @@ test('style.css covers all 6 Wave-2 config hooks, eliminates double borders & en
     '.agy-textarea',
     '.agy-select-trigger',
     '[data-slot="toggle-group"]',
-    '.agy-live-dock-slot',
     '[data-testid="autonomous-mode-inline"]',
     '[data-testid="background-task-row"]',
     '[data-testid="subagent-stop"]',
@@ -1013,7 +1015,7 @@ test('Host enhancer supports 8 languages + yue->zh-CN migration + live switch, a
   for (let t = 1; t <= 100; t++) {
     const dot = env.createElement('button', {
       'data-testid': 'conversation-navigator-turn',
-      'aria-label': `Turn ${t} of 100`,
+      'aria-label': `第 ${t} 条，共 100 条`,
     });
     if (t === 28) dot.setAttribute('aria-current', 'true');
     navRail.appendChild(dot);
@@ -1075,6 +1077,12 @@ test('Host enhancer supports 8 languages + yue->zh-CN migration + live switch, a
   assert.equal(pop.querySelector('.ag-cs-nav-fold-steps-btn')?.textContent, '收起步骤');
   const turnNums = pop.querySelectorAll('.ag-cs-nav-outline-item').map((n) => n.getAttribute('data-turn-num'));
   assert.deepEqual(turnNums, ['27', '28', '29'], 'Mid-history virtualized slice must anchor to active turn dot #28');
+
+  const openState = ctl.getDebugState().outlineFsm;
+  navRail.dispatchEvent({ type: 'pointerleave', relatedTarget: pop.querySelector('.ag-cs-nav-outline-item') });
+  assert.equal(ctl.getDebugState().outlineFsm, openState);
+  pop.dispatchEvent({ type: 'pointerleave', relatedTarget: grpBtn });
+  assert.equal(ctl.getDebugState().outlineFsm, openState);
 
   // Switch across all 4 supported locales + legacy fallbacks dynamically -> sync()/onThemeChange(false) refreshes fold button & open outline immediately
   for (const [nextLang, expFold, expFoldSteps] of [
@@ -1292,7 +1300,10 @@ test('D11: vertical flex-row->flex-col inline diff (no header bar + floating SVG
     }),
   });
   diffBadge.textContent = '+2 -1';
-  diffBadge.click = () => { nativeSidebarClicks++; };
+  diffBadge.click = () => {
+    assert.equal(diffBadge.getAttribute('data-ag-bypass-inline-diff'), '1');
+    nativeSidebarClicks++;
+  };
   badgeWrap.appendChild(diffBadge);
   spanWrap.appendChild(fileChip);
   spanWrap.appendChild(badgeWrap);
@@ -1400,6 +1411,7 @@ test('D11: vertical flex-row->flex-col inline diff (no header bar + floating SVG
     const ctxItems = ctxMenu.querySelectorAll('.ag-cs-diff-ctx-item');
     assert.ok(ctxItems.length >= 2, 'Context menu must provide toggle + open in sidebar');
     ctxItems[1].dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+    assert.equal(diffBadge.hasAttribute('data-ag-bypass-inline-diff'), false);
     assert.equal(nativeSidebarClicks, 1, 'Sidebar menu item must trigger native diff click');
     assert.equal(env.body.querySelector('.ag-cs-diff-ctx-menu'), null, 'Context menu must close after click');
 

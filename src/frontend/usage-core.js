@@ -114,33 +114,48 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
     const s = toNum(ts.seconds);
     return s > 0 ? s * 1000 + fl(toNum(ts.nanos) / 1e6) : 0;
   };
-  const ROLLUP_ALIAS = { model_placeholder_m318: 'Gemini 3.8 Flash (High)', model_placeholder_m319: 'Gemini 3.8 Flash (Medium)', model_placeholder_m320: 'Gemini 3.8 Flash (Low)', model_placeholder_m427: 'Gemini Carbon (High)', model_placeholder_m535: 'Gemini Neon (XHigh)', model_placeholder_m35: 'Claude Sonnet 4.6 (Thinking)', model_placeholder_m26: 'Claude Opus 4.6 (Thinking)', model_openai_gpt_oss_120b_medium: 'GPT-OSS 120B (Medium)' };
+  const PH_RE = /^model_placeholder_/i;
+  const ROLLUP_ALIAS = {
+    model_openai_gpt_oss_120b_medium: 'GPT-OSS 120B (Medium)',
+    ...Object.fromEntries(
+      '318,319,320:Gemini 3.8 Flash:High,Medium,Low|381:Gemini Flash Next:|427,437,438:Gemini Carbon:High,Medium,Low|532,533,534,535:Gemini Neon:High,Medium,Low,XHigh|556,557,558,559:Gemini Helium:High,Medium,Low,XHigh|525,526,527,528:Gemini Hydrogen:High,Medium,Low,XHigh|537,667:Orchestrator:Neon,Carbon|400,401,402:Claude Opus 5.5:Low,Medium,High|403,404,405:Claude Sonnet 5.5:Low,Medium,High|35:Claude Sonnet 4.6:Thinking|26:Claude Opus 4.6:Thinking'
+        .split('|')
+        .flatMap((row) => {
+          const [ids, base, effs] = row.split(':'), es = effs.split(',');
+          return ids.split(',').map((id, i) => [`model_placeholder_m${id}`, es[i] ? `${base} (${es[i]})` : base]);
+        })
+    ),
+  };
   const capW = (w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : '');
   const fmtEff = (e) => (!e || e === 'n' || e === 'tiered' || e === 'default' ? '' : e === 'xhigh' ? 'XHigh' : e === 'extra-high' ? 'Extra High' : capW(e));
   const normRollupModel = (raw) => {
-    if (!isS(raw) || !raw) return S(raw || 'Unknown');
-    const t = raw.trim();
+    const t = S(raw || '').trim();
     if (!t) return 'Unknown';
     const al = ROLLUP_ALIAS[t.toLowerCase()];
     if (typeof al === 'string') return al;
+    if (PH_RE.test(t)) return 'Unknown';
     const cl = t.replace(/\s*\[\s*\d+(?:\.\d+)?\s*[km](?:-context)?\s*\]/ig, '').trim();
     const n = cl.toLowerCase().replace(/^model[-_]+(?!placeholder)/, '').replace(/(\d)[._-](\d)/g, '$1.$2').replace(/[\s()_]+/g, '-').replace(/(?:^|-)tiered(?=-|$)/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '');
     let m = n.match(/^gemini-(3(?:\.\d+)?|2\.5)-(flash-lite|flash|pro|ultra|lite)(?:-(n|xhigh|extra-high|extra|high|medium|low|thinking|default))?(?:-[a-z])?$/);
     if (m) { const f = m[2].split('-').map(capW).join(' '), e = fmtEff(m[3]); return `Gemini ${m[1]} ${f}${e ? ` (${e})` : ''}`; }
-    m = n.match(/^gemini-(?:4-)?(neon|carbon|argon|hydrogen|helium|pro|flash|ultra|lite)(?:-(?:[a-z]-)?(xhigh|extra-high|extra|high|medium|low|thinking|default|n)(?:-[a-z])?|-[a-z])?$/);
-    if (m) { const e = fmtEff(m[2]); return `Gemini ${capW(m[1])}${e ? ` (${e})` : ''}`; }
+    m = n.match(/^gemini-(?:4-)?(neon|carbon|argon|hydrogen|helium|pro|flash(?:-next)?|ultra|lite)(?:-(?:[a-z]-)?(xhigh|extra-high|extra|high|medium|low|thinking|default|n)(?:-[a-z])?|-[a-z])?$/);
+    if (m) { const e = fmtEff(m[2]); return `Gemini ${m[1].split('-').map(capW).join(' ')}${e ? ` (${e})` : ''}`; }
     m = n.match(/^gemini-4(?:\.\d+)?(?:-(n|xhigh|extra-high|extra|high|medium|low|thinking|default))?$/);
     if (m) { const e = fmtEff(m[1]); return `Gemini 4${e ? ` (${e})` : ''}`; }
+    m = n.match(/^(?:gemini-pro-)?orchestrator(?:-(neon|carbon|argon|hydrogen|helium))?$/);
+    if (m) return `Orchestrator${m[1] ? ` (${capW(m[1])})` : ''}`;
     m = n.match(/^claude-(sonnet|opus|haiku)-(\d+(?:\.\d+)?)(?:-(thinking|extra-high|xhigh|high|medium|low|max))?(?:-\d{8})?$/);
     if (m) { const e = fmtEff(m[3]); return `Claude ${capW(m[1])} ${m[2]}${e ? ` (${e})` : ''}`; }
     return t;
   };
 
   const cleanM = (val) => {
-    const d = S(val?.modelDisplayName || val?.responseModel || val?.modelName || '').trim();
-    if (d) return d;
-    const m = val?.model, ms = isS(m) ? m.trim() : '';
-    return ms ? (/^\d+$/.test(ms) ? 'Model #' + ms : ms) : m ? 'Model #' + m : 'unknown';
+    const m = val?.model;
+    for (const raw of [val?.responseModelFull, val?.responseModel, val?.modelDisplayName, val?.selectedModel, val?.modelName, m]) {
+      const s = S(raw || '').trim();
+      if (s && (!PH_RE.test(s) || ROLLUP_ALIAS[s.toLowerCase()])) return raw === m && /^\d+$/.test(s) ? 'Model #' + s : s;
+    }
+    return 'unknown';
   };
   const eqId = (a, b) => !!(a && b && S(a).trim().toLowerCase() === S(b).trim().toLowerCase());
   const pickS = (...a) => S(a.find(Boolean) || '').trim();
@@ -195,7 +210,11 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
 提前耗尽|Depleting early|早期枯渇予測|Bald erschöpft
 配速偏紧|Burning fast|消費やや速め|Hoher Verbrauch
 配额充裕|On track|ペース良好|Im Plan
-待命充裕|Standby|待機中|Bereit`.split('\n').map((s) => s.split('|'));
+待命充裕|Standby|待機中|Bereit
+偏快|Fast|速め|Schnell
+正常|On pace|適正|Im Takt
+偏慢|Slow|緩やか|Langsam
+应余 {p}%|Exp {p}%|目安 {p}%|Soll {p}%`.split('\n').map((s) => s.split('|'));
   const t4 = (i, l) => pick4(L4_T[i], l);
 
   // ── v0.9.1 Quota Pools, Argon Weekly Allowance & Linear Depletion Forecast ──
@@ -216,19 +235,39 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
     return d > 0 ? `${d}${u[0]}${u[4]}${h}${u[1]}` : h > 0 ? `${h}${u[1]}${u[4]}${m}${u[2]}` : `${mx(1, m)}${u[3]}`;
   };
   const shortEta = (ms, l) => { l = resolveLang(l); const v = numOr(ms); return v > 0 && fin(v) ? fmtEtaSec(mx(1, rd(v / 1000)), l) : t4(4, l); };
+  const paceOf = (r, e, d) => (r <= .01 && e > .02) || d <= -.05 ? 'fast' : d >= .05 ? 'slow' : 'on_track';
   const quotaForecast = (bucket, windowKey, nowMs = Date.now()) => {
     const rem = quotaRemaining(bucket);
     if (rem === null) return null;
     const now = numOr(nowMs), spanMs = windowKey === 'weekly' ? 6048e5 : 18e6, r0 = numOr(bucket?.resetAt ?? bucket?.resetTime);
     const resetMs = isN(r0) ? (r0 > 1e11 ? r0 : r0 * 1000) : (tsToMs(r0) || NaN);
-    const mk = (endRemaining, forecastDrop, willExhaust, exhaustInMs, paceRatio, status, resetAtMs, resetInMs) => ({ window: windowKey, remaining: rem, endRemaining, forecastDrop, willExhaust, exhaustInMs, paceRatio, status, resetAtMs, resetInMs });
-    if (!fin(resetMs) || resetMs <= now) return mk(rem, 0, false, null, 0, rem < 1 ? 'ok' : 'idle', fin(resetMs) ? resetMs : null, 0);
-    const leftMs = mx(0, mn(spanMs, resetMs - now)), elapsedMs = mx(0, spanMs - leftMs), used = mx(0, 1 - rem);
-    if (used < 0.005 || elapsedMs < 18e4) return mk(rem, 0, rem <= 0.005, rem <= 0.005 ? 0 : null, 0, rem <= 0.005 ? 'exhaust' : 'idle', resetMs, leftMs);
+    const leftMs = fin(resetMs) ? mx(0, mn(spanMs, resetMs - now)) : 0;
+    const expectedRemaining = leftMs && leftMs < spanMs && (rem < .995 || leftMs < spanMs * .98) ? +(leftMs / spanMs).toFixed(4) : null;
+    const paceDelta = expectedRemaining === null ? null : +(rem - expectedRemaining).toFixed(4);
+    const paceTrend = expectedRemaining === null ? 'idle' : paceOf(rem, expectedRemaining, paceDelta);
+    const mk = (endRemaining, forecastDrop, willExhaust, exhaustInMs, paceRatio, status) => ({
+      window: windowKey, remaining: rem, endRemaining, forecastDrop, willExhaust, exhaustInMs, paceRatio, status,
+      resetAtMs: fin(resetMs) ? resetMs : null, resetInMs: leftMs, expectedRemaining, paceDelta, paceTrend,
+    });
+    if (!leftMs) return mk(rem, 0, false, null, 0, rem < 1 ? 'ok' : 'idle');
+    const elapsedMs = spanMs - leftMs, used = 1 - rem;
+    if (used < 0.005 || elapsedMs < 18e4) return mk(rem, 0, rem <= 0.005, rem <= 0.005 ? 0 : null, 0, rem <= 0.005 ? 'exhaust' : 'idle');
     const burn = used / mx(elapsedMs, windowKey === 'weekly' ? 72e5 : 9e5), endRem = mx(0, mn(rem, rem - burn * leftMs));
-    const ideal = spanMs > 0 ? elapsedMs / spanMs : 0, pace = ideal > 0.02 ? used / ideal : used / 0.02, toZero = burn > 0 ? rem / burn : Infinity;
+    const pace = used / mx(.02, elapsedMs / spanMs), toZero = rem / burn;
     const exh = rem <= 0.01 || (toZero < leftMs * 0.95 && used >= 0.06);
-    return mk(endRem, mx(0, rem - endRem), exh, fin(toZero) && exh ? mx(0, rd(toZero)) : null, +pace.toFixed(2), exh ? 'exhaust' : pace > 1.18 && used >= 0.05 ? 'tight' : used < 0.01 ? 'idle' : 'ok', resetMs, leftMs);
+    return mk(endRem, mx(0, rem - endRem), exh, fin(toZero) && exh ? mx(0, rd(toZero)) : null, +pace.toFixed(2), exh ? 'exhaust' : pace > 1.18 && used >= 0.05 ? 'tight' : used < 0.01 ? 'idle' : 'ok');
+  };
+  const quotaPaceMeta = (fc, l) => {
+    if (!fin(fc?.expectedRemaining)) return null;
+    const rem = fc.remaining, exp = fc.expectedRemaining;
+    const delta = fc.paceDelta ?? +(rem - exp).toFixed(4), trend = paceOf(rem, exp, delta);
+    const sev = trend === 'fast' ? (rem <= 0.15 || delta <= -0.2 ? 2 : 1) : 0;
+    const label = t4(trend === 'fast' ? 9 : trend === 'slow' ? 11 : 10, l);
+    const remPct = rd(rem * 100), expPct = rd(exp * 100), signedDiff = remPct - expPct, diffPct = M.abs(signedDiff);
+    const expectedText = t4(12, l).replace('{p}', S(expPct));
+    const diffTag = signedDiff && trend !== 'on_track' ? ` (${signedDiff > 0 ? '+' : ''}${signedDiff}%)` : '';
+    const full = `${expectedText} · ${label}${diffTag}`;
+    return { expectedRemaining: exp, expectedPct: expPct, remainingPct: remPct, delta, signedDiff, diffPct, trend, sev, onFill: exp <= rem, label, expectedText, detail: expectedText, full };
   };
   const durSec = (d) => (!d ? 0 : isObj(d) ? toNum(d.seconds) + toNum(d.nanos) / 1e9 : toNum(d));
   const tsSec = (ts) => (!ts ? 0 : isS(ts) ? (fin(Date.parse(ts)) ? Date.parse(ts) / 1000 : toNum(ts)) : durSec(ts));
@@ -237,7 +276,7 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
   return {
     HOME_HEAT_WEEKS: 26, HOME_HEAT_RAMP: [8, 28, 52, 76, 100], HOME_HEAT_STEPS: 5, HOME_CHART_DAYS: 30, HOME_MODEL_ROWS: 6, HOME_RANGES, HOME_BOOKS,
     resolveLang, homeBookTitle: hBkT, nextBookPick: (t, p, r = M.random()) => { let e = 0, n = HOME_BOOKS.length; while (e < n && HOME_BOOKS[e].tokens <= toNum(t)) e++; if (e < 2) return p; let c = mn(e - 1, mx(0, fl(toNum(p) * n))), x = fl(mx(0, mn(0.999999, r)) * (e - 1)); return ((x >= c ? x + 1 : x) + 0.5) / n; }, homeDayKey: hDayK, homeRangeStart: hRngS, formatHomeCount: fmtHC, formatHomeHour: fmtHH,
-    isSubagentSummary: isSub, extractWorkspaceId: extWs, homeHeatGrid: hGrid, quotaGroupKind, quotaRemaining, quotaWindows, shortEta, quotaForecast, durSec, tsSec,
+    isSubagentSummary: isSub, extractWorkspaceId: extWs, homeHeatGrid: hGrid, quotaGroupKind, quotaRemaining, quotaWindows, shortEta, quotaForecast, quotaPaceMeta, durSec, tsSec,
     analyzeTrajectoryForUsage: (t0, s0, cid) => {
       const t = t0?.response?.trajectory || t0?.trajectory || t0 || {}, st = isA(t.steps) ? t.steps : [], gmL = isA(t.generatorMetadata) ? t.generatorMetadata : [], sTm = new Map();
       for (let i = 0; i < st.length; i++) { const ms = tsToMs(st[i]?.metadata?.createdAt || st[i]?.createdAt); if (ms > 0) sTm.set(i, ms); }
@@ -384,9 +423,9 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
       return (/argon/.test(ms) ? byK('gemini-argon') || byK('gemini') : /claude|anthropic|sonnet|opus|haiku|gpt|openai|o1|o3|o4/.test(ms) ? byK('claude') : /gemini|carbon|hydrogen|helium|(?:^|[^a-z0-9])m(?:427|535)(?![a-z0-9])|neon|orchestrator|pro|flash/.test(ms) ? byK('gemini') || byK('gemini-argon') : null) || list.find((g) => quotaWindows(g).length > 0) || list[0];
     },
     groupQuotaPace: (group, langOrZh, nowMs = Date.now()) => {
-      const l = resolveLang(langOrZh), forecasts = quotaWindows(group).map(([wk, b]) => quotaForecast(b, wk, nowMs)).filter(Boolean), rank = { exhaust: 3, tight: 2, ok: 1, idle: 0 };
+      const l = resolveLang(langOrZh), forecasts = quotaWindows(group).map(([wk, b]) => quotaForecast(b, wk, nowMs)).filter(Boolean);
       let primary = null;
-      for (const f of forecasts) if (!primary || (rank[f.status] ?? 0) > (rank[primary.status] ?? 0)) primary = f;
+      for (const f of forecasts) if (!primary || Q_IDX[f.status] < Q_IDX[primary.status]) primary = f;
       const status = primary ? primary.status : 'idle';
       const det = !primary ? '' : primary.willExhaust && primary.exhaustInMs !== null ? t4(1, l).replace('{e}', shortEta(primary.exhaustInMs, l)) : primary.resetInMs > 0 ? t4(2, l).replace('{e}', shortEta(primary.resetInMs, l)).replace('{p}', S(rd(primary.endRemaining * 100))) : '';
       return { status, label: t4(Q_IDX[status] ?? 8, l), detail: det, primary, forecasts };

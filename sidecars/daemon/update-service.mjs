@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { getPendingInstallerResult, watchWindowsInstallerChild } from './update-installer-watch.mjs';
 import { spawn } from 'node:child_process';
 import { stageAndSpawnLinuxUpgrade } from '../../src/daemon/linux-release-updater.mjs';
 import { createProxyFetch, redactProxySecrets } from './proxy-fetch.mjs';
@@ -144,7 +145,7 @@ export function parseSha256Sums(text) {
 
 import { getHeaderValue, readResponseBufferWithLimit } from './response-limit.mjs';
 
-function readPackageVersion(fallback = '1.3.0-oyatsu.2') {
+function readPackageVersion(fallback = '1.3.0-oyatsu.3') {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
@@ -162,6 +163,7 @@ export class UpdateService {
   constructor({
     fetchFn = null,
     spawnFn = spawn,
+    installerQuickFailMs,
     platform = process.platform,
     currentVersion = DEFAULT_CURRENT_VERSION,
     channel = 'stable',
@@ -181,6 +183,8 @@ export class UpdateService {
         ? fetchFn
         : createProxyFetch({ ...(proxyOptions || {}), config, getConfig });
     this.spawnFn = spawnFn;
+    this.installerQuickFailMs = installerQuickFailMs;
+    this._pendingInstaller = null;
     this.platform = platform;
     this.currentVersion = normalizeVersionStr(currentVersion) || DEFAULT_CURRENT_VERSION;
     this.channel = normalizeUpdateChannel(channel);
@@ -576,6 +580,8 @@ export class UpdateService {
     if (this._applyInFlight) {
       return this._applyInFlight;
     }
+    const pending = getPendingInstallerResult(this);
+    if (pending) return pending;
 
     const run = async () => {
       this.applying = true;
@@ -702,8 +708,10 @@ export class UpdateService {
             stdio: 'ignore',
             windowsHide: true,
           });
-          child?.on?.('error', () => {});
-          child?.unref?.();
+          const failure = await watchWindowsInstallerChild({
+            child, tmpDir, svc: this, auto, latestTag, targetVersion: status.latestVersion,
+          });
+          if (failure) return failure;
         }
 
         this._lastError = null;

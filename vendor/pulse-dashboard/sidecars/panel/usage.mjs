@@ -6,6 +6,7 @@ import {writeFile,mkdir,rename,readdir,unlink,open,stat,lstat} from 'node:fs/pro
 import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {tokenCount,resolveInputTokens,requestCacheMetrics} from './metrics.mjs';
+import {resolveDisplayModel} from './context.mjs';
 import {platformPaths} from '../../compat/platform.mjs';
 import {discoverLocalConversations,conversationId} from './local-conversations.mjs';
 import {setImmediate as yieldToLiveRequests} from 'node:timers/promises';
@@ -45,13 +46,10 @@ function finalizeQuotaWindows(specs,counts={}){
   }
   return out;
 }
-const cleanModel=value=>String(value||'Unknown').replace(/[\x00-\x1f\x7f]/g,'').slice(0,120);
 const stamp=value=>typeof value==='string'&&/^20\d\d-\d\d-\d\dT/.test(value)&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
 const sum=r=>keys.reduce((n,k)=>n+(r[k]??0),0);
 function mergeUsageRow(row,old){const record={...row,at:row.at??old?.at??null,timeBasis:row.at===null&&old?.at!==null&&old?.at!==undefined?old.timeBasis:row.timeBasis};for(const key of keys)record[key]=row[key]??old?.[key]??null;return record;}
-// Counts include an allowance for JS object and Map overhead, not just the
-// serialized projection. The original response and message text are never
-// retained by the live write queue.
+// Queue estimates include JS overhead. Raw responses and messages are never retained.
 const projectedBytes=row=>Buffer.byteLength(JSON.stringify(row))+128;
 const LIVE_UNGUARDED=Symbol('unguarded'),LIVE_RECOVERY=Symbol('recovery');
 const guardActive=guard=>{try{return guard()===true;}catch{return false;}};
@@ -100,7 +98,7 @@ export function usageRecords(raw,conversationId,{maxRows=Infinity,maxBytes=Infin
     const at=stamp(chat.chatStartMetadata?.createdAt)??(times.length?Math.min(...times):null);
     const identity=u.responseId?`response:${u.apiProvider||''}:${u.responseId}`:u.messageId?`message:${u.apiProvider||''}:${u.messageId}`:
       `fallback:${conversationId}:${JSON.stringify(g.stepIndices||[index])}:${at??'undated'}`;
-    const row={id:hash(identity),at,model:cleanModel(chat.modelDisplayName||chat.responseModel||u.model||chat.model),
+    const row={id:hash(identity),at,model:resolveDisplayModel(chat.responseModelFull||chat.responseModel||chat.modelDisplayName||chat.selectedModel||u.model||chat.model,chat.modelDisplayName||chat.selectedModel),
       uncached,cacheRead:read,cacheWrite:write,output,partial:uncached===null||read===null||write===null||output===null||!cache&&uncached>0,
       timeBasis:stamp(chat.chatStartMetadata?.createdAt)!==null?'request-start':at!==null?'planner-created':'unknown'};
     const old=rows.get(row.id);

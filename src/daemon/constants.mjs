@@ -18,7 +18,7 @@ export const PKG_VERSION = (() => {
     const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '1.3.0-oyatsu.2';
+  return '1.3.0-oyatsu.3';
 })();
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
@@ -71,6 +71,16 @@ export function resolveStorageGuardStatePath(customPath = null) {
     return path.resolve(envPath);
   }
   return path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-storage-guard-state.json');
+}
+
+export const EXTERNAL_USAGE_MAX_FILE_BYTES = 8 * 1024 * 1024;
+export const EXTERNAL_USAGE_MAX_FILES = 16;
+export const EXTERNAL_USAGE_MAX_PER_FILE = 4000;
+export const EXTERNAL_USAGE_MAX_TOTAL_RECORDS = 8000;
+
+export function resolveExternalUsageDir(customDir = null) {
+  const dir = (typeof customDir === 'string' && customDir.trim()) || process.env.PRISM_EXTERNAL_USAGE_DIR?.trim();
+  return dir ? path.resolve(dir) : path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-external-usage');
 }
 
 export function resolveUsageCachePath(customPath = null) {

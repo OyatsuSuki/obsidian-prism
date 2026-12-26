@@ -8,6 +8,7 @@ import {
   normalizeRendererSummaries,
   normalizeRendererTrajectory,
 } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
+import { fetchHeavyTrajectory, TrajectoryBreaker } from '../../vendor/pulse-dashboard/sidecars/panel/trajectory-reader.mjs';
 import { quotaContextKey, quotaAccountHash, withoutQuotaForce, isValidQuotaSuccess, QUOTA_ACCOUNT_ROUTE_STORAGE } from './quota-guard.mjs';
 import { FORBIDDEN_SCOPE_SEGMENTS, RPC_ROUTE_STORAGE } from './constants.mjs';
 import serviceLocale from '../utils/service-locale.cjs';
@@ -102,6 +103,31 @@ export function normalizeUsageScopeKey(raw) {
   const fromTitle = extractScopeKeyFromTitle(s);
   if (fromTitle) return fromTitle;
   return '';
+}
+
+export function extractSummaryWorkspace(sum) {
+  const wsArr = sum?.workspaces || sum?.trajectoryMetadata?.workspaces;
+  const out = [];
+  if (Array.isArray(wsArr)) {
+    for (const w of wsArr) {
+      const uri = typeof w === 'string'
+        ? w.trim()
+        : String(w?.workspaceFolderAbsoluteUri || w?.gitRootAbsoluteUri || w?.uri || w?.path || '').trim();
+      if (uri) out.push(uri);
+    }
+  }
+  const single = String(sum?.workspaceUri || sum?.workspacePath || sum?.trajectoryMetadata?.workspaceUri || '').trim();
+  if (single && !out.includes(single)) out.push(single);
+  let workspace = '';
+  if (out.length > 0) {
+    try {
+      const decoded = decodeURIComponent(out[0].replace(/^file:\/\//i, '')).replace(/[\\/]+$/, '');
+      workspace = decoded.split(/[\\/]/).filter(Boolean).pop() || '';
+    } catch {
+      workspace = out[0].replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() || '';
+    }
+  }
+  return { workspace, workspaces: out };
 }
 
 export function inferRemoteScopeFromSummariesOrItems(records) {
@@ -322,15 +348,20 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
       return req;
     },
     trajectory: (cascadeId, trajOpts = null) => {
-      if (extraOpts?.metricsStore && !isRemoteScope) return tel.invokeRendererLsRpc('GetCascadeTrajectory', {
-        cascadeId, lastStepCount: trajOpts?.lastStepCount, lastStepSig: trajOpts?.lastStepSig,
-      }, routeOpts);
       const cid = String(cascadeId || '').trim().toLowerCase();
       if (!cid) return tel.invokeRendererLsRpc('GetCascadeTrajectory', { cascadeId }, routeOpts);
-      const bypassCache = Boolean(trajOpts && typeof trajOpts === 'object' && (trajOpts.force || trajOpts.freshContext));
-      const sumStamp = buildSummaryStamp(trajOpts?.summary || null);
       const owner = rendererCacheOwner(tel, entry);
-      const cacheKey = owner + safeScope + '::' + cid;
+      const id = owner + safeScope + '::' + cid;
+      const breaker = tel._trajectoryBreaker ??= new TrajectoryBreaker();
+      const heavy = breaker.has(id, trajOpts);
+      const cacheKey = heavy ? id + '::metadata' : id;
+      const reqBody = extraOpts?.metricsStore
+        ? { cascadeId, lastStepCount: trajOpts?.lastStepCount, lastStepSig: trajOpts?.lastStepSig }
+        : { cascadeId };
+      const readFull = () => breaker.read(id, () => tel.invokeRendererLsRpc('GetCascadeTrajectory', reqBody, routeOpts));
+      if (!heavy && extraOpts?.metricsStore && !isRemoteScope) return readFull();
+      const bypassCache = Boolean(trajOpts?.force || trajOpts?.freshContext);
+      const sumStamp = buildSummaryStamp(trajOpts?.summary || null);
       if (!(tel._scopedTrajCache instanceof Map)) tel._scopedTrajCache = new Map();
       if (!(tel._scopedTrajInFlight instanceof Map)) tel._scopedTrajInFlight = new Map();
       const now = Date.now();
@@ -346,11 +377,11 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
         const inFlight = tel._scopedTrajInFlight.get(cacheKey);
         if (inFlight) return inFlight;
       }
-      const reqBody = extraOpts?.metricsStore
-        ? { cascadeId, lastStepCount: trajOpts?.lastStepCount, lastStepSig: trajOpts?.lastStepSig }
-        : { cascadeId };
-      const req = tel
-        .invokeRendererLsRpc('GetCascadeTrajectory', reqBody, routeOpts)
+      const read = heavy
+        ? fetchHeavyTrajectory((method, body) => tel.invokeRendererLsRpc(method, body, routeOpts), cascadeId,
+            tel._scopedTrajCache.get(cacheKey), trajOpts)
+        : readFull();
+      const req = read
         .then((data) => {
           if (rendererCacheOwner(tel, entry) !== owner) throw new Error('renderer_context_replaced');
           if (tel._scopedTrajInFlight.get(cacheKey) !== req) return data;
@@ -437,7 +468,7 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   let failedAccountHash = null;
   for (const entry of candidates) {
     if (originalEntry && entry !== originalEntry && (routeOpts.strictEntry ||
-        (expectedScopeKey !== 'local' && ['GetAllCascadeTrajectories', 'GetCascadeTrajectory'].includes(method)))) continue;
+        (expectedScopeKey !== 'local' && ['GetAllCascadeTrajectories', 'GetCascadeTrajectory', 'GetCascadeTrajectoryGeneratorMetadata'].includes(method)))) continue;
     const generation = entry.sidebarDocument;
     const scopeKey = resolveEntryScopeKey(entry);
     if (isQuotaRpc) {
@@ -501,7 +532,11 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
         lastErr = new Error(String(res?.error || 'renderer_ls_unavailable'));
         continue;
       }
-      const raw = res.data;
+      const raw = typeof res.packed === 'string' ? JSON.parse(res.packed) : res.data;
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        const result = normalizeRendererTrajectory({ trajectory: raw }, body.cascadeId, tel._rendererModelLabels);
+        return { ...raw, generatorMetadata: result.trajectory.generatorMetadata };
+      }
       if (method === 'Probe') return raw;
       if (method === 'GetUserStatus') {
         const normalized = normalizeRendererUserStatus(raw);

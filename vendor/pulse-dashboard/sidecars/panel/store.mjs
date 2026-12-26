@@ -9,6 +9,8 @@ import { extractModelRouting } from './renderer-rpc-normalizers.mjs';
 import { applyLiveExpiry, parseResetMs } from './usage-keys.mjs';
 import { QuotaForceRefreshGuard, quotaAccountHash, quotaContextKey, runWithQuotaAccountContext } from '../../../../src/daemon/quota-guard.mjs';
 import { AntigravityClient } from './client.mjs';
+import { collectQuotaAnchors, fallbackQuotaFromUserStatus } from './quota-fallback.mjs';
+export { fallbackQuotaFromUserStatus };
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
 import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './history.mjs';
 import { DelegatedUsage } from './delegated-usage.mjs';
@@ -47,80 +49,6 @@ function extractWorkspaceName(sum) {
     const parts = raw.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
     return parts.at(-1) || '';
   }
-}
-
-function toIsoResetTime(raw) {
-  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(raw)) return raw;
-  if (raw && typeof raw === 'object' && raw.seconds !== undefined) {
-    const sec = Number(raw.seconds);
-    const nanos = Number(raw.nanos ?? 0);
-    if (Number.isFinite(sec) && sec > 0) {
-      return quotaDate(sec * 1000 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6))?.toISOString() ?? null;
-    }
-  }
-  if (typeof raw === 'number' || typeof raw === 'bigint') {
-    const n = Number(raw);
-    return quotaDate(n > 1e11 ? n : n * 1000)?.toISOString() ?? null;
-  }
-  return null;
-}
-
-export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
-  const configs = user?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
-  if (!Array.isArray(configs) || !configs.length) return [];
-  const groups = new Map();
-  for (const cfg of configs) {
-    const qi = cfg?.quotaInfo;
-    if (!qi || typeof qi !== 'object') continue;
-    const rawFrac = qi.remainingFraction ?? qi.remaining?.remainingFraction ?? qi.remaining;
-    const fracNum = typeof rawFrac === 'number' || (typeof rawFrac === 'string' && rawFrac.trim() !== '') ? Number(rawFrac) : NaN;
-    if (!Number.isFinite(fracNum) || fracNum < 0 || fracNum > 1) continue;
-    const label = String(cfg.label || cfg.displayName || cfg.modelId || cfg.modelOrAlias?.model || cfg.modelOrAlias?.choice?.value || cfg.model || cfg.id || '').trim();
-    const modelId = String(cfg.modelId || cfg.modelOrAlias?.model || cfg.modelOrAlias?.choice?.value || cfg.model || cfg.id || '').trim();
-    const hay = `${label} ${modelId}`.toLowerCase();
-    let family = 'model';
-    let displayName = label || modelId || 'Quota Pool';
-    if (/claude|anthropic|gpt|openai|\bo[134]\b/.test(hay)) { family = 'claude'; displayName = 'Claude / GPT'; }
-    else if (/gemini|google|neon|carbon|hydrogen|argon|helium|(?:^|[^a-z0-9])m(?:427|535)(?![a-z0-9])|orchestrator/.test(hay)) { family = 'gemini'; displayName = 'Gemini'; }
-    else if (modelId || label) { family = (modelId || label).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'model'; }
-    const resetTime = toIsoResetTime(qi.resetTime ?? qi.resetAt);
-    let winKey = '5h';
-    if (typeof qi.window === 'string' && qi.window.trim()) {
-      winKey = /week|7d|7_days/i.test(qi.window) ? 'weekly' : '5h';
-    } else if (resetTime) {
-      const resetMs = Date.parse(resetTime);
-      if (Number.isFinite(resetMs) && resetMs - now > 6 * 3600 * 1000) {
-        winKey = 'weekly';
-      }
-    }
-    const bucket = {
-      bucketId: `${family}-${winKey}`,
-      window: winKey,
-      remainingFraction: fracNum,
-      ...(qi.remainingAmount !== undefined ? { remainingAmount: qi.remainingAmount } : {}),
-      ...(resetTime ? { resetTime } : {}),
-      disabled: qi.disabled === true,
-      description: displayName,
-    };
-    let g = groups.get(family);
-    if (!g) {
-      g = { displayName, description: '', buckets: new Map() };
-      groups.set(family, g);
-    }
-    const prev = g.buckets.get(winKey);
-    if (!prev || fracNum < prev.remainingFraction) {
-      g.buckets.set(winKey, bucket);
-    }
-  }
-  if (!groups.size) return [];
-  const payload = {
-    groups: [...groups.values()].map((g) => ({
-      displayName: g.displayName,
-      description: g.description,
-      buckets: [...g.buckets.values()],
-    })),
-  };
-  return quotaMetrics(payload, now);
 }
 
 export class MetricsStore {
@@ -357,7 +285,7 @@ export class MetricsStore {
         Array.isArray(groups) &&
         groups.some((g) => g?.windows && (g.windows['5h']?.available || g.windows.weekly?.available));
       if (!hasUsablePool(primaryQuota)) {
-        const fallbackQuota = fallbackQuotaFromUserStatus(user);
+        const fallbackQuota = fallbackQuotaFromUserStatus(user, now, collectQuotaAnchors(primaryQuota, this.quota));
         if (hasUsablePool(fallbackQuota)) {
           const ts = Date.now();
           this.quotaSource = 'user-status';
@@ -646,7 +574,7 @@ export class MetricsStore {
         if (typeof raw.lastStepSig === 'string' && raw.lastStepSig) entry.lastStepSig = raw.lastStepSig;
         return entry.data;
       }
-      if (this.onTrajectory) {
+      if (this.onTrajectory && !raw?.metadataIncomplete) {
         try {
           const result = await this.onTrajectory(scope, id, raw, { isCurrent: current, guardKey: entry });
           if (current() && result?.deferred !== true) this.setUsagePersistenceError('foreground:' + id, false);

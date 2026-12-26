@@ -13,6 +13,30 @@
  } = S;
 
  const activeCards = new Set();
+ const displayModel = (speed) => [speed?.model, speed?.modelLabel, speed?.selectedModel]
+  .map(v => String(v || '').trim()).find(v => v && !/^model_placeholder_/i.test(v)) || '';
+ const quotaClicks = new WeakMap();
+ const resetButtons = ['holiday-hat-button', 'holiday-hat-celebrate-button', 'banked-reset-confirm-button', 'banked-resets-use-button']
+  .map(id => `[data-testid="${id}"]`).join(',');
+ function watchQuotaClicks(doc, refresh, win = doc?.defaultView || doc) {
+  if (!doc || !win?.addEventListener || quotaClicks.has(doc)) return;
+  let timers = [];
+  const cancel = () => { timers.forEach(clearTimeout); timers = []; };
+  const onClick = (ev) => {
+   const node = ev.target?.closest ? ev.target : ev.target?.parentElement;
+   if (!node?.closest?.(resetButtons)) return;
+   cancel();
+   timers = [450, 2200].map(ms => setTimeout(() => {
+    if (!doc.hidden) void refresh({ quotaRefresh: true, includeQuota: true, force: true, immediate: true });
+   }, ms));
+  };
+  win.addEventListener('click', onClick, true);
+  quotaClicks.set(doc, () => {
+   cancel();
+   win.removeEventListener?.('click', onClick, true);
+   quotaClicks.delete(doc);
+  });
+ }
 
  const CARD_STATES = Object.freeze({
   CLOSED: 'CLOSED',
@@ -328,7 +352,7 @@
     return;
    }
 
-   const activeModel = snap?.speed?.model || snap?.speed?.modelLabel || '';
+   const activeModel = displayModel(snap?.speed);
    const cur = (selectedGroupId && groups.find((g) => String(g.id || g.groupId || g.name) === selectedGroupId)) || chooseQuotaGroup(groups, activeModel, win) || groups[0];
    const [, , fullName] = groupMeta(cur, t);
    setTx(refs.qtitle, fullName);
@@ -431,7 +455,7 @@
    const maxStr = fmt(max).toUpperCase();
    const ratioStr = `${fmt(used)} / ${maxStr}`;
    const ratios = computeLayerRatios(frac, snap?.speed);
-   const model = String(snap?.speed?.model || snap?.speed?.modelLabel || '').trim();
+   const model = displayModel(snap?.speed);
    const streaming = Boolean(doc?.querySelector?.('[data-testid="input-cancel-button"],[data-testid="stop-button"],[data-testid="cancel-button"]'));
 
    // Sync theme & accent tokens
@@ -658,6 +682,7 @@
  }
 
  const cleanup = (doc) => {
+  quotaClicks.get(doc)?.();
   for (const c of [...activeCards]) { try { c.destroy(); } catch {} }
   activeCards.clear();
   clearNativeQuotaAlerts(doc);
@@ -667,7 +692,7 @@
 
  const api = {
   PORTAL_ID, CARD_ATTR, CARD_CSS, CARD_STATES, CARD_TRANSITIONS,
-  createClassicCard, computeForecast, chooseQuotaGroup, computeLayerRatios, triggerCompactInsert, syncNativeQuotaAlerts, clearNativeQuotaAlerts, cleanup,
+  createClassicCard, computeForecast, chooseQuotaGroup, computeLayerRatios, triggerCompactInsert, syncNativeQuotaAlerts, clearNativeQuotaAlerts, watchQuotaClicks, cleanup,
  };
  if (typeof module === 'object' && module.exports) { module.exports = api; return; }
  G.__agPrismTelFusion = api;

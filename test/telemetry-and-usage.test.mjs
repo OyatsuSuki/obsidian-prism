@@ -2077,7 +2077,7 @@ test('Remote-SSH isolation: scopeKey parsing, daemon targeted RPC & v2 partition
       : { ok: false, error: 'not-found' }
   );
 
-  const daemon = new PrismDaemon({ rootDir: ROOT, usageCachePath: cacheFile, silent: true });
+  const daemon = new PrismDaemon({ rootDir: ROOT, usageCachePath: cacheFile, externalUsageDir: path.join(tmpDir, 'external'), silent: true });
   daemon.sessions.set(localEntry.wsUrl, localEntry);
   daemon.sessions.set(sshEntry.wsUrl, sshEntry);
   daemon.sessions.set(hiddenSshEntry.wsUrl, hiddenSshEntry);

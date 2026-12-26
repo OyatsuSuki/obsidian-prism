@@ -2754,7 +2754,7 @@ test('bootstrap secrets are redacted while ordinary query t stays intact', () =>
   }
 });
 
-test('trusted Windows Gemini junctions are limited to three local directory roots', () => {
+test('trusted Windows Gemini junctions are limited to the Gemini root and three local subdirectories', () => {
   const { resolveTrustedWindowsGeminiRootJunction, isTrustedWindowsGeminiRootJunction } = require('../src/utils/fs-safe.cjs');
   const homeDir = path.resolve(os.tmpdir(), 'test-home');
   const root = sub => path.join(homeDir, '.gemini', sub);
@@ -2765,11 +2765,11 @@ test('trusted Windows Gemini junctions are limited to three local directory root
     realpathSync: () => target,
   };
   const opts = { homeDir, platform: 'win32', fsImpl };
-  for (const sub of ['config', 'antigravity', 'antigravity-cli']) {
+  for (const sub of ['', 'config', 'antigravity', 'antigravity-cli']) {
     assert.equal(resolveTrustedWindowsGeminiRootJunction(root(sub), opts), target);
     assert.equal(isTrustedWindowsGeminiRootJunction(root(sub), { ...opts, platform: 'linux' }), false);
   }
-  for (const sub of ['', 'other', 'antigravity/brain', 'config/private', 'antigravity-ide']) {
+  for (const sub of ['other', 'antigravity/brain', 'config/private', 'antigravity-ide']) {
     assert.equal(isTrustedWindowsGeminiRootJunction(root(sub), opts), false);
   }
   for (target of ['C:\\Windows\\System32', 'D:\\ProgramData', '\\\\?\\C:\\Windows', '\\\\host\\share', 'C:\\']) {

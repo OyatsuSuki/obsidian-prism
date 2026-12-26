@@ -54,6 +54,7 @@ export function releaseIdleTelemetry(tel, force = false) {
     tel._lazyLsClient ||
     tel._backendSummariesCache ||
     tel._scopedTrajCache?.size ||
+    tel._externalUsageFileCache?.size ||
     tel._usageDiskCache;
   if (!hasAny) {
     return false;
@@ -95,6 +96,7 @@ export function releaseIdleTelemetry(tel, force = false) {
   tel._lazyUsage = null;
   tel._lazyStore = null;
   tel._lazyLsClient = null;
+  tel._externalUsageFileCache?.clear();
   tel._backendSummariesCache = null;
   tel._backendSummariesAt = 0;
   tel._scopedSummariesCache?.clear();

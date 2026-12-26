@@ -88,10 +88,10 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
   const createHomeStudioPanelController = (cfg) => {
     const { usageCore, storageUsageCacheKey = 'ag-prism:trajRollup.v1', waitTickMs = 120, getHomeLayout, getLang, uiText, getDisplayName, ensureHooks, canMountRealCanvas, setAttrIfChanged, runGuardedMut } = cfg;
     const scOpt = cfg.scopeKey || '', isHostDead = cfg.isDestroyed;
-    let disposed = false, usageLoading = false, usageHasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false;
-    const isDestroyed = () => disposed || !!isHostDead?.(), usageRecords = new Map(), replacedGreetings = new Map(), stApi = getStoreApi();
+    let disposed = false, usageLoading = false, hasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false;
+    const isDestroyed = () => disposed || !!isHostDead?.(), records = new Map(), replacedGreetings = new Map(), stApi = getStoreApi();
     const isColdRec = (id, r) => (stApi ? stApi.isColdId(id, r) : !!r?._cold);
-    let lastUsageFetchAt = 0, quotaAt = 0, quotaFailAt = 0, quotaTabAt = 0, manualAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, usageDataEpoch = 0, deferredUsageTimer = 0, heatTipRaf = 0;
+    let fetchedAt = 0, quotaAt = 0, quotaFailAt = 0, quotaTabAt = 0, manualAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, dataEpoch = 0, deferTimer = 0, heatTipRaf = 0;
     let quotaSnap = null, quotaPending = null, cachedAggData = null, panelSeat = null, panelEl = null, panelBody = null, heatTipEl = null, shownHeatCell = null, pendingHeatCell = null, pendingHeatGrid = null;
     let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local', selectedModel = '';
     const scopePrefKey = 'ag-prism:homeSessionScope.v1', HC = 'ag-cs-home-', QC = 'ag-cs-quota-';
@@ -140,12 +140,12 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const getLs = () => typeof localStorage < 'u' && localStorage;
     try { if (getLs()?.getItem(scopePrefKey) === 'active') includeArchived = false; } catch {}
     const cacheStore = stApi?.createScopeCacheStore?.(
-      usageRecords, scopeStorageKey, fixRec, hasRealUsage, isDestroyed,
-      () => { usageHasData = true; usageDataEpoch += 1; cachedAggKey = ''; if (panelEl?.isConnected) renderHomePanel(); }
+      records, scopeStorageKey, fixRec, hasRealUsage, isDestroyed,
+      () => { hasData = true; dataEpoch += 1; cachedAggKey = ''; if (panelEl?.isConnected) renderHomePanel(); }
     ) || null;
     const loadScopeCache = (sc) => {
-      if (cacheStore) { usageHasData = cacheStore.l(sc, () => curScope); if (usageHasData) usageDataEpoch += 1; }
-      else { usageRecords.clear(); usageHasData = false; }
+      if (cacheStore) { hasData = cacheStore.l(sc, () => curScope); if (hasData) dataEpoch += 1; }
+      else { records.clear(); hasData = false; }
     };
     loadScopeCache(curScope);
 
@@ -157,15 +157,15 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       clearQuota();
       cacheStore?.x();
       curScope = norm; localSaveBlocked = false; syncScopeAttr(curScope);
-      activeWorkspace = 'all'; selectedModel = detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = ''; lastUsageFetchAt = 0; cachedAggData = null; usageDataEpoch += 1;
+      activeWorkspace = 'all'; selectedModel = detectedCurrentWorkspace = cachedAggKey = lastPanelRenderKey = ''; fetchedAt = 0; cachedAggData = null; dataEpoch += 1;
       loadScopeCache(curScope);
       return true;
     };
 
     const mkD = () => cacheStore?.m();
-    const putRec = (id, r) => { usageRecords.set(id, r); mkD(); };
-    const flushUsageCacheNow = () => cacheStore?.f(curScope, localSaveBlocked, lastUsageFetchAt);
-    const saveUsageCache = () => cacheStore?.s(() => [curScope, localSaveBlocked, lastUsageFetchAt]);
+    const putRec = (id, r) => { records.set(id, r); mkD(); };
+    const flushUsageCacheNow = () => cacheStore?.f(curScope, localSaveBlocked, fetchedAt);
+    const saveUsageCache = () => cacheStore?.s(() => [curScope, localSaveBlocked, fetchedAt]);
     if (cacheStore?.d()) saveUsageCache();
 
     const toSec = (n, o, iso) => { const s = toNum(n || o?.seconds); if (s) return s; const t = typeof o === 'string' ? o : iso; return typeof t === 'string' ? Math.floor((Date.parse(t) || 0) / 1000) : 0; };
@@ -254,16 +254,16 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     };
     const scheduleUsageRollupRefresh = (delayMs = 1800) => {
       if (isDestroyed() || usageLoading || getHomeLayout() !== 'studio') return;
-      if (!usageHasData && !canMountRealCanvas(getDoc()?.body)) { void refreshUsageRollup(false); return; }
-      if (deferredUsageTimer) return;
+      if (!hasData && !canMountRealCanvas(getDoc()?.body)) { void refreshUsageRollup(false); return; }
+      if (deferTimer) return;
       const onHome = () => !isDestroyed() && getDoc()?.querySelector('.agy-home') && getHomeLayout() === 'studio';
-      deferredUsageTimer = sT(() => {
-        deferredUsageTimer = 0;
+      deferTimer = sT(() => {
+        deferTimer = 0;
         if (!onHome()) return;
         const run = () => { if (onHome()) void refreshUsageRollup(false); };
-        if (usageHasData && isFn(G.requestIdleCallback)) G.requestIdleCallback(run, { timeout: 2200 });
+        if (hasData && isFn(G.requestIdleCallback)) G.requestIdleCallback(run, { timeout: 2200 });
         else run();
-      }, usageHasData ? Math.max(400, delayMs) : 80);
+      }, hasData ? Math.max(400, delayMs) : 80);
     };
 
     const refreshUsageRollup = async (force = false) => {
@@ -271,12 +271,12 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const h = ensureHooks(), st = h?.store?.getState?.() || {}, reduxSums = st.trajectorySummaries?.summaries || {};
       switchScope(detectScope(Object.entries(reduxSums), st));
       const liveSnapProm = refreshQuota(force);
-      if (!h) { if (!usageHasData) { usageHasData = true; renderHomePanel(); } return; }
+      if (!h) { if (!hasData) { hasData = true; renderHomePanel(); } return; }
       const now = Date.now();
-      if (!force && usageHasData && now - lastUsageFetchAt < 60000) return;
+      if (!force && hasData && now - fetchedAt < 60000) return;
 
       const win = getWin(), usageBridge = win?.__agPrismUsageBridge;
-      if (!usageHasData && canMountRealCanvas(getDoc()?.body) && usageBridge && !usageBridge.isOnline?.() && !inCooldown(lastOfflineWaitAt, 15000)) {
+      if (!hasData && canMountRealCanvas(getDoc()?.body) && usageBridge && !usageBridge.isOnline?.() && !inCooldown(lastOfflineWaitAt, 15000)) {
         const wTick = Math.max(5, toNum(waitTickMs) || 120);
         usageLoading = true; renderHomePanel();
         for (let w = 0; w < 10 && !isDestroyed() && !usageBridge.isOnline?.(); w++) await sleep(wTick);
@@ -311,10 +311,10 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const resolvedScope=detectScope([...sumsMap],st,bridgeScopeKey);
       if (switchScope(resolvedScope)) void refreshQuota(force);
       if (canPrune && cacheStore?.c(bridgeRecs)) seededCache=true;
-      const hasCold = !canPrune && [...usageRecords].some(([k, v]) => isColdRec(k, v));
+      const hasCold = !canPrune && [...records].some(([k, v]) => isColdRec(k, v));
       for (const h of bridgeRecs||[]) {
         const id=h?.id,rc=h?.record;if(!id||!rc?.days)continue;
-        const c=usageRecords.get(id),a=canPrune?!!h.archived:!!c?.archived;
+        const c=records.get(id),a=canPrune?!!h.archived:!!c?.archived;
         if(!canPrune&&((c&&hasRealUsage(c))||(!c&&hasCold)))continue;
         let r=fixRec(id,rc);if(a!==!!r.archived)r=setArch(r,a);
         if(!c||fixRec(id,c)!==c||(canPrune&&!!c.archived!==a)||((c._do||!hasRealUsage(c))&&hasRealUsage(r))){putRec(id,r);seededCache=true;}
@@ -324,14 +324,14 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       const entries = [...sumsMap], rawTitle = String((getDoc() || win?.document)?.title || '').trim();
       localSaveBlocked = curScope === 'local' && !!(usageBridge && !bridgeOnline) && (!rawTitle || /^antigravity$/i.test(rawTitle)) && !normalizeScopeKey(scOpt) && !normalizeScopeKey(win?.__agPrismScopeKey) && !bridgeScopeKey && !entries.some(([, s]) => wsUrisOf(s).some((u) => LOCAL_URI_RE.test(u)));
       detectedCurrentWorkspace = detectCurrentWorkspaceName(entries) || detectedCurrentWorkspace;
-      if (!entries.length) { usageHasData = true; if (seededCache || cacheStore?.h()) { mkD(); usageDataEpoch += 1; saveUsageCache(); } if (canPrune) lastUsageFetchAt = now; renderHomePanel(); return; }
+      if (!entries.length) { hasData = true; if (seededCache || cacheStore?.h()) { mkD(); dataEpoch += 1; saveUsageCache(); } if (canPrune) fetchedAt = now; renderHomePanel(); return; }
 
       const staleIds = [], presentIds = new Set();
       let patchedMeta = seededCache || !!cacheStore?.h(), deletedAny = false;
       for (const [id, sum] of entries) {
         presentIds.add(id);
         if (sum?.dormant) continue;
-        const m = extractMeta(sum, id), c = usageRecords.get(id), dS = toNum(sum?.dbSize), dM = toNum(sum?.dbMtimeSec);
+        const m = extractMeta(sum, id), c = records.get(id), dS = toNum(sum?.dbSize), dM = toNum(sum?.dbMtimeSec);
         const sameDb = dM > 0 && toNum(c?.dbMtimeSec || c?.lastModifiedSec) === dM && (!dS || !toNum(c?.dbSize) || toNum(c.dbSize) === dS);
         const sameRpc0 = !dM && !m.stepCount && m.lastModifiedSec > 0 && toNum(c?.lastModifiedSec) === m.lastModifiedSec && (hasRealUsage(c) || toNum(c?.stepCount) > 0);
         const diskMatch = !!(c && !c._do && (sum?.diskUnchanged ? (sameDb || !dM) : (sameDb && (!m.stepCount || hasRealUsage(c))) || sameRpc0));
@@ -343,21 +343,21 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       }
       staleIds.sort((a, b) => b[2].lastModifiedSec - a[2].lastModifiedSec);
       if (canPrune) {
-        for (const oldId of [...usageRecords.keys()]) {
+        for (const oldId of [...records.keys()]) {
           if (presentIds.has(oldId)) continue;
-          const oldRec = usageRecords.get(oldId);
+          const oldRec = records.get(oldId);
           if (isColdRec(oldId, oldRec)) continue;
           if (oldRec?.subagent && oldRec?.parentId && presentIds.has(oldRec.parentId)) { if (oldRec.archived) { putRec(oldId, setArch(oldRec, false)); patchedMeta = true; } continue; }
           if (hasPersistedTokens(oldRec)) { if (!oldRec.archived) { putRec(oldId, setArch(oldRec, true)); patchedMeta = true; } continue; }
-          usageRecords.delete(oldId); deletedAny = true; mkD();
+          records.delete(oldId); deletedAny = true; mkD();
         }
       }
-      if (deletedAny || patchedMeta) { mkD(); usageDataEpoch += 1; }
-      if (!staleIds.length) { usageHasData = true; if (canPrune) lastUsageFetchAt = now; if (patchedMeta || deletedAny) saveUsageCache(); renderHomePanel(); return; }
+      if (deletedAny || patchedMeta) { mkD(); dataEpoch += 1; }
+      if (!staleIds.length) { hasData = true; if (canPrune) fetchedAt = now; if (patchedMeta || deletedAny) saveUsageCache(); renderHomePanel(); return; }
 
       usageLoading = true;
       if (seededCache) saveUsageCache();
-      if (!usageHasData || seededCache) renderHomePanel();
+      if (!hasData || seededCache) renderHomePanel();
       const dbMeta = (a, b) => { const m = toNum(a?.dbMtimeSec || b?.dbMtimeSec), s = toNum(a?.dbSize || b?.dbSize); return { ...(m > 0 ? { dbMtimeSec: m } : {}), ...(s > 0 ? { dbSize: s } : {}) }; };
       const deferRec = (id, prev, sum) => putRec(id, advanceCachedCursor(prev, id, sum, true));
       const applyRecord = (id, sum, prev, rec, m) => {
@@ -370,12 +370,12 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
           for (let i = 0; i < staleIds.length && !isDestroyed(); i += 6) {
             const slice = staleIds.slice(i, i + 6);
             const res = await usageBridge.fetchBatch(slice.map(([id, sum, m]) => {
-              const c = usageRecords.get(id), { u, ...mr } = m, gm = toNum(c?.gmCount);
+              const c = records.get(id), { u, ...mr } = m, gm = toNum(c?.gmCount);
               return { id, ...mr, ...dbMeta(sum), ...(u.length ? { workspaces: u } : {}), gmOffset: c && !c._do && Number.isInteger(gm) && gm > 0 ? gm : 0 };
             }), 18000);
             const byId = res?.ok && Array.isArray(res.records) ? new Map(res.records.map((r) => [r.id, r])) : null;
             for (const [id, sum, m] of slice) {
-              const prev = usageRecords.get(id), hit = byId?.get(id);
+              const prev = records.get(id), hit = byId?.get(id);
               if (hit?.mode === 'full' && hit.record) applyRecord(id, sum, prev, hit.record, m);
               else if (hit?.mode === 'delta' && hit.delta && usageCore.mergeUsageRecordDelta) {
                 const nr = usageCore.mergeUsageRecordDelta(fixRec(id, prev), hit.delta, { cascadeId: id, ...m, gmCount: toNum(hit.gmCount) });
@@ -386,10 +386,10 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
             if (i + 6 < staleIds.length && !isDestroyed()) await sleep(40);
           }
         } else {
-          const CONC = usageHasData ? 1 : 2, fn = h.svc?.getCascadeTrajectory;
+          const CONC = hasData ? 1 : 2, fn = h.svc?.getCascadeTrajectory;
           for (let i = 0; i < staleIds.length && !isDestroyed(); i += CONC) {
             await Promise.all(staleIds.slice(i, i + CONC).map(async ([id, sum, m]) => {
-              const prev = usageRecords.get(id);
+              const prev = records.get(id);
               if (!isFn(fn) || m.stepCount > 240) return deferRec(id, prev, sum);
               try {
                 const res = await withTimeout(() => fn.call(h.svc, { cascadeId: id }), 2800);
@@ -397,17 +397,17 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
                 applyRecord(id, sum, prev, usageCore.analyzeTrajectoryForUsage(res, sum, id), m);
               } catch { deferRec(id, prev, sum); }
             }));
-            if (i + CONC < staleIds.length && !isDestroyed()) await sleep(usageHasData ? 120 : 24);
+            if (i + CONC < staleIds.length && !isDestroyed()) await sleep(hasData ? 120 : 24);
           }
         }
-        if (!isDestroyed()) { usageHasData = true; usageDataEpoch += 1; if (canPrune) lastUsageFetchAt = Date.now(); saveUsageCache(); }
-      } catch { if (!isDestroyed()) usageHasData = true; }
+        if (!isDestroyed()) { hasData = true; dataEpoch += 1; if (canPrune) fetchedAt = Date.now(); saveUsageCache(); }
+      } catch { if (!isDestroyed()) hasData = true; }
       finally { usageLoading = false; if (!isDestroyed()) renderHomePanel(); }
     };
 
     const syncGreeting = (inHero) => {
-      if (inHero && !wasHero) { if (!usageHasData) bookPick = Math.random(); if (getHomeLayout() === 'studio') scheduleUsageRollupRefresh(1800); }
-      else if (!inHero && deferredUsageTimer) deferredUsageTimer = (cT(deferredUsageTimer), 0);
+      if (inHero && !wasHero) { if (!hasData) bookPick = Math.random(); if (getHomeLayout() === 'studio') scheduleUsageRollupRefresh(1800); }
+      else if (!inHero && deferTimer) deferTimer = (cT(deferTimer), 0);
       wasHero = !!inHero;
       const h1 = getDoc()?.querySelector('[data-testid="home-greeting"] h1');
       if (!h1) return;
@@ -465,7 +465,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
       else flushHeatTip();
     };
     const parkPanelSeat = () => { hideHeatTip(); panelSeat?.parentElement?.removeChild(panelSeat); };
-    const unmountPanelSeat = () => { if (deferredUsageTimer) deferredUsageTimer = (cT(deferredUsageTimer), 0); parkPanelSeat(); panelSeat = panelEl = panelBody = heatTipEl = null; lastPanelRenderKey = ''; };
+    const unmountPanelSeat = () => { if (deferTimer) deferTimer = (cT(deferTimer), 0); parkPanelSeat(); panelSeat = panelEl = panelBody = heatTipEl = null; lastPanelRenderKey = ''; };
     const ensurePanelSeat = () => {
       if (getHomeLayout() !== 'studio') { unmountPanelSeat(); return null; }
       const d = getDoc(), st = d?.head && d.getElementById(STUDIO_STYLE_ID);
@@ -481,59 +481,65 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     };
 
     const dAct = (k, v, on) => (on ? { [k]: v, 'data-active': '' } : { [k]: v });
-
     const renderQuotasView = (panel, lang, ui) => {
-      const fmtTok = usageCore.formatCompactTokens, qWin = usageCore.quotaWindows, wrap = dv(QC + 'wrap');
-      const refreshBtn = bt(QC + 'refresh', quotaPending ? ui.thinkingEllipsis || 'Loading…' : ui.refreshBtnTitle || 'Refresh', () => {
+      const u = usageCore, wrap = dv(QC + 'wrap');
+      const btn = bt(QC + 'refresh', quotaPending ? ui.thinkingEllipsis || 'Loading…' : ui.refreshBtnTitle || 'Refresh', () => {
         const now = Date.now();
         if (quotaPending || inCooldown(manualAt, 5000, now)) return;
         manualAt = quotaTabAt = now;
         void refreshQuota(true, { manual: true });
       });
-      refreshBtn.disabled = !!quotaPending;
-      ap(wrap, ap(dv(QC + 'toolbar'), sp('', ui.quotaPoolsTitle || 'Model Quota Pools Remaining'), refreshBtn));
+      btn.disabled = !!quotaPending;
+      ap(wrap, ap(dv(QC + 'toolbar'), sp('', ui.quotaPoolsTitle || 'Model Quota Pools Remaining'), btn));
       const groups = (quotaSnap?.groups || []).filter(validQuotaGrp);
       if (!groups.length) return ap(panel, ap(wrap, dv(HC + 'models-empty', quotaPending ? ui.quotaLoading || 'Loading…' : ui.quotaEmptyHint || 'Waiting for live quota snapshot…')));
       const grid = dv(QC + 'grid'), qUsage = quotaSnap?.usage?.quotaWindows, qFb = studioFb(lang);
       for (const grp of groups) {
-        const card = dv(QC + 'card', { 'data-quota-kind': usageCore.quotaGroupKind?.(grp) || 'other' }), wins = [];
+        const card = dv(QC + 'card', { 'data-quota-kind': u.quotaGroupKind?.(grp) || 'other' }), wins = [];
         let minRem = 2;
-        for (const [wk, bucket] of qWin ? qWin(grp) : []) {
-          const fc = usageCore.quotaForecast?.(bucket, wk);
+        for (const [wk, bucket] of u.quotaWindows?.(grp) || []) {
+          const fc = u.quotaForecast?.(bucket, wk);
           if (!fc) continue;
           const rem = isFin(fc.remaining) ? Math.max(0, Math.min(1, fc.remaining)) : 0;
           if (rem < minRem) minRem = rem;
           wins.push([wk, fc, rem]);
         }
         const b = minRem > 1 ? ['idle', '—'] : minRem <= 0.15 ? ['low', ui.quotaLow || qFb[5]] : minRem <= 0.35 ? ['tight', ui.quotaTight || qFb[6]] : ['ok', ui.quotaHealthy || qFb[7]];
-        ap(card, ap(dv(QC + 'card-head'), sp(QC + 'name', usageCore.quotaGroupLabel?.(grp, lang) || grp.name || grp.id), sp(QC + 'pace', b[1], { 'data-pace': b[0] })));
+        ap(card, ap(dv(QC + 'card-head'), sp(QC + 'name', u.quotaGroupLabel?.(grp, lang) || grp.name || grp.id), sp(QC + 'pace', b[1], { 'data-pace': b[0] })));
         for (const [wk, fc, rem] of wins) {
-          const eta = fc.resetInMs > 0 && usageCore.shortEta ? ` · ${usageCore.shortEta(fc.resetInMs, lang)}` : '', solid = mk('i', 'ag-cs-qbar-solid');
+          const eta = fc.resetInMs > 0 && u.shortEta ? ` · ${u.shortEta(fc.resetInMs, lang)}` : '', solid = mk('i', 'ag-cs-qbar-solid');
           solid.style.width = `${(rem * 100).toFixed(1)}%`;
-          ap(card, ap(dv(QC + 'win', rem <= 0.35 ? { 'data-warn': rem <= 0.15 ? '2' : '1' } : null), ap(dv(QC + 'win-row'), sp(QC + 'win-lbl', wk === 'weekly' ? ui.weeklyLabel || 'Weekly' : ui.fiveHourLabel || '5h'), sp(QC + 'win-val', `${Math.round(rem * 100)}%${eta}`)), ap(dv(QC + 'bar'), solid)));
+          const bar = ap(dv(QC + 'bar'), solid), pm = u.quotaPaceMeta?.(fc, lang);
+          if (pm) {
+            bar.style.overflow = 'visible';
+            const mark = mk('i', 'ag-cs-qbar-mark', { 'data-pace-trend': pm.trend, 'data-expected-pct': pm.expectedPct, title: pm.full });
+            mark.style.cssText = 'position:absolute;inset:-3px auto;width:2px;background:currentColor;box-shadow:0 0 0 1px #fff9';
+            mark.style.left = pm.expectedRemaining * 100 + '%';
+            ap(bar, mark);
+          }
+          ap(card, ap(dv(QC + 'win', rem <= 0.35 ? { 'data-warn': rem <= 0.15 ? '2' : '1' } : null), ap(dv(QC + 'win-row'), sp(QC + 'win-lbl', wk === 'weekly' ? ui.weeklyLabel || 'Weekly' : ui.fiveHourLabel || '5h'), sp(QC + 'win-val', `${Math.round(rem * 100)}%${eta}`)), bar));
         }
         const tok = qUsage?.[grp.id]?.totalTokens;
-        if (tok > 0) ap(card, dv(QC + 'foot', `${fmtTok(tok)} tok`));
+        if (tok > 0) ap(card, dv(QC + 'foot', `${u.formatCompactTokens(tok)} tok`));
         ap(grid, card);
       }
       ap(panel, ap(wrap, grid));
     };
-
     const renderHomePanel = (force = false) => {
       if (isDestroyed() || !usageCore) return;
       const panel = ensurePanelSeat();
       if (!panel) return;
       const fmtTok = usageCore.formatCompactTokens, fmtCnt = usageCore.formatHomeCount, fmtD = usageCore.homeShortDate;
-      const lang = normStudioLang(getLang()), ui = uiText(lang), fb = studioFb(lang), skeleton = !usageHasData;
-      const aggKey = `${usageDataEpoch}|${usageRecords.size}|${activeRange}|${activeWorkspace}|${+includeArchived}|${lang}|${bookPick}`;
+      const lang = normStudioLang(getLang()), ui = uiText(lang), fb = studioFb(lang), skeleton = !hasData;
+      const aggKey = `${dataEpoch}|${records.size}|${activeRange}|${activeWorkspace}|${+includeArchived}|${lang}|${bookPick}`;
       if (!cachedAggData || cachedAggKey !== aggKey) {
-        cachedAggData = usageCore.aggregateUsageRollup([...usageRecords.values()], activeRange, bookPick, lang, undefined, { workspace: activeWorkspace, includeArchived });
+        cachedAggData = usageCore.aggregateUsageRollup([...records.values()], activeRange, bookPick, lang, undefined, { workspace: activeWorkspace, includeArchived });
         cachedAggKey = aggKey;
       }
       const data = cachedAggData, dm = data.model || '—', wsList = Array.isArray(data.workspaces) ? data.workspaces : [];
       if (activeWorkspace !== 'all' && wsList.length && !wsList.some((w) => w.id === activeWorkspace)) { activeWorkspace = 'all'; return renderHomePanel(true); }
       const isQuotasTab = activeTab === 'quotas', arch = toNum(data.archivedSessions), hasArch = !!(data.hasArchived || arch > 0);
-      const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? `${+!!quotaPending}:${quotaEpoch}` : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate?.toFixed(3) ?? '-', data.activeDays, dm].join('|');
+      const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? `${+!!quotaPending}:${quotaEpoch}` : 0, records.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate?.toFixed(3) ?? '-', data.activeDays, dm].join('|');
       if (!force && renderKey === lastPanelRenderKey && panel.childElementCount > 0) return;
       lastPanelRenderKey = renderKey;
 
@@ -693,7 +699,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     const dispose = () => {
       if (disposed) return;
       flushUsageCacheNow();
-      disposed = true; usageLoading = false; selectedModel = ''; unmountPanelSeat(); restoreGreetings(); usageRecords.clear();
+      disposed = true; usageLoading = false; selectedModel = ''; unmountPanelSeat(); restoreGreetings(); records.clear();
       cachedAggData = null; clearQuota(); getWin().__agPrismMetricsHub?.detach?.(dispose);
     };
 
@@ -702,7 +708,7 @@ de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als
     return {
       scheduleUsageRollupRefresh, refreshUsageRollup, refreshLiveTelemetrySnapshot: refreshQuota, syncGreeting, restoreGreetings, parkPanelSeat, unmountPanelSeat, renderHomePanel, flushUsageCacheNow, clearQuota, dispose, getFsmState,
       wasHero: () => wasHero, getScopeKey: () => curScope,
-      getUsageRecordsCount: () => cacheStore?.n() ?? usageRecords.size,
+      getUsageRecordsCount: () => cacheStore?.n() ?? records.size,
       hasConnectedPanel: () => !!(panelEl && panelEl.isConnected),
     };
   };

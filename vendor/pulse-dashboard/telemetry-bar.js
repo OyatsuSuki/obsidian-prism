@@ -1,4 +1,4 @@
-// Channel 13: Obsidian Prism Telemetry Bar & Dual-Style Popover (classic vial card / native 2-col)
+// Channel 13: Telemetry Bar
 (function (root) {
  'use strict';
  const G = root;
@@ -346,7 +346,7 @@
    const quotaRefresh = !!o.quotaRefresh, includeQuota = o.includeQuota ?? !!(isClassicStyle() && classicCard?.isOpen?.());
    const cidArg = o.cascadeId || o.conversationId || target;
    if (!guardLive() || isOff()) return latestSnap;
-   if (isHome() || (doc?.hidden && !force)) { schedPoll(); return latestSnap; }
+   if ((isHome() && !quotaRefresh) || (doc?.hidden && !force)) { schedPoll(); return latestSnap; }
    const cid = cidArg || activeConvId(win, doc);
    if (cid && !cidArg) lastCid = cid;
    if (inflight && inflightCid === cid && !freshContext && !quotaRefresh && !includeQuota) return inflight;
@@ -411,6 +411,7 @@
   const winBarEvs = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((e) => [e, onWinBar, true]);
   const bindObs = () => {
    if (!doc || unsubBus || mutObs) return;
+   getFusion()?.watchQuotaClicks?.(doc, refresh, win);
    const bus = win?.__agPrismDomBus || G.__agPrismDomBus;
    if (bus && typeof bus.subscribe === 'function') unsubBus = bus.subscribe('telemetry-bar', onDom, { priority: 'low', throttleMs: 250 });
    else if (typeof MutationObserver === 'function' && doc.body) { mutObs = new MutationObserver(onDom); mutObs.observe(doc.body, { childList: true, subtree: true }); }

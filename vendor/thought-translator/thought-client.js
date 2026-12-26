@@ -706,10 +706,23 @@ trackedWaitPanels.delete(panel);
     return { masked, tokens };
   }
 
+  function isNativeNonEnI18n() {
+    const r = docRoot();
+    if (!r) return false;
+    const nat = trm(ga(r, 'data-ag-native-i18n'));
+    if (nat) return !/^en(?:$|[-_])/i.test(nat);
+    if (!hasAttr(r, 'data-ag-prism-lang-owned')) {
+      const hl = trm(ga(r, 'lang'));
+      if (hl && !/^en(?:$|[-_])/i.test(hl)) return true;
+    }
+    return false;
+  }
+
   function isToolSummaryCandidate(raw, targetLang = currentLang) {
     const norm = trm(raw);
     if (!norm || norm.length < 4 || norm.length > 280 || /__\s*OPID/i.test(norm)) return false;
-    return isShortProseTranslatable(norm, targetLang, false);
+    if (isNativeNonEnI18n()) return false;
+    return isShortProseTranslatable(norm, targetLang, /^[\u4e00-\u9fff]/.test(norm));
   }
 
   const getStore = () => W.localStorage || null;
@@ -1259,8 +1272,8 @@ trackedWaitPanels.delete(panel);
       ) return true;
     } catch (_) {}
     const txt = (tc(btn) || '').trim();
-    if (!txt || /已思考|Thought\s+for|Thought\s+process/i.test(txt)) return false;
-    return /thinking|正在思考|思考中|推演中|諗緊/i.test(txt) && !/\d+\s*(s|sec|秒|m|min|分)/i.test(txt);
+    if (!txt || /已思考|思考过程|思考過程|思考了|Thought\s+for|Thought\s+process/i.test(txt)) return false;
+    return /thinking|正在思考|思考中|推演中|諗緊/i.test(txt) && !/\d+\s*(s|sec|秒|m|min|分|h|hr|小时|小時)/i.test(txt);
   }
 
   function isOverlayOrIgnoredElement(el) {
@@ -3014,8 +3027,8 @@ trackedWaitPanels.delete(panel);
  if (prevRec && prevRec.trans === val && prevRec.lang === activeLang && prevRec.mode === currentMode) return;
  if (val.length > 1024) return;
  const trimmed = trm(val);
- if (!trimmed) return;
- const staticTr = W.__agPrismToolStepVerbs?.lookupStaticToolVerb?.(trimmed, activeLang) || null;
+ if (!trimmed || isNativeNonEnI18n()) return;
+ const staticTr = /^[\u4e00-\u9fff]/.test(trimmed) ? null : (W.__agPrismToolStepVerbs?.lookupStaticToolVerb?.(trimmed, activeLang) || null);
  if (staticTr) {
  if (c.st < 200) { c.st += 1; outList.push({ tn: rootNode, el: parEl(rootNode), raw: val, trimmed, staticTr }); }
  return;
@@ -3264,7 +3277,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const role = low(ga(cur, 'role'));
  if (role === 'navigation' || role === 'banner' || role === 'list') return cur;
  const aria = low(ga(cur, 'aria-label'));
- if (aria.includes('breadcrumb')) return cur;
+ if (/breadcrumb|面包屑|麵包屑/.test(aria)) return cur;
  const tid = low(ga(cur, 'data-testid'));
  if (tid.includes('breadcrumb') && tid !== 'breadcrumb-segment') return cur;
  const cls = low(ga(cur, 'class') || cur.className || '');

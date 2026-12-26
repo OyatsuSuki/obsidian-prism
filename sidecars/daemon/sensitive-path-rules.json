@@ -51,6 +51,7 @@
     ".db"
   ],
   "directories": [
+    "obsidian-prism-external-usage",
     ".ssh",
     ".aws",
     ".gnupg",

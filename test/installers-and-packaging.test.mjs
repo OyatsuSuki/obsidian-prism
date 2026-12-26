@@ -2484,7 +2484,11 @@ test('upgrade links the baseline daemon at every publication and rollback', asyn
     'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
     'sidecars/daemon/archive-win-tasklist.mjs', 'src/compiler/bundle-source-stats.cjs',
     'src/frontend/step-expand.css',
+    'src/daemon/telemetry-external.mjs',
     'src/daemon/telemetry-cache-reader.mjs', 'vendor/pulse-dashboard/sidecars/panel/renderer-rpc-normalizers.mjs',
+    'sidecars/daemon/update-installer-watch.mjs',
+    'vendor/pulse-dashboard/sidecars/panel/cloud-slice-fallback.mjs',
+    'vendor/pulse-dashboard/sidecars/panel/quota-fallback.mjs',
   ];
   assert.deepEqual(new Set(published.slice(0, newModules.length)), new Set(newModules));
   for (const file of ['archive-process-gate.mjs', 'archive-storage-probe.mjs']) {

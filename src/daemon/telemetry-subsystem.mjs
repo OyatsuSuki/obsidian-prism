@@ -1,6 +1,7 @@
 // Obsidian Prism 遥测子系统（TelemetrySubsystem：封装 UsageService、4MB LRU 盘缓存、LS-RPC 60s 冷却与 Scope 隔离，无原型 Mixin）
 import { QuotaForceRefreshGuard } from './quota-guard.mjs';
-import { resolveUsageCachePath } from './constants.mjs';
+import { loadExternalUsageRecords } from './telemetry-external.mjs';
+import { resolveUsageCachePath, resolveExternalUsageDir } from './constants.mjs';
 import {
   resolveEntryScopeKey,
   getRendererRpcCandidates,
@@ -41,6 +42,7 @@ export class TelemetrySubsystem {
     overridePort = null,
     portFile = null,
     usageCachePath = undefined,
+    externalUsageDir = undefined,
     metricsProvider = null,
     quotaCooldownNow = null,
     getCdp = () => null,
@@ -65,6 +67,8 @@ export class TelemetrySubsystem {
     this._backendSummariesCache = null;
     this._backendSummariesAt = 0;
     this._usageCachePathOpt = usageCachePath;
+    this._externalUsageDirOpt = externalUsageDir;
+    this._externalUsageFileCache = new Map();
     this._usageCacheFile = resolveUsageCachePath(usageCachePath);
     this._usageDiskCache = null;
     this._usageCacheDirty = false;
@@ -124,6 +128,8 @@ export class TelemetrySubsystem {
     }
     return ensureLsClient(this);
   }
+  resolveExternalUsageDir() { return resolveExternalUsageDir(this._externalUsageDirOpt); }
+  loadExternalUsageRecords() { return loadExternalUsageRecords(this); }
   resolveUsageCachePath() { return resolveActiveUsageCachePath(this); }
   loadUsageDiskCache() { return loadUsageDiskCache(this); }
   getUsageDiskCacheScope(scopeKey = 'local', create = false) { return getUsageDiskCacheScope(this, scopeKey, create); }
@@ -199,6 +205,7 @@ export class TelemetrySubsystem {
     this._scopedSummariesInFlight?.clear();
     this._scopedTrajCache?.clear?.();
     this._scopedTrajInFlight?.clear?.();
+    this._externalUsageFileCache.clear();
     await this.waitPendingUsageFlush();
     this._usageDiskCache = null;
   }

@@ -391,13 +391,19 @@ function createFakeSuggesterDom(opts = {}) {
     lexicalEl.setAttribute('data-lexical-editor', 'true');
     lexicalEl.__lexicalTextContent = '';
     const ctrlCmd = { type: 'CONTROLLED_TEXT_INSERTION_COMMAND' };
+    let inDiscreteUpdate = false;
     lexicalEl.__lexicalEditor = {
       _commands: new Map([[ctrlCmd, true]]),
+      update(run, opts) {
+        inDiscreteUpdate = opts?.discrete === true;
+        try { run(); } finally { inDiscreteUpdate = false; }
+      },
       focus() {
         lexicalEl.focus();
       },
       dispatchCommand(cmd, payload) {
         if (cmd === ctrlCmd) {
+          assert.equal(inDiscreteUpdate, true);
           lexicalDispatchCount += 1;
           Promise.resolve().then(() => {
             insertedBuffer += payload;

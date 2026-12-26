@@ -36,7 +36,7 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
     'modelSelectorTrigger', 'critical', 'conversation', '2.33.0',
     ['src/frontend/ui-runtime.js', 'src/frontend/model-glyph-crystal.js', 'vendor/effort-slider/slider-coexist.js'],
     ['[data-testid="model-selector-trigger"]', '模型切换触发按钮稳定锚点'],
-    ['button[aria-haspopup="menu"][aria-label*="model" i], button[aria-haspopup="listbox"][aria-label*="model" i]', '模型触发按钮 ARIA 兜底'],
+    ['button[aria-haspopup="menu"][aria-label*="model" i], button[aria-haspopup="listbox"][aria-label*="model" i], button[aria-label^="选择模型"], button[aria-label^="選擇模型"]', '模型触发按钮 ARIA 兜底'],
     ['.agy-composer-footer button[aria-expanded]', '输入区底栏展开按钮结构兜底']
   ),
   mkContract(

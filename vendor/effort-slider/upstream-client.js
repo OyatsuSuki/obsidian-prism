@@ -10,14 +10,18 @@ var STYLE_ELEMENT_ID = "ag-codex-effort-slider-styles", KNOB_RADIUS = 14, ENERGY
 var _A_HP = "data-ces-hide-panel", _A_PH = "data-ces-panel-host", _A_EG = "data-ces-effort-group-item", _A_HI = "data-ces-has-icon", _A_L2 = "data-ag-cs-orch-l2", _A_L3 = "data-ag-cs-orch-l3", _A_SUB = "data-ag-cs-model-submenu", _A_OR = "data-ces-orch-row", _A_SEL = "data-ces-model-selected", _A_OT = "data-ces-orch-tunable", _S_MP = '[data-testid="model-selector-panel"]', _S_EG = '[data-testid="model-selector-effort-group"]', _S_EOPT = '[data-testid="model-selector-effort-option"]', _S_MI = '[data-testid="model-selector-item"]', _S_MO = '[data-testid="model-selector-orchestrator"]';
 var AG_EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 var AG_EFFORT_LABELS = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra", max: "Max" };
-var AG_MODEL_LABEL_RE = /^(.*?)\s*\((off|minimal|low|medium|high|xhigh|extra(?:\s+high)?|max)(?:\s+thinking)?\)\s*$/i;
+var AG_MODEL_LABEL_RE = /^(.*?)\s*[(（]([^()（）]+)[)）]$/;
+var _AG_BARE_EFF_RE = /^(.*?)\s+(extra\s+high|\S+)(?:\s+thinking)?$/i;
+var _AG_LBL_PFX_RE = /^(?:(?:select\s+model|选择模型|選擇模型)\s*[,，]\s*)?(?:select\s+model|current|选择模型|選擇模型|当前|目前)\s*[:：]\s*/i;
+var _AG_LBL_TAIL_RE = /\s*[.。·•]\s*(?:applies\s+to|适用于|適用於).*$/i;
+var _S_EDIT = 'button[aria-label="Edit Model"],button[aria-label="编辑模型"],button[aria-label="編輯模型"]';
 var _EFF_ALIAS = Object.create(null);
 "xhigh:xhigh|extra|extra high|超高|极高|極高|特高|很高;high:high|高;medium:medium|med|中|中等;low:low|低;minimal:minimal|极低|極低|最小|最低|极简|極簡;max:max|最高|最大|极限|極限;off:off|关闭|關閉|关|關|不推理|无|無|none|disabled;auto:auto|自动|自動;adaptive:adaptive|自适应|自適應;thinking:thinking|深度思考|思考中|思考;fixed:fixed|固定".split(";").forEach(function (g) {
-var p = g.split(":"), k = p[0], vs = p[1].split("|");
-for (var i = 0; i < vs.length; i += 1) _EFF_ALIAS[vs[i]] = k;
+const [k,vs]=g.split(":");
+for (const v of vs.split("|")) _EFF_ALIAS[v]=k;
 });
 function _normEffTxt(raw) {
-var s = String(raw || "").trim().replace(/^[(\uff08]+|[)\uff09]+$/g, "").trim().replace(/\s+thinking$/i, "").toLowerCase();
+var s = String(raw || "").trim().replace(/^[(（]+|[)）]+$/g, "").trim().replace(/\s+thinking$/i, "").toLowerCase();
 return _EFF_ALIAS[s] || _EFF_ALIAS[s.replace(/(.+?)(?:思考|推理|强度|強度)$/, "$1")] || "";
 }
 function _sameEffTxt(a, b) {
@@ -57,21 +61,18 @@ _F({ value: "hidden", label: "隐藏", labelEn: "Hidden", hint: "不显示任何
 ]);
 function schemaDefaults() {
 var out = { v: SETTINGS_VERSION };
-for (var i = 0; i < SETTINGS_SCHEMA.length; i += 1) out[SETTINGS_SCHEMA[i].key] = SETTINGS_SCHEMA[i].defaultValue;
+for (const it of SETTINGS_SCHEMA) out[it.key] = it.defaultValue;
 return out;
 }
 function normalizeSettings(raw) {
 var base = schemaDefaults();
 if (!raw || typeof raw !== "object") return base;
-for (var i = 0; i < SETTINGS_SCHEMA.length; i += 1) {
-var it = SETTINGS_SCHEMA[i], c = raw[it.key];
-for (var j = 0; j < it.options.length; j += 1) if (it.options[j].value === c) { base[it.key] = c; break; }
-}
+for (const {key,options} of SETTINGS_SCHEMA) if (options.some(o=>o.value===raw[key])) base[key]=raw[key];
 if (!raw.motion && raw.reducedMotion === true) base.motion = "quick";
 return base;
 }
 function _win(w) { return w || (typeof window !== "undefined" ? window : globalRoot); }
-function resolveStorage(win) { try { var w = _win(win); return w && w.localStorage || null; } catch (e) { return null; } }
+function resolveStorage(win) { try { return _win(win)?.localStorage || null; } catch { return null; } }
 var _cfgCache = null, _cfgStorage = null;
 function _invCfg() { _cfgCache = _cfgStorage = null; }
 function readSettings(win) {
@@ -91,8 +92,8 @@ return next;
 function resetSettings(win) { return writeSettings(schemaDefaults(), win); }
 function onSettingsChange(fn, win) {
 var w = _win(win);
-if (!w || typeof w.addEventListener !== "function") return function () {};
-var hC = function (ev) { _invCfg(); fn(ev && ev.detail ? normalizeSettings(ev.detail) : readSettings(w)); };
+if (typeof w?.addEventListener !== "function") return () => {};
+var hC = function (ev) { _invCfg(); fn(ev?.detail ? normalizeSettings(ev.detail) : readSettings(w)); };
 var hS = function (ev) { if (ev && (ev.key === SETTINGS_KEY || ev.key === LEGACY_SETTINGS_KEY)) { _invCfg(); fn(readSettings(w)); } };
 w.addEventListener(SETTINGS_EVENT, hC); w.addEventListener("storage", hS);
 return function () { w.removeEventListener(SETTINGS_EVENT, hC); w.removeEventListener("storage", hS); };
@@ -475,9 +476,7 @@ var v = String(raw || "").trim();
 if (!v || v.toLowerCase() === "auto") { var w = _win(win); var navObj = w && "navigator" in w ? w.navigator : (typeof navigator !== "undefined" ? navigator : null); v = String(navObj?.language || "").trim(); }
 var s = v.toLowerCase().replace(/_/g, "-");
 if (!s || s === "auto") return "en";
-if (s === "yue" || s.startsWith("yue-") || s === "zh-yue" || s.includes("cantonese")) return "zh-CN";
-if (/^zh-(tw|hant|hk|mo)/.test(s) || s === "tw" || s === "hant") return "zh-CN";
-if (/^zh/.test(s)) return "zh-CN";
+if (/^(?:zh|yue(?:-|$)|tw$|hant$)|cantonese/.test(s)) return "zh-CN";
 if (/^(ja|jp)/.test(s) || s === "japanese") return "ja";
 if (/^de/.test(s) || s === "german") return "de";
 return "en";
@@ -568,21 +567,23 @@ evs.forEach((e) => d.addEventListener(e[0], e[1], true));
 return { stop: () => { clr(); ac?.(); ac = null; evs.forEach((e) => d.removeEventListener(e[0], e[1], true)); } };
 }
 var INFERENCE_LABELS = ["推理等级", "Reasoning effort", "Reasoning Effort", "Thinking effort", "推理强度"];
+function _stripModelChrome(s) { return String(s || "").trim().replace(_AG_LBL_PFX_RE, "").replace(_AG_LBL_TAIL_RE, "").trim(); }
 function parseModelLabel(label) {
 if (!label || typeof label !== "string") return null;
-var match = AG_MODEL_LABEL_RE.exec(label.trim());
+var clean = _stripModelChrome(label);
+var match = AG_MODEL_LABEL_RE.exec(clean) || _AG_BARE_EFF_RE.exec(clean);
 if (!match) return null;
-var base = match[1].trim(), effort = match[2].toLowerCase().replace(/\s+/g, " ");
-if (effort === "extra" || effort === "extra high") effort = "xhigh";
+var base = match[1].trim(), effort = _normEffTxt(match[2].replace(/\s+/g," "));
+if (!base || !AG_EFFORT_ORDER.includes(effort)) return null;
 return { base: base, effort: effort, effortLabel: AG_EFFORT_LABELS[effort] || match[2] };
 }
-var _AG_TRIG_SEL = '[data-testid="model-selector-trigger"],button[aria-label^="Select model"]';
+var _AG_TRIG_SEL = '[data-testid="model-selector-trigger"],button[aria-label^="Select model"],button[aria-label^="选择模型"],button[aria-label^="選擇模型"]';
 var _AG_PANE_SEL = '[data-testid="agent-input-box"],[data-testid="conversation-view"],.surface-composer-card,[data-tiling-pane]';
 var _lastTrigStateByDoc = typeof WeakMap === "function" ? new WeakMap() : null;
-function _isSubTrigger(el) { return Boolean(el && el.closest && el.closest('[data-testid="subagent-tab-conversation"]')); }
+const _isSubTrigger = el => !!el?.closest?.('[data-testid="subagent-tab-conversation"]');
 function _isTrigVisible(el) {
 if (!el || el.isConnected === false || el.hidden === true) return false;
-if (el.style && (el.style.display === "none" || el.style.visibility === "hidden")) return false;
+if (el.style?.display === "none" || el.style?.visibility === "hidden") return false;
 if (el.closest && el.closest("[hidden], .hidden")) return false;
 if (el.checkVisibility) { try { if (!el.checkVisibility()) return false; } catch (e) {} }
 return true;
@@ -669,7 +670,7 @@ if (fromActPane && _isTrigVisible(fromActPane)) return fromActPane;
 }
 if (visList.length > 0) return visList[0];
 if (firstHidden) return firstHidden;
-var q = d.querySelector && (d.querySelector('[data-testid="model-selector-trigger"]') || d.querySelector('button[aria-label^="Select model"]'));
+var q = d.querySelector && (d.querySelector('[data-testid="model-selector-trigger"]') || d.querySelector(_AG_TRIG_SEL));
 return q && !_isSubTrigger(q) ? q : null;
 }
 function _isTrigLocked(doc, hintEl) {
@@ -809,12 +810,11 @@ return hit;
 var _NOISE_RE = /\b(?:new|notice|beta|preview|recommended|default)\b|默认|自动/gi;
 function _parseOrchText(raw, idx) {
 if (!raw || !(idx instanceof Map)) return null;
-var om = /^(?:orchestrator|编排|调度器)\s+(.+)$/i.exec(String(raw).replace(/^(?:Select model|Current|选择模型|選擇模型)\s*[:：]\s*/i, "").replace(/\s*[·•]\s*[^·•]+$/, "").trim());
+var om = /^(?:orchestrator|编排|編排|调度器|調度器)\s+(.+)$/i.exec(_stripModelChrome(raw).replace(/\s*[·•]\s*[^·•]+$/, "").trim());
 var s = om ? om[1].replace(_NOISE_RE, " ").replace(/\s+/g, " ").trim() : "";
 if (!s) return null;
-var bp = parseModelLabel(s), m = bp ? null : /^(.*?)\s+(extra\s+high|xhigh|extra|max|high|medium|med|low|minimal|off)(?:\s+thinking)?$/i.exec(s);
-var base = bp ? bp.base : (m ? m[1].trim() : ""), eff = bp ? bp.effort : (m ? _normEffTxt(m[2]) : "");
-return base && eff ? (_luEff(idx, base)?.get(eff) || null) : null;
+var bp = parseModelLabel(s);
+return bp ? (_luEff(idx, bp.base)?.get(bp.effort) || null) : null;
 }
 function _orchDef(c) { return _resOrch(c)?.def || c?.orchDef || null; }
 function _resOrch(ctx, ovr) {
@@ -869,16 +869,18 @@ isOpen: Boolean(op?.open || ip?.open)
 function resolveModelEffortProfile(ctx, targetModelOrBase, _effMap, planOvr) {
 if (!ctx) return null;
 var selected = ctx.selectedModel, modelObj = null, baseName = "", activeEffort = "";
-if (typeof targetModelOrBase === "string" && targetModelOrBase) baseName = targetModelOrBase;
-else if (targetModelOrBase && typeof targetModelOrBase === "object") modelObj = targetModelOrBase;
-else modelObj = selected;
+if (typeof targetModelOrBase === "string" && targetModelOrBase) {
+var parsed = parseModelLabel(targetModelOrBase);
+baseName = parsed?.base || _stripModelChrome(targetModelOrBase);
+activeEffort = parsed?.effort || "";
+} else modelObj = targetModelOrBase && typeof targetModelOrBase === "object" ? targetModelOrBase : selected;
 var isOrch = _isOrch(modelObj || baseName), idx = ctx.effortIndex, orchTune = false;
 if (isOrch) {
 var pi = _resOrch(ctx, planOvr);
 if (pi?.opt) { modelObj = pi.opt; idx = pi.idx || ctx.effortIndex; orchTune = true; }
 }
 if (typeof modelObj?.label === "string") {
-var parsed = parseModelLabel(modelObj.label);
+parsed = parseModelLabel(modelObj.label);
 if (parsed) { baseName = parsed.base; activeEffort = parsed.effort; }
 else baseName = modelObj.label;
 }
@@ -1546,16 +1548,14 @@ var kk = k.trim(), v = String(src[k] || "").trim().toLowerCase();
 if (kk && _EFF_V[v]) dst.set(kk, v);
 }
 };
-if (p && typeof p === "object") { f(p.models, o.models); f(p.orch, o.orch); }
+f(p?.models, o.models); f(p?.orch, o.orch);
 } catch {}
 return o;
 }
 function _saveEffMem(w, m1, m2) {
-var s = resolveStorage(w);
-if (!s) return;
 try {
 var d = Object.fromEntries;
-s.setItem(EFFORT_MEMORY_KEY, JSON.stringify({ v: 1, models: d(m1), orch: d(m2) }));
+resolveStorage(w)?.setItem(EFFORT_MEMORY_KEY, JSON.stringify({ v: 1, models: d(m1), orch: d(m2) }));
 } catch {}
 }
 function _setTxtNode(el, s, fd) {
@@ -1595,16 +1595,34 @@ var rememberEffort = memOnly ? true : opts.rememberEffort !== false;
 var _loadedMem = rememberEffort ? _loadEffMem(win) : { models: new Map(), orch: new Map() };
 var _effMap = _loadedMem.models, _orchEffMap = _loadedMem.orch;
 var _curEffMap = () => (rememberEffort ? _effMap : null);
-var lastEffKey = new WeakMap();
+var lastEffKey = new WeakMap(), _lastHostEff = new Map();
 var _recEff = (m, b, e) => {
 if (!rememberEffort || !b || !_EFF_V[e]) return;
 if (m.get(b) === e && lastEffKey.get(m) === b) return;
 lastEffKey.set(m, b);
 m.delete(b);
 m.set(b, e);
-if (m.size > 64) m.delete(m.keys().next().value);
+if (m.size > 64) {
+var old = m.keys().next().value;
+m.delete(old);
+_lastHostEff.delete((m === _orchEffMap ? "orch:" : "") + old);
+}
 _saveEffMem(win, _effMap, _orchEffMap);
 };
+function _syncHostEff(ctx) {
+if (!rememberEffort) return;
+var sel = ctx.selectedModel, isO = _isOrch(sel), opt = isO ? _resOrch(ctx)?.opt : sel;
+var mp = parseModelLabel(opt?.label), b = mp?.base;
+if (!b || (!isO && (_luEff(ctx.effortIndex, b)?.size || 0) < 2)) return;
+var dst = isO ? _orchEffMap : _effMap, key = (isO ? "orch:" : "") + b;
+var prev = _lastHostEff.get(key);
+if (lk && lk.o === isO && lk.b === b) {
+if (opt.label !== lk.t.label) return;
+lk = null;
+} else if (prev === mp.effort && dst.has(b) && dst.get(b) !== prev) return;
+_lastHostEff.set(key, mp.effort);
+if (prev || !dst.has(b)) _recEff(dst, b, mp.effort);
+}
 var lk = null, qM = typeof queueMicrotask === "function" ? queueMicrotask : (fn) => Promise.resolve().then(fn);
 var activeMount = null, activePanel = null, activeHostOv = null, activeSection = null, activeRow = null, activeValueEl = null, activeHostEl = null, _seatLs = new Set(), activeBaseOverride = null, _actOptOvr = null, _orchPlanOvr = null, _lastHostLbl = "", _boundSubs = new Set(), _hiddenL3 = new Map(), _hiddenEffSubs = new Set(), observer = null, _intMut = false, trackedTrigger = null, trackedPane = null;
 function _syOv(p) {
@@ -1695,10 +1713,7 @@ return ctx ? resolveModelEffortProfile(ctx, _actOptOvr || activeBaseOverride || 
 function _syncAgDom(ctx, activeProfile) {
 var profile = ctx && (activeProfile || getActiveProfile(ctx));
 if (!profile) return;
-if (!profile.locked && profile.baseName && profile.currentEffort) {
-if (profile.isOrchestrator) _recEff(_orchEffMap, profile.baseName, profile.currentEffort);
-else _recEff(_effMap, profile.baseName, profile.currentEffort);
-}
+if (!_actOptOvr && !_orchPlanOvr && !activeBaseOverride) _syncHostEff(ctx);
 var count = profile.levels.length, idx = profile.currentIndex, isMax = !profile.locked && count > 1 && idx === count - 1 && !isOffLevel(profile.currentLabel);
 var _sa = (el, k, v) => { if (el && el.getAttribute(k) !== v) el.setAttribute(k, v); };
 var triggerBtn = _resolveCurTrigger();
@@ -1838,7 +1853,7 @@ var d = _orchDef(c) || c.orchPlanners[0];
 return _okOpt(d) ? { opt: d, base: (parseModelLabel(d.label) || {}).base || d.label, fam: true } : null;
 }
 var ps = c.orchPlanners, es = _slug(cl), bp = parseModelLabel(cl), bc = bp ? bp.base : cl, sp;
-if (!bp) while ((sp = bc.lastIndexOf(" ")) > 0 && /^(?:off|minimal|low|medium|high|xhigh|extra|max)$/i.test(bc.slice(sp + 1))) bc = bc.slice(0, sp).trim();
+if (!bp) while ((sp = bc.lastIndexOf(" ")) > 0 && AG_EFFORT_ORDER.includes(_normEffTxt(bc.slice(sp + 1)))) bc = bc.slice(0, sp).trim();
 var bs = _slug(bc);
 var mb = "", bl = 0, fb = null, i, p, ep;
 for (i = 0; i < ps.length; i += 1) {
@@ -1938,7 +1953,7 @@ m.setAttribute(_A_SUB, "1"); m.setAttribute(_A_L2, "1"); m.removeAttribute(_A_HP
 for (var w of ovs) if (w && w !== m) { w.setAttribute(_A_SUB, "1"); w.removeAttribute(_A_L3); w.removeAttribute(_A_HP); }
 } catch (e) {}
 function rAct(t) {
-if (_isTrigLocked(doc) || !t || typeof t.closest !== "function" || t.closest('button[aria-label="Edit Model"],a[href]')) return null;
+if (_isTrigLocked(doc) || !t || typeof t.closest !== "function" || t.closest(_S_EDIT + ',a[href]')) return null;
 var it = t.closest(_SUB_IT);
 if (!it || !m.contains(it)) it = t.closest("button,[tabindex]");
 if (!it || it === m || _isBox(it) || !m.contains(it) || _isDis(t, it)) return null;
@@ -2022,7 +2037,7 @@ function _bindPnl(panel) {
 if (!panel || panel.__cesAgBound) return;
 panel.__cesAgBound = true;
 function rKeep(target) {
-if (_isTrigLocked(doc) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-set,button[aria-label="Edit Model"]')) return null;
+if (_isTrigLocked(doc) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-set,' + _S_EDIT)) return null;
 var menuItem = target.closest('[role^="menuitem"]');
 if (_isDis(target, menuItem)) return null;
 var oe = target.closest(_S_MO) || (menuItem?.querySelector?.(_S_MO));
@@ -2217,16 +2232,11 @@ _withMut(() => {
 var ctx = getLiveContext();
 if (memOnly) {
 if (!ctx) return;
-var sel = ctx.selectedModel, isO = _isOrch(sel);
 if (lk && Date.now() > lk.u) lk = null;
-var pi = isO ? _resOrch(ctx) : null, mp = isO ? (pi?.opt && parseModelLabel(pi.opt.label)) : (sel?.label && parseModelLabel(sel.label)), lbl = isO ? pi?.opt?.label : sel?.label;
-if (mp?.base && mp.effort && (isO || (_luEff(ctx.effortIndex, mp.base)?.size || 0) >= 2)) {
-var dst = isO ? _orchEffMap : _effMap;
-if (lk && lk.o === isO && lk.b === mp.base) { if (lbl === lk.t.label) { lk = null; _recEff(dst, mp.base, mp.effort); } }
-else _recEff(dst, mp.base, mp.effort);
-}
+_syncHostEff(ctx);
 var p0 = findAntigravityPanel(doc);
 if (!p0) return;
+var sel = ctx.selectedModel, isO = _isOrch(sel);
 var sB = !isO && sel?.label ? (parseModelLabel(sel.label)?.base || sel.label) : "";
 for (var g of p0.querySelectorAll(_S_EG)) {
 var gb = g.getAttribute("data-model-base") || (g.textContent || "").trim(); gb = parseModelLabel(gb)?.base || gb;
@@ -2278,7 +2288,7 @@ onMemCk = (ev) => {
 var t = ev?.target;
 if (!t?.closest || _isTrigLocked(doc) || _isDis(t)) return;
 if (t.closest(_S_EOPT + "," + _S_OE)) { lk = null; return; }
-if (t.closest('button[aria-label="Edit Model"],a[href]')) return;
+if (t.closest(_S_EDIT + ',a[href]')) return;
 var oRow = t.closest(_S_OR + "[data-model-base]");
 if (oRow) { qOrch(getLiveContext(), (oRow.getAttribute("data-model-base") || "").trim()); return; }
 var pnl = findAntigravityPanel(doc);
@@ -2347,6 +2357,7 @@ setRememberEffort: (on) => {
 var next = on !== false;
 if (next === rememberEffort) return;
 rememberEffort = next;
+_lastHostEff.clear();
 if (next) {
 var ld = _loadEffMem(win);
 _effMap = ld.models;

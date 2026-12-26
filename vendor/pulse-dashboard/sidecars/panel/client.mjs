@@ -7,7 +7,7 @@ import { setImmediate as yieldStream } from 'node:timers/promises';
 import { platformPaths } from '../../compat/platform.mjs';
 import { discoverProcesses, httpLogPorts, extractHubPort } from './discovery.mjs';
 import { TrajectoryJson } from './trajectory-json.mjs';
-import { TrajectoryReader } from './trajectory-reader.mjs';
+import { TrajectoryReader, TrajectoryBreaker, fetchHeavyTrajectory, isHeavyTrajectory, metadataPageSize } from './trajectory-reader.mjs';
 import { QuotaForceRefreshGuard, quotaAccountHash, quotaContextKey, withoutQuotaForce } from '../../../../src/daemon/quota-guard.mjs';
 
 const SERVICE = '/exa.language_server_pb.LanguageServerService/';
@@ -99,6 +99,7 @@ export class AntigravityClient {
     this._scopedDiscovery = new Map();
     this._proxySumsCache = new Map();
     this._proxySumsInFlight = new Map();
+    this._breaker = new TrajectoryBreaker();
     this._proxyTrajCache = new Map();
     this._proxyTrajInFlight = new Map();
     this.agent = new HttpAgent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 2, maxFreeSockets: 2, timeout: 25000 });
@@ -170,7 +171,6 @@ export class AntigravityClient {
     const p = Number(raw);
     return Number.isInteger(p) && p > 0 && p <= 65535 ? p : null;
   }
-
   async discover(force = false, explicitScope = '') {
     const scope = this._resolveScopeKey(explicitScope);
     const slot = this._discoverySlot(scope);
@@ -198,7 +198,6 @@ export class AntigravityClient {
       });
     return slot.discovering;
   }
-
   async discoverNow(scope = 'local', slot = this, force = false) {
     const prevServer = slot.server;
     slot.server = null;
@@ -382,12 +381,12 @@ export class AntigravityClient {
     if (steps >= 80 || bytes >= 256 * 1024) return isRemote ? 20000 : 12000;
     return isRemote ? 15000 : 4000;
   }
-
   async _getProxyTrajectory(cascadeId, force = false, summaryOrOpts = null) {
     const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts));
     const scope = this._resolveScopeKey(isOptsObj && typeof summaryOrOpts.scopeKey === 'string' ? summaryOrOpts.scopeKey : '');
     const freshContext = Boolean(isOptsObj && summaryOrOpts.freshContext);
-    const key = `${scope}::${String(cascadeId || '').toLowerCase()}`;
+    const id = `${scope}::${String(cascadeId || '').toLowerCase()}`;
+    const heavy = this._breaker.has(id, summaryOrOpts), key = heavy ? id + '::metadata' : id;
     const now = this.now();
     const sumStamp = this._proxySummaryStamp(isOptsObj ? summaryOrOpts.summary || null : summaryOrOpts);
     const cached = !force ? this._proxyTrajCache.get(key) : null;
@@ -459,7 +458,9 @@ export class AntigravityClient {
       const reqSteps = allowDelta && isOptsObj && Number.isInteger(summaryOrOpts.lastStepCount) ? summaryOrOpts.lastStepCount : (allowDelta && Number.isInteger(cached?.data?.numTotalSteps) ? cached.data.numTotalSteps : null);
       const reqSig = allowDelta && isOptsObj && typeof summaryOrOpts.lastStepSig === 'string' && summaryOrOpts.lastStepSig ? summaryOrOpts.lastStepSig : (allowDelta && typeof cached?.data?.lastStepSig === 'string' ? cached.data.lastStepSig : '');
       const rpcBody = reqSteps !== null && reqSig ? { cascadeId, lastStepCount: reqSteps, lastStepSig: reqSig } : { cascadeId };
-      const data = await this.rendererRpc('GetCascadeTrajectory', rpcBody);
+      const data = heavy
+        ? await fetchHeavyTrajectory(this.rendererRpc.bind(this), cascadeId, cached, summaryOrOpts)
+        : await this._breaker.read(id, () => this.rendererRpc('GetCascadeTrajectory', rpcBody), this.now);
       if (data && data.unchanged === true) {
         const fetchedAt = this.now();
         if (cached?.data) { cached.at = fetchedAt; cached.peekAt = fetchedAt; if (sumStamp) cached.sumStamp = sumStamp; return cached.data; }
@@ -484,7 +485,6 @@ export class AntigravityClient {
     this._proxyTrajInFlight.set(key, req);
     return req;
   }
-
   async _callRendererProxy(method, body = {}, scope = 'local') {
     if (typeof this.rendererRpc !== 'function') {
       throw new Error('当前版本未提供可用的本地检测凭据');
@@ -503,8 +503,9 @@ export class AntigravityClient {
       cacheProxyEntry(inf, scope, p);
       return p;
     }
-    if (method === 'GetCascadeTrajectory') return this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force), { scopeKey: scope });
+    if (method === 'GetCascadeTrajectory') return this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force), { ...body, scopeKey: scope });
     const meta = method === 'GetCascadeTrajectoryGeneratorMetadata';
+    if (meta && isHeavyTrajectory(body)) return this.rendererRpc(method, { ...body, includeMessages: false });
     if (meta || method === 'GetCascadeTrajectorySteps') {
       const offset = Math.max(0, Math.floor(Number(meta ? body?.generatorMetadataOffset : body?.stepOffset) || 0));
       const full = await this._getProxyTrajectory(body?.cascadeId, !meta && Boolean(body?.force), { scopeKey: scope });
@@ -729,24 +730,26 @@ export class AntigravityClient {
   // Backward-compatible lightweight metadata-only fetcher used by PrismDaemon.fetchUsageRollupBatch
   async _fetchMetadataOnly(id) {
     const generatorMetadata = [];
-    let total = null;
+    let total = null, offset = 0;
     while (true) {
       const page = await this.call('GetCascadeTrajectoryGeneratorMetadata', {
         cascadeId: id,
-        generatorMetadataOffset: generatorMetadata.length,
+        generatorMetadataOffset: offset,
         includeMessages: false,
       });
       const items = page?.generatorMetadata || page?.generatorMetadatas || [];
       if (page?.numTotalGeneratorMetadata !== undefined && page?.numTotalGeneratorMetadata !== null) {
         total = Number(page.numTotalGeneratorMetadata);
       }
-      if (!items.length) {
-        if (generatorMetadata.length === 0 && total === null) throw new Error('会话暂时没有可用统计');
-        if (total !== null && generatorMetadata.length < total) throw new Error('完整会话统计分页暂不可用');
+      const count = metadataPageSize(page, items);
+      if (!count) {
+        if (offset === 0 && total === null) throw new Error('会话暂时没有可用统计');
+        if (total !== null && offset < total) throw new Error('完整会话统计分页暂不可用');
         break;
       }
       generatorMetadata.push(...items);
-      if (total !== null && generatorMetadata.length >= total) break;
+      offset += count;
+      if (total !== null && offset >= total) break;
     }
     const inferredSteps = generatorMetadata.reduce((max, g) => {
       for (const i of g.stepIndices || []) if (Number.isInteger(i) && i >= max) max = i + 1;
@@ -767,6 +770,7 @@ export class AntigravityClient {
   resetTrajectories() {
     this._proxySumsCache.clear();
     this._proxySumsInFlight.clear();
+    this._breaker = new TrajectoryBreaker();
     this._proxyTrajCache.clear();
     this._proxyTrajInFlight.clear();
     this.reader.reset();
@@ -778,10 +782,7 @@ export class AntigravityClient {
       if (options?.isCurrent && options.isCurrent() !== true) {
         throw new Error('后台已重新连接，请等待刷新');
       }
-      const data = await this._getProxyTrajectory(id, Boolean(options?.force), {
-        summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext),
-        ...(Number.isInteger(options?.lastStepCount) && typeof options?.lastStepSig === 'string' && options.lastStepSig ? { lastStepCount: options.lastStepCount, lastStepSig: options.lastStepSig } : {}),
-      });
+      const data = await this._getProxyTrajectory(id, Boolean(options?.force), { ...options, scopeKey: scope });
       if (options?.isCurrent && options.isCurrent() !== true) {
         throw new Error('后台已重新连接，请等待刷新');
       }

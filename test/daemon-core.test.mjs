@@ -2849,7 +2849,7 @@ test('LS Guard Defense 1B & PR #41: preserves persisted token usage after deleti
     const sshDeletedId = makeGuid(23);
     const baseSec = 1763610000;
 
-    const daemon = new PrismDaemon({ rootDir: ROOT, usageCachePath: cacheFile, silent: true, enableStorageGuardTimer: false, enableAutoUpdateTimer: false });
+    const daemon = new PrismDaemon({ rootDir: ROOT, usageCachePath: cacheFile, externalUsageDir: path.join(tmpDir, 'external'), silent: true, enableStorageGuardTimer: false, enableAutoUpdateTimer: false });
     daemon._putUsageDiskCache(liveMainId, 10, baseSec, makeUsageRec(liveMainId, { total: 30000, calls: 3, stepCount: 10, lastModifiedSec: baseSec }), 'local');
     daemon._putUsageDiskCache(deletedSubId, 15, baseSec - 300, makeUsageRec(deletedSubId, { total: 70000, calls: 5, stepCount: 15, lastModifiedSec: baseSec - 300, subagent: true, parentId: liveMainId }), 'local');
     daemon._putUsageDiskCache(deletedZeroId, 1, baseSec - 400, makeUsageRec(deletedZeroId, { total: 0, calls: 0, stepCount: 1, lastModifiedSec: baseSec - 400 }), 'local');

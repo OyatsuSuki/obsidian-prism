@@ -19,7 +19,7 @@ const APP_DATA = IS_MAC
 const PORT_FILE = path.join(APP_DATA, 'Antigravity', 'DevToolsActivePort');
 const DEFAULT_MAX_SAFE_FILE_BYTES = 1024 * 1024;
 
-function readPkgVersionSafe(rootDir, fallback = '1.3.0-oyatsu.2') {
+function readPkgVersionSafe(rootDir, fallback = '1.3.0-oyatsu.3') {
   try {
     const pkgPath = path.join(rootDir || path.resolve(__dirname, '..', '..'), 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
@@ -45,27 +45,39 @@ function normalizeFsComparePath(p) {
 const WIN_TRUSTED_GEMINI_SUBDIRS = ['config', 'antigravity', 'antigravity-cli'];
 const WIN_SYSTEM_SENSITIVE_DIR_RE = /^[a-z]:[\\/](?:windows|programdata|system volume information|\$recycle\.bin)(?:[\\/]|$)/i;
 
+function nativeRealpath(file, fsImpl = fs) {
+  const rp = fsImpl.realpathSync.native || fsImpl.realpathSync;
+  return String(rp(file) || '').replace(/^\\\\\?\\(?=[a-zA-Z]:\\)/, '');
+}
+
+function trustedLocalTarget(file, fsImpl) {
+  const real = nativeRealpath(file, fsImpl);
+  if (!path.isAbsolute(real) && !path.win32.isAbsolute(real)) return null;
+  if (!/^[a-z]:[\\/]/i.test(real) || WIN_SYSTEM_SENSITIVE_DIR_RE.test(real)) return null;
+  if (/^[a-z]:[\\/]?$/i.test(real) || real.startsWith('//')) return null;
+  return real;
+}
+
 function resolveTrustedWindowsGeminiRootJunction(dirPath, { platform = process.platform, fsImpl = fs, homeDir = os.homedir() } = {}) {
   if (platform !== 'win32') return null;
-  const normDir = path.resolve(String(dirPath || '')).toLowerCase();
-  const geminiRoot = path.join(path.resolve(homeDir), '.gemini');
-  const matched = WIN_TRUSTED_GEMINI_SUBDIRS.some(
-    (sub) => path.resolve(path.join(geminiRoot, sub)).toLowerCase() === normDir
-  );
-  if (!matched) return null;
+  const win = path.win32, root = win.resolve(homeDir, '.gemini');
+  const sub = win.relative(root, win.resolve(dirPath)).toLowerCase();
+  if (sub && !WIN_TRUSTED_GEMINI_SUBDIRS.includes(sub)) return null;
   try {
-    const lst = fsImpl.lstatSync(dirPath);
-    if (!lst || !lst.isSymbolicLink()) return null;
-    const st = fsImpl.statSync(dirPath);
-    if (!st || !st.isDirectory()) return null;
-    const rawReal = typeof fsImpl.realpathSync?.native === 'function'
-      ? fsImpl.realpathSync.native(dirPath)
-      : fsImpl.realpathSync(dirPath);
-    const real = String(rawReal || '').replace(/^\\\\\?\\(?=[a-zA-Z]:\\)/, '');
-    if (!path.isAbsolute(real) && !path.win32.isAbsolute(real)) return null;
-    if (real.startsWith('\\\\') || WIN_SYSTEM_SENSITIVE_DIR_RE.test(real)) return null;
-    if (/^[a-z]:[\\/]?$/i.test(real) || real.startsWith('//')) return null;
-    return real;
+    let entry;
+    try { entry = fsImpl.lstatSync(dirPath); }
+    catch (err) { if (err.code !== 'ENOENT') throw err; }
+    if (entry?.isSymbolicLink()) {
+      return fsImpl.statSync(dirPath).isDirectory() ? trustedLocalTarget(dirPath, fsImpl) : null;
+    }
+    if (!sub || (entry && !entry.isDirectory())) return null;
+    if (!fsImpl.lstatSync(root).isSymbolicLink() || !fsImpl.statSync(root).isDirectory()) return null;
+    const base = trustedLocalTarget(root, fsImpl);
+    if (!base) return null;
+    const expected = win.join(base, sub);
+    if (!entry) return expected;
+    const real = trustedLocalTarget(dirPath, fsImpl);
+    return real && !win.relative(expected, real) ? real : null;
   } catch {
     return null;
   }
@@ -90,8 +102,8 @@ function assertSafeRegularFileSync(filePath, maxBytes = DEFAULT_MAX_SAFE_FILE_BY
   }
   if (!opts || opts.checkRealpath !== false) {
     try {
-      const real = fs.realpathSync(resolved);
-      const realParent = fs.realpathSync(parentDir);
+      const real = nativeRealpath(resolved);
+      const realParent = nativeRealpath(parentDir);
       const expected = path.join(realParent, path.basename(resolved));
       if (normalizeFsComparePath(real) !== normalizeFsComparePath(expected)) {
         throw new Error(`Refusing reparse point or redirected file: ${resolved}`);

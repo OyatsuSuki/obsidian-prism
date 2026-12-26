@@ -162,7 +162,7 @@ export class TrajectoryReader {
       (/SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL|INVOKE_SUBAGENT/i.test(t)||s.metadata.toolCall);
     });
     if(pendingTool>=0)stepOffset=Math.min(stepOffset,pendingTool);
-    if(gs.some(g=>!Array.isArray(g.stepIndices)||!g.stepIndices.length))metadataOffset=0;
+    if(entry.filteredMetadata||gs.some(g=>!Array.isArray(g.stepIndices)||!g.stepIndices.length))metadataOffset=0;
    }
    const steps=incremental?old.trajectory.steps.slice(0,stepOffset):[];
    const generators=incremental?old.trajectory.generatorMetadata.slice(0,metadataOffset):[];
@@ -199,20 +199,32 @@ export class TrajectoryReader {
    }
    // Full step semantics retain the tool-only timing markers. Their text and
    // large tool payloads are discarded by the streaming projector.
+   let gmOffset=metadataOffset, filteredMetadata=false, totalGm=null;
    for(;;){
     check();if(++pageCount>this.maxPages)throw new Error('会话统计分页数量超过上限');
-    const offset=generators.length;if(metadataPages.has(offset))throw new Error('会话统计分页没有推进');metadataPages.add(offset);
-    const page=await this.client.call('GetCascadeTrajectoryGeneratorMetadata',{cascadeId:id,generatorMetadataOffset:offset,includeMessages:false});check();
+    if(metadataPages.has(gmOffset))throw new Error('会话统计分页没有推进');metadataPages.add(gmOffset);
+    const page=await this.client.call('GetCascadeTrajectoryGeneratorMetadata',{cascadeId:id,generatorMetadataOffset:gmOffset,includeMessages:false});check();
     const items=page.generatorMetadata||page.generatorMetadatas||[];if(!Array.isArray(items))throw new Error('会话统计分页格式无效');
-    if(!items.length)break;append(generators,items,nextGenSizes);
-    const ids=items.map(item=>item?.id??item?.generatorId??item?.responseId??item?.chatModel?.responseId).filter(Boolean);
-    if(ids.length===items.length){const fingerprint='page:'+JSON.stringify(ids);if(metadataPages.has(fingerprint))throw new Error('会话统计分页重复返回');metadataPages.add(fingerprint);}
+    const rawStep=metadataPageSize(page,items);
+    if(page.numTotalGeneratorMetadata!=null)totalGm=Number(page.numTotalGeneratorMetadata);
+    if(!rawStep){
+     if(totalGm!==null&&gmOffset<totalGm)throw new Error('incomplete_generator_metadata');
+     break;
+    }
+    if(rawStep!==items.length)filteredMetadata=true;
+    if(items.length){
+     append(generators,items,nextGenSizes);
+     const ids=items.map(item=>item?.id??item?.generatorId??item?.responseId??item?.chatModel?.responseId).filter(Boolean);
+     if(ids.length===items.length){const fingerprint='page:'+JSON.stringify(ids);if(metadataPages.has(fingerprint))throw new Error('会话统计分页重复返回');metadataPages.add(fingerprint);}
+    }
+    gmOffset+=rawStep;
    }
    // A growing host may return newer metadata than the step-count snapshot.
    // Do not cache or persist a mixed/incomplete revision.
    if(generators.some(g=>(g.stepIndices||[]).some(i=>Number.isInteger(i)&&i>=steps.length)))throw new Error('会话仍在更新，请等待下一次刷新');
    const value={trajectory:{cascadeId:id,steps,generatorMetadata:generators},numTotalSteps:steps.length,numTotalGeneratorMetadata:generators.length,status:summary.status};
    assertCurrent();this.cachedBytes-=entry.bytes;entry.bytes=bytes;this.cachedBytes+=bytes;
+   entry.filteredMetadata=filteredMetadata;
    entry.data=value;entry.summary=summary;entry.mark=mark;entry.stepSizes=nextStepSizes;entry.genSizes=nextGenSizes;entry.verifiedAt=this.client.now();this.entries.delete(id);this.entries.set(id,entry);
    this.failures.delete(id);this.trim(id);
    return value;
@@ -230,4 +242,87 @@ export class TrajectoryReader {
   }).finally(()=>{entry.pending=null;if(epoch===this.epoch&&this.entries.get(id)===entry){if(!entry.data)this.entries.delete(id);else if(isCurrent())this.trim(id);}});
   return entry.pending;
  }
+}
+
+// The host counts all entries, including those discarded by the renderer projection.
+export function metadataPageSize(page, items) {
+  const n = Number(page?.rawCount ?? items.length);
+  if (!Array.isArray(items) || !Number.isSafeInteger(n) || n < items.length ||
+      (page?.numTotalGeneratorMetadata != null && (!Number.isSafeInteger(Number(page.numTotalGeneratorMetadata)) || Number(page.numTotalGeneratorMetadata) < 0))) throw new Error('invalid_generator_metadata_count');
+  return n;
+}
+
+export function isHeavyTrajectory(opts) {
+  const summary = opts?.summary || opts;
+  return Boolean(opts?.heavyCircuitOpen || summary?.heavyCircuitOpen ||
+    Number(opts?.dbSize || summary?.dbSize) > 50 * 1024 * 1024 || Number(opts?.stepCount ?? summary?.stepCount ?? summary?.numTotalSteps) >= 2000);
+}
+
+// Keep slow conversations scoped to their renderer and account generation.
+export class TrajectoryBreaker {
+  keys = new Set();
+
+  has(key, opts) {
+    if (isHeavyTrajectory(opts)) this.mark(key);
+    return this.keys.has(key);
+  }
+
+  mark(key) {
+    this.keys.add(key);
+    if (this.keys.size > 256) this.keys.delete(this.keys.values().next().value);
+  }
+
+  async read(key, request, now = Date.now) {
+    const start = now();
+    try {
+      const data = await request();
+      if (isHeavyTrajectory(data)) this.mark(key);
+      return data;
+    } finally {
+      if (now() - start > 1200) this.mark(key);
+    }
+  }
+}
+
+export async function fetchHeavyTrajectory(call, cascadeId, cached, opts) {
+  const peek = await call('PeekContextState', { cascadeId }).catch(() => null);
+  const base = cached?.data;
+  const generatorMetadata = [];
+  let offset = 0, total = null, reachedEnd = false;
+  let steps = Number(peek?.stepCount ?? opts?.stepCount ?? opts?.summary?.stepCount ?? base?.numTotalSteps) || 0;
+  for (let pageIdx = 0; pageIdx < 64; pageIdx++) {
+    let page;
+    try {
+      page = await call('GetCascadeTrajectoryGeneratorMetadata', {
+        cascadeId, generatorMetadataOffset: offset, includeMessages: false,
+      });
+    } catch (err) {
+      if (offset || !/renderer_gm_unavailable|unimplemented/i.test(String(err?.message || err))) throw err;
+      // A cloud session can lack both trajectory RPCs. Only read the in-memory slice.
+      const slice = await call('GetCascadeTrajectory', { cascadeId, cloudSliceOnly: true }).catch(() => null);
+      if (slice?.cloudSliceFallback) return { ...slice, heavyCircuitOpen: true };
+      if (!peek?.contextWindowUsage && !base) throw err;
+      generatorMetadata.push(...(base?.trajectory?.generatorMetadata || []));
+      total = base?.numTotalGeneratorMetadata ?? null;
+      break;
+    }
+    const items = page?.generatorMetadata || page?.generatorMetadatas || [];
+    const count = metadataPageSize(page, items);
+    if (page?.numTotalGeneratorMetadata != null) total = Number(page.numTotalGeneratorMetadata);
+    steps = Math.max(steps, Number(page?.numTotalSteps) || 0);
+    for (const item of items) generatorMetadata.push(item);
+    offset += count;
+    reachedEnd = total === null ? !count : offset >= total;
+    if (reachedEnd || !count) break;
+  }
+  return {
+    heavyCircuitOpen: true,
+    status: peek?.status ?? base?.status ?? opts?.summary?.status ?? '',
+    numTotalSteps: steps,
+    numTotalGeneratorMetadata: reachedEnd ? generatorMetadata.length : total ?? offset,
+    ...(!reachedEnd ? { metadataIncomplete: true } : {}),
+    ...(peek?.contextWindowUsage ? { contextWindowUsage: peek.contextWindowUsage } : {}),
+    ...(Array.isArray(peek?.compactedAtStepIndices) ? { compactedAtStepIndices: peek.compactedAtStepIndices } : {}),
+    trajectory: { cascadeId, steps: [], generatorMetadata },
+  };
 }
