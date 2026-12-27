@@ -16,6 +16,7 @@ const ALLOWED_ROOT_FILES = new Set([
   'AGENTS.md',
   'CHANGELOG.md',
   'CITATION.cff',
+  'CLAUDE.md',
   'LICENSE',
   'NOTICE',
   'README.md',
