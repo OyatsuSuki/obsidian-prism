@@ -141,6 +141,7 @@ export function stageAndSpawnLinuxUpgrade({
   if (typeof targetDir === 'string' && targetDir.trim()) {
     args.push('--target', path.resolve(targetDir.trim()));
   }
+  args.push('--preserve-existing');
   const child = spawnFn(nodeExecPath, args, {
     detached: true,
     cwd: path.dirname(installerJs),

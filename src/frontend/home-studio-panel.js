@@ -485,7 +485,7 @@ de|Subagenten|Token||Ein|Aus|Was steht als Nächstes an||`.split('\n').map((s) =
       btn.disabled = !!quotaPending;
       ap(wrap, ap(dv(QC + 'toolbar'), sp('', ui.quotaPoolsTitle), btn));
       if (!quotaSnap) return ap(panel, ap(wrap, dv(HC + 'models-empty', quotaPending ? ui.quotaLoading : ui.quotaEmptyHint)));
-      ap(panel, ap(wrap, ...getQuotasApi().render({ mk, ap, lang, u: usageCore, groups: quotaSnap.groups, intel: quotaSnap.quotaIntelligence })));
+      ap(panel, ap(wrap, ...getQuotasApi().render({ mk, ap, lang, u: usageCore, groups: quotaSnap.groups })));
     };
     const renderHomePanel = (force = false) => {
       if (isDestroyed() || !usageCore) return;

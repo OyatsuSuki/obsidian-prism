@@ -1346,6 +1346,18 @@ test('win-lnk reg.exe dual-encoding decoder (GB18030/UTF-8/collision), async Sym
   assert.equal(winLnk.readWindowsLnkFileSync(lnkPath).arguments, '');
 });
 
+test('Linux daemon ownership accepts numeric Node heap limits only for the expected script', () => {
+  const root = '/plugins/obsidian-prism', main = root + '/sidecars/daemon/main.mjs';
+  const matches = (...args) => processProbe.matchesExpectedDaemonSignature('node-MainThread', '', {
+    argv: ['/usr/bin/node', ...args], matchedLockPid: true, lockFile: root + '/.daemon.pid',
+  });
+  const heap = '--max-old-space-size=768';
+  assert.equal(matches(heap, main), true);
+  assert.equal(matches(heap, '/other/sidecars/daemon/main.mjs'), false);
+  assert.equal(matches(heap, '--eval=1', main), false);
+  assert.equal(matches('--max-old-space-size=768x', main), false);
+});
+
 test('Upstream #354 (ff35f59c): stageAndSpawnLinuxUpgrade forwards --target when targetDir is provided', async () => {
   const { stageAndSpawnLinuxUpgrade } = await import('../src/daemon/linux-release-updater.mjs');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-lin-upd-'));
@@ -1382,6 +1394,7 @@ test('Upstream #354 (ff35f59c): stageAndSpawnLinuxUpgrade forwards --target when
     assert.equal(spawnedArgs[1], '--install');
     assert.equal(spawnedArgs[2], '--target');
     assert.equal(spawnedArgs[3], path.resolve(customTarget));
+    assert.ok(spawnedArgs.includes('--preserve-existing'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

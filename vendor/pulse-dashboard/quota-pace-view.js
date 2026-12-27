@@ -2,25 +2,18 @@
 (function (G) {
  'use strict';
  const style = typeof module === 'object' && module.exports ? require('./classic-card-style.js') : G.__agPrismClassicCardStyle;
- const { resolveLang, getT, mk, setTx, markNoTr, readHostVisuals, qWin, groupMeta, fmtEtaCompact, fmtEtaLocal } = style;
- const COPY = `待命|充裕|匀速|偏快|过快|余量低|已用完|周|匀速应余 {p}|按作息应余 {p} · 按时间 {q}|容量推算中|近 {n} 个窗口中位 {c}|用到 {p}|等效 {r} · 已记录 {e} · 本机占比 {p}|竖线：匀速应余 · 空心：未计入用量|窗口容量|应余 {p}|推算可信度：高 / 中 / 低
-Standby|Ample|On pace|Fast|Too fast|Low|Used up|Wk|Even pace: {p} left|Your schedule: {p} · clock: {q}|Estimating capacity|Median of last {n}: {c}|{p} used|Weighted {r} · logged {e} · this device {p}|Line: pace · Outline: unreported use|Full window|Pace {p}|Confidence: high / medium / low
-待機|余裕|適正|速め|速すぎ|残りわずか|使い切り|週|均等ペース目安 {p}|生活リズム {p} · 時間 {q}|容量を推定中|直近{n}回の中央値 {c}|{p} 使用|換算 {r} · 記録済み {e} · この端末 {p}|縦線：目安 · 白抜き：未反映|枠の容量|目安 {p}|推定の信頼度：高 / 中 / 低
-Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Rhythmus: {p} · Uhr: {q}|Kapazität wird geschätzt|Median ({n}): {c}|{p} genutzt|Gewichtet {r} · erfasst {e} · dieses Gerät {p}|Linie: Soll · Umriss: ausstehend|Volles Fenster|Soll {p}|Sicherheit: hoch / mittel / niedrig`.split('\n').map(s => s.split('|'));
+ const { resolveLang, mk, setTx, markNoTr, readHostVisuals, qWin, fmtEtaCompact, fmtEtaLocal } = style;
+ const COPY = `待命|充裕|匀速|偏快|过快|余量低|已用完|周|匀速应余 {p}|应余 {p}
+Standby|Ample|On pace|Fast|Too fast|Low|Used up|Wk|Even pace: {p} left|Pace {p}
+待機|余裕|適正|速め|速すぎ|残りわずか|使い切り|週|均等ペース目安 {p}|目安 {p}
+Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll {p}`.split('\n').map(s => s.split('|'));
  const LOCALES = ['zh-CN', 'en', 'ja', 'de'];
- const TIP_COPY = `5 小时配额|每周配额|剩余|估算还剩|官方还没计入|应余|匀速用到重置时，此刻该剩这么多|按你平时的作息推算，只看时间是 {q}|重置|{e}后|整窗容量|还在推算|{c} token|对比近 {n} 个窗口|可信度|高/中/低|本机记录 {p}|比应余多 {d}，可以放心用|和应余差不多，照常用就好|比应余少 {d}，可以稍微放慢|比应余少 {d}，建议放慢或换个模型|只剩 {r}，留给要紧的任务|已用完，等重置后恢复|还没开始用，首次使用后计时|刚开始计时，稍后给出应余|已到重置时间，等官方更新
-5-hour quota|Weekly quota|Left|Estimated left|Not yet reported|Pace|What would be left now at an even pace|Based on your usual hours; by clock alone, {q}|Resets|in {e}|Full window|Still estimating|{c} tokens|vs. last {n} windows|Confidence|High/Medium/Low|{p} from this device|{d} more left than pace. Plenty of room|Right on pace. Carry on|{d} less left than pace. Ease off a little|{d} less left than pace. Slow down or switch models|Only {r} left. Save it for what matters|Used up until the next reset|Not started. The clock starts on first use|Just started. Pace appears shortly|Reset time passed. Waiting for an update
-5時間枠|週間枠|残り|推定残り|未反映の使用分|目安|均等に使った場合に、今残っているはずの量|普段の利用時間帯から推定（時間だけなら {q}）|リセット|{e}後|枠の容量|推定中|{c} トークン|直近{n}回との差|信頼度|高/中/低|この端末 {p}|目安より {d} 多く残っています。余裕があります|ほぼ目安どおり。このままで大丈夫です|目安より {d} 少なめ。少し抑えましょう|目安より {d} 少なめ。抑えるか別のモデルへ|残り {r}。大事な作業に残しましょう|使い切りました。リセットで回復します|未使用。最初の利用から計測します|計測を始めたばかりです。目安はまもなく表示|リセット時刻を過ぎました。更新待ちです
-5-Stunden-Kontingent|Wochenkontingent|Übrig|Geschätzt übrig|Noch nicht gemeldet|Soll|So viel wäre bei gleichmäßiger Nutzung jetzt übrig|Nach deinen üblichen Zeiten; rein nach Uhr {q}|Reset|in {e}|Volles Fenster|Wird noch geschätzt|{c} Token|Zu den letzten {n} Fenstern|Sicherheit|hoch/mittel/niedrig|{p} von diesem Gerät|{d} über Soll. Genug Reserve|Genau im Soll. Weiter so|{d} unter Soll. Etwas langsamer|{d} unter Soll. Drosseln oder Modell wechseln|Nur noch {r}. Für Wichtiges aufheben|Aufgebraucht bis zum Reset|Unbenutzt. Zeit läuft ab der ersten Nutzung|Gerade gestartet. Soll folgt gleich|Reset-Zeit vorbei. Warte auf Aktualisierung`.split('\n').map(s => s.split('|'));
+ const TIP_COPY = `5 小时配额|每周配额|剩余|应余|匀速用到重置时，此刻该剩这么多|重置|{e}后|比应余多 {d}，可以放心用|和应余差不多，照常用就好|比应余少 {d}，可以稍微放慢|比应余少 {d}，建议放慢或换个模型|只剩 {r}，留给要紧的任务|已用完，等重置后恢复|还没开始用，首次使用后计时|刚开始计时，稍后给出应余|已到重置时间，等官方更新
+5-hour quota|Weekly quota|Left|Pace|What would be left now at an even pace|Resets|in {e}|{d} more left than pace. Plenty of room|Right on pace. Carry on|{d} less left than pace. Ease off a little|{d} less left than pace. Slow down or switch models|Only {r} left. Save it for what matters|Used up until the next reset|Not started. The clock starts on first use|Just started. Pace appears shortly|Reset time passed. Waiting for an update
+5時間枠|週間枠|残り|目安|均等に使った場合に、今残っているはずの量|リセット|{e}後|目安より {d} 多く残っています。余裕があります|ほぼ目安どおり。このままで大丈夫です|目安より {d} 少なめ。少し抑えましょう|目安より {d} 少なめ。抑えるか別のモデルへ|残り {r}。大事な作業に残しましょう|使い切りました。リセットで回復します|未使用。最初の利用から計測します|計測を始めたばかりです。目安はまもなく表示|リセット時刻を過ぎました。更新待ちです
+5-Stunden-Kontingent|Wochenkontingent|Übrig|Soll|So viel wäre bei gleichmäßiger Nutzung jetzt übrig|Reset|in {e}|{d} über Soll. Genug Reserve|Genau im Soll. Weiter so|{d} unter Soll. Etwas langsamer|{d} unter Soll. Drosseln oder Modell wechseln|Nur noch {r}. Für Wichtiges aufheben|Aufgebraucht bis zum Reset|Unbenutzt. Zeit läuft ab der ersten Nutzung|Gerade gestartet. Soll folgt gleich|Reset-Zeit vorbei. Warte auf Aktualisierung`.split('\n').map(s => s.split('|'));
  const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
  const fill = (s, values) => s.replace(/{(\w)}/g, (_, k) => values[k]);
- const eq = n => {
-  if (!(n > 0)) return '—';
-  for (const [base, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k'], [1, '']]) {
-   const v = Math.round(n / base * 10) / 10;
-   if (v >= 1 || base === 1) return '≈' + v + unit;
-  }
- };
  const resetMs = value => {
   if (!value) return 0;
   if (typeof value === 'object') return Number(value.seconds || 0) * 1000 + Math.floor(Number(value.nanos || 0) / 1e6);
@@ -53,69 +46,29 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Rhyth
  };
  const rank = w => w.severity * 9 - w.paceDelta;
  const lead = wins => wins.reduce((a, b) => rank(b[1]) > rank(a[1]) ? b : a);
- const paceText = (t, w) => w.expectedRemaining == null ? t[0] : fill(t[w.usesScheduleWeighting ? 9 : 8],
-  { p: pct(w.expectedRemaining), q: pct(w.linearExpectedRemaining) });
- function capacities(w) {
-  const raw = (!w.history?.length || w.baselineCapacityRaw && w.history.every(r => r.capacityRaw)) && w.currentEstimatedCapacityRaw;
-  const cap = raw || w.currentEstimatedCapacityEq, base = raw ? w.baselineCapacityRaw : w.baselineCapacityEq;
-  return { cap, base, delta: base ? (cap - base) / base : null };
- }
- function details(t, wk, w) {
-  const o = w.officialRemaining, e = w.isInterpolated ? w.effectiveRemaining : o;
-  const estimate = e < o ? ' ≈' + pct(e) : '';
-  const pace = paceText(t, w), { cap, base, delta } = capacities(w);
-  const parts = [windowLabel(t, wk) + ' ' + pct(o) + estimate, pace];
-  if (cap) {
-   parts.push(t[15] + ' ' + eq(cap));
-   if (base) {
-    parts.push(fill(t[11], { n: w.history.length, c: eq(base) }) + ' (' + (delta < 0 ? '−' : '+') + pct(Math.abs(delta)) + ')');
-   }
-   parts.push(fill(t[13], { r: eq(w.currentEstimatedCapacityEq), e: eq(w.observedRawTokens || w.observedEqTokens), p: pct(w.localCoverageRatio) }));
-   const level = ['high', 'medium', 'low'].indexOf(w.confidence);
-   if (level >= 0) {
-    const [prefix, values] = t[17].split(/(?<=[:：])\s*/);
-    parts.push(prefix + (prefix.endsWith(':') ? ' ' : '') + values.split(' / ')[level]);
-   }
-  } else parts.push(t[10]);
-  return { o, e, estimate, cap, summary: parts.join(' · ') };
+ function summary(t, wk, w) {
+  const pace = w.expectedRemaining == null ? t[0] : fill(t[8], { p: pct(w.expectedRemaining) });
+  return windowLabel(t, wk) + ' ' + pct(w.officialRemaining) + ' · ' + pace;
  }
 
  function tipModel(t, wk, w, lang) {
   const c = TIP_COPY[LOCALES.indexOf(lang)], left = w.resetAtMs - Date.now();
-  const o = w.officialRemaining, e = w.isInterpolated ? w.effectiveRemaining : o, x = w.expectedRemaining;
+  const o = w.officialRemaining, x = w.expectedRemaining;
   let say = '';
-  if (o < .005) say = c[22];
-  else if (w.expired) say = c[25];
-  else if (x == null) say = left > 0 ? c[24] : o > .995 ? c[23] : '';
-  else if (isLow(w)) say = fill(c[21], { r: pct(e) });
-  else say = fill(c[16 + STATES.indexOf(w.paceStatus)], { d: pct(Math.abs(w.paceDelta)) });
+  if (o < .005) say = c[12];
+  else if (w.expired) say = c[15];
+  else if (x == null) say = left > 0 ? c[14] : o > .995 ? c[13] : '';
+  else if (isLow(w)) say = fill(c[11], { r: pct(o) });
+  else say = fill(c[6 + STATES.indexOf(w.paceStatus)], { d: pct(Math.abs(w.paceDelta)) });
 
-  const marks = [];
-  if (e < o) {
-   marks.push(['', c[3], '≈' + pct(e)]);
-   marks.push(['o', c[4], '≈' + (Math.round(o * 100) - Math.round(e * 100)) + '%']);
-  } else if (x != null || o <= .995) marks.push(['', c[2], pct(o)]);
-  if (x != null) {
-   marks.push(['k', c[5], pct(x), w.usesScheduleWeighting ? fill(c[7], { q: pct(w.linearExpectedRemaining) }) : c[6]]);
-  }
-
-  const meta = [], { cap, base, delta } = capacities(w);
+  const marks = [['', c[2], pct(o)]], meta = [];
+  if (x != null) marks.push(['k', c[3], pct(x), c[4]]);
   if (left > 0) {
    const time = { hour: '2-digit', minute: '2-digit' };
-   const at = new Date(w.resetAtMs).toLocaleString(lang, wk === '5h' ? time : { month: 'numeric', day: 'numeric', ...time });
-   meta.push([c[8], fill(c[9], { e: fmtEtaLocal(left, lang) }) + (w.resetApprox ? '' : ' · ' + at)]);
+   const at = w.resetApprox ? '' : ' · ' + new Date(w.resetAtMs).toLocaleString(lang,
+    wk === '5h' ? time : { month: 'numeric', day: 'numeric', ...time });
+   meta.push([c[5], fill(c[6], { e: fmtEtaLocal(left, lang) }) + at]);
   }
-  if (cap) {
-   meta.push([c[10], fill(c[12], { c: eq(cap) })]);
-   if (base) {
-    meta.push([fill(c[13], { n: w.history.length }), (delta < 0 ? '−' : '+') + pct(Math.abs(delta))]);
-   }
-   const level = ['high', 'medium', 'low'].indexOf(w.confidence);
-   if (level >= 0) {
-    const coverage = w.localCoverageRatio == null ? '' : ' · ' + fill(c[16], { p: pct(w.localCoverageRatio) });
-    meta.push([c[14], c[15].split('/')[level] + coverage]);
-   }
-  } else if (x != null) meta.push([c[10], c[11]]);
   return { sev: w.severity, title: c[wk === '5h' ? 0 : 1], status: statusWord(t, w), say, marks, meta };
  }
 
@@ -140,7 +93,6 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Rhyth
 .mk{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:5px 8px;align-items:center;margin-top:9px}
 .mk b{font-size:12.5px;font-weight:600;text-align:right}
 .mk i{box-sizing:border-box;height:6px;border-radius:99px;background:var(--fill)}
-.mk i.o{border:1px solid var(--m);background:none}
 .mk i.k{justify-self:center;width:2px;height:13px;background:var(--foreground,#eef1f7)}
 .mk small{grid-column:2/-1;margin-top:-4px;font-size:10.5px;line-height:1.4;color:var(--m)}
 .mt{display:grid;gap:3px;margin-top:9px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--foreground,#eef1f7) 11%,transparent);font-size:11px}
@@ -336,102 +288,68 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Rhyth
  function bar(doc, parent, cls) {
   const track = mk(doc, 'div', cls);
   parent.appendChild(track);
-  for (const name of ['qs', 'qe', 'qt']) track.appendChild(mk(doc, 'i', name));
+  for (const name of ['qs', 'qt']) track.appendChild(mk(doc, 'i', name));
   return track;
  }
- function paint(track, { o, e }, w) {
-  const [solid, outline, tick] = track.children;
-  solid.style.width = e * 100 + '%';
-  outline.hidden = !(e < o);
-  if (!outline.hidden) {
-   outline.style.right = 100 - o * 100 + '%';
-   outline.style.width = o * 100 + '%';
-  }
+ function paint(track, w) {
+  const [solid, tick] = track.children;
+  solid.style.width = w.officialRemaining * 100 + '%';
   tick.hidden = w.expectedRemaining == null;
   if (!tick.hidden) tick.style.left = `clamp(4px, ${w.expectedRemaining * 100}%, calc(100% - 4px))`;
  }
- function makeRows(box, doc) {
-  box.textContent = '';
-  const foot = mk(doc, 'div', 'qfoot');
-  box.appendChild(foot);
-  return { rows: new Map(), foot };
- }
- function makeRow(box, state, wk, doc) {
+ function makeRow(box, rows, wk, doc) {
   const row = mk(doc, 'div', 'qrow');
   row.setAttribute('data-window', wk);
   row.setAttribute('role', 'img');
   row.setAttribute('tabindex', '0');
-  const label = mk(doc, 'span', 'qlbl'), eta = mk(doc, 'span', 'qeta'), value = mk(doc, 'span', 'qval'), extra = mk(doc, 'span');
+  const label = mk(doc, 'span', 'qlbl'), eta = mk(doc, 'span', 'qeta'), value = mk(doc, 'span', 'qval');
   row.appendChild(label);
   row.appendChild(eta);
   const track = bar(doc, row, 'qbar');
   row.appendChild(value);
-  const item = { row, label, eta, value, extra, track };
+  const item = { row, label, eta, value, track };
   attachTip(doc, row, () => item.tip?.());
-  box.insertBefore(row, (wk === '5h' && state.rows.get('weekly')?.row) || state.foot);
-  state.rows.set(wk, item);
+  box.insertBefore(row, wk === '5h' ? rows.get('weekly')?.row || null : null);
+  rows.set(wk, item);
   return item;
  }
- const poolGroup = (id, pool) => ({ id, groupId: pool.groupId, name: pool.groupName, label: pool.poolKind });
- const validReading = w => Number.isFinite(w?.officialRemaining) && w.officialRemaining >= 0 && w.officialRemaining <= 1 &&
-  w.available !== false && !w.disabled;
- function cachedWindow(pools, group, wk, labels, now) {
-  if (!pools) return;
-  const exact = pools[group.id]?.windows?.[wk];
-  if (validReading(exact)) return exact;
-  const family = groupMeta(group, labels)[0];
-  if (family === 'other') return;
-  for (const [id, pool] of Object.entries(pools)) {
-   const w = pool?.windows?.[wk];
-   if (validReading(w) && !expired(w, now) && groupMeta(poolGroup(id, pool), labels)[0] === family) return w;
-  }
- }
  const classic = new WeakMap();
- function renderQuotaRows(refs, group, intel, lang, doc) {
+ function renderQuotaRows(refs, group, lang, doc) {
   const box = refs.qrows, locale = resolveLang(lang, doc), t = COPY[LOCALES.indexOf(locale)], now = Date.now();
-  let state = classic.get(box);
-  if (state?.foot.parentNode !== box) {
-   state = makeRows(box, doc);
-   classic.set(box, state);
+  let rows = classic.get(box);
+  if (!rows || box.querySelector('.qempty')) {
+   box.textContent = '';
+   rows = new Map();
+   classic.set(box, rows);
   }
-  const wins = [], caps = [], labels = getT(lang, doc);
+  const wins = [];
   for (const wk of ['5h', 'weekly']) {
-   let cached = cachedWindow(intel?.pools, group, wk, labels, now);
-   let b = group.windows?.[wk] || group[wk === '5h' ? 'fiveHour' : 'weekly'];
-   if (wk === 'weekly' && !qWin(b) && cached && !expired(cached, now)) {
-    b = { remaining: cached.officialRemaining, resetAtMs: cached.resetAtMs };
-   }
-   const old = state.rows.get(wk);
-   if (!qWin(b)) {
+   const b = group.windows?.[wk] || group[wk === '5h' ? 'fiveHour' : 'weekly'];
+   let w = uniformPace(b, wk, now);
+   const old = rows.get(wk);
+   if (!w) {
     if (old) {
      old.row.remove();
-     state.rows.delete(wk);
+     rows.delete(wk);
      tips.get(doc)?.leave(old.row);
     }
     continue;
    }
-   const fallback = uniformPace(b, wk, now);
-   if (cached?.resetAtMs && fallback.resetAtMs && cached.resetAtMs !== fallback.resetAtMs) cached = null;
-   const w = expired(cached, now) || b.expired || expired(fallback, now)
-    ? { ...uniformPace({ ...b, expired: true }, wk, now), expired: true } : cached || fallback;
+   if (b.expired || expired(w, now)) w = { ...uniformPace({ ...b, expired: true }, wk, now), expired: true };
    wins.push([wk, w]);
-   const item = old || makeRow(box, state, wk, doc);
-   const { row, value, extra } = item, d = details(t, wk, w);
+   const item = old || makeRow(box, rows, wk, doc);
+   const { row, value } = item;
    const eta = fmtEtaCompact(w.resetAtMs - now);
    setTx(item.label, windowLabel(t, wk));
-   value.textContent = pct(d.o);
+   setTx(value, pct(w.officialRemaining));
    setTx(item.eta, eta ? '↻ ' + eta : '');
-   setTx(extra, d.estimate);
-   value.appendChild(extra);
-   row.setAttribute('aria-label', d.summary);
+   row.setAttribute('aria-label', summary(t, wk, w));
    if (w.severity) row.setAttribute('data-warn', w.severity);
    else row.removeAttribute('data-warn');
-   paint(item.track, d, w);
+   paint(item.track, w);
    item.tip = () => tipModel(t, wk, w, locale);
    tips.get(doc)?.update(row);
-   if (d.cap) caps.push(windowLabel(t, wk) + ' ' + eq(d.cap));
   }
-  setTx(state.foot, caps.length ? t[15] + '  ' + caps.join(' · ') : t[10]);
   refs.qpace.hidden = !wins.length;
   if (wins.length) chip(refs.qpace, t, lead(wins));
  }
@@ -474,7 +392,6 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
 [data-qp="line"] .qp-track .qs{z-index:1;background:var(--ok)}
 [data-qp="line"][data-sev="1"] .qp-track .qs{background:var(--q1)}
 [data-qp="line"][data-sev="2"] .qp-track .qs{background:var(--q2)}
-[data-qp="line"] .qp-track .qe{left:auto;border:1px solid currentColor;background:var(--card,#141418)}
 [data-qp="line"] .qp-track .qt{z-index:2;inset:-3px auto;width:2px;margin-left:-1px;background:var(--foreground,currentColor);box-shadow:0 0 0 1px var(--card,#141418)}
 `;
  const parseResetMsFromText = text => {
@@ -514,15 +431,10 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
   }
   if (child.parentNode !== parent || child.nextSibling) parent.appendChild(child);
  }
- function syncNativeQuotaAlerts(pop, lang, doc, snap) {
+ function syncNativeQuotaAlerts(pop, lang, doc) {
   const panel = pop?.querySelector?.('[data-testid="model-quota-panel"]');
   if (!panel || !doc) return;
-  const vis = readHostVisuals(doc), locale = resolveLang(lang, doc), t = COPY[LOCALES.indexOf(locale)], labels = getT(locale, doc);
-  const kind = group => groupMeta(group, labels)[0];
-  const pools = Object.entries(snap?.quotaIntelligence?.pools || {}).map(([id, pool]) => {
-   const group = snap?.groups?.find(g => g.id === id) || poolGroup(id, pool);
-   return [kind(group), pool.windows];
-  });
+  const vis = readHostVisuals(doc), locale = resolveLang(lang, doc), t = COPY[LOCALES.indexOf(locale)];
   const now = Date.now(), list = panel.children[1] || panel;
   let any = false;
   for (const group of list.children) {
@@ -530,7 +442,7 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
    if (!header) continue;
    const single = header.tagName === 'SPAN' && group.children[1]?.tagName === 'SPAN';
    const rows = single ? [group] : Array.from(group.children).slice(1);
-   const family = kind({ name: hostText(header) }), wins = [];
+   const wins = [];
    for (const row of rows) {
     const text = single
      ? Array.from(row.children).filter(n => !n.hasAttribute(badgeAttr)).map(hostText).join(' ')
@@ -545,23 +457,16 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
     const remaining = Math.min(1, +match[1].replace(',', '.') / 100);
     const reset = parseResetMsFromText(text);
     const wk = /week|周|週|woche/i.test(text) || reset > 6 * 3600e3 ? 'weekly' : '5h';
-    const pool = family !== 'other' && pools.find(([k, windows]) =>
-     k === family && (Math.abs(windows?.[wk]?.officialRemaining * 100 - remaining * 100) <= 1.000001 ||
-      (remaining === 0 && expired(windows?.[wk], now))));
-    const cached = pool?.[1]?.[wk];
-    const w = expired(cached, now)
-     ? { ...uniformPace({ expired: true }, wk, now), expired: true }
-     : pool ? { ...cached, officialRemaining: remaining }
-     : { ...uniformPace({ remaining, resetAt: reset ? now + reset : null }, wk, now), resetApprox: true };
+    const w = { ...uniformPace({ remaining, resetAt: reset ? now + reset : null }, wk, now), resetApprox: true };
     wins.push([wk, w]);
-    const d = details(t, wk, w), x = w.expectedRemaining;
-    const label = [x != null && fill(t[16], { p: pct(x) }), d.cap && eq(d.cap)].filter(Boolean).join(' · ');
-    inject(doc, row, true, vis, [wk, d.o, d.e, x, w.severity, d.summary, label], el => {
+    const desc = summary(t, wk, w), x = w.expectedRemaining;
+    const label = x != null ? fill(t[9], { p: pct(x) }) : '';
+    inject(doc, row, true, vis, [wk, remaining, x, w.severity, desc, label], el => {
      el.setAttribute('data-sev', w.severity);
-     el.setAttribute('aria-label', d.summary);
+     el.setAttribute('aria-label', desc);
      el.setAttribute('role', 'img');
      el.textContent = '';
-     paint(bar(doc, el, 'qp-track'), d, w);
+     paint(bar(doc, el, 'qp-track'), w);
      if (label) el.appendChild(mk(doc, 'span', '', label));
     });
     tipData.set(row, () => tipModel(t, wk, w, locale));

@@ -614,3 +614,18 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   if (emptyQuotaFallback) return emptyQuotaFallback;
   throw lastErr || new Error(getStorageMessage('rendererTelemetryUnavailable', telLang));
 }
+
+export async function verifyEntryScope(tel, entry) {
+  if (!entry || entry._usageScopeVerified === true || typeof entry.session?.evaluate !== 'function' || entry.session.closed) return;
+  if (resolveEntryScopeKey(entry) !== 'local') return;
+  const docGen = entry.sidebarDocument ?? 0, now = Date.now();
+  if (entry._scopeProbePromise && entry._scopeProbeDoc === docGen) return entry._scopeProbePromise;
+  if (entry._scopeProbeDoc === docGen && now - (entry._scopeProbeAt || 0) < 15000) return;
+  entry._scopeProbeDoc = docGen;
+  entry._scopeProbeAt = now;
+  const p = invokeRendererLsRpc(tel, 'GetAllCascadeTrajectories', {}, {
+    owner: tel, preferredEntry: entry, strictEntry: true, scopeKey: 'local',
+  }).catch(() => null).finally(() => { if (entry._scopeProbePromise === p) entry._scopeProbePromise = null; });
+  entry._scopeProbePromise = p;
+  await p;
+}

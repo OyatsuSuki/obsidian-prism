@@ -225,16 +225,15 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
     return d > 0 ? `${d}${u[0]}${u[4]}${h}${u[1]}` : h > 0 ? `${h}${u[1]}${u[4]}${m}${u[2]}` : `${mx(1, m)}${u[3]}`;
   };
   const shortEta = (ms, l) => { l = resolveLang(l); const v = numOr(ms); return v > 0 && fin(v) ? fmtEtaSec(mx(1, rd(v / 1000)), l) : t4(2, l); };
-  const uniformPace = (bucket, wk, nowMs = Date.now(), cached) => {
+  const uniformPace = (bucket, wk, nowMs = Date.now()) => {
     let rem = quotaRemaining(bucket);
     if (rem === null) return null;
-    const end = cached?.resetAtMs, r0 = bucket.resetAtMs ?? bucket.resetAt ?? bucket.resetTime ?? end;
+    const r0 = bucket.resetAtMs ?? bucket.resetAt ?? bucket.resetTime;
     let resetAtMs = isN(r0) && r0 < 1e11 ? r0 * 1000 : tsToMs(r0), left = (resetAtMs - nowMs) / (wk === 'weekly' ? 6048e5 : 18e6);
-    if (end && end !== resetAtMs) cached = null;
-    if (bucket.expired || cached?.expired || (resetAtMs && left <= 0)) {
+    if (bucket.expired || (resetAtMs && left <= 0)) {
       rem = 1;
       if (left > 0) resetAtMs = left = 0;
-    } else if (cached) return cached;
+    }
     const idle = !(left > 0 && left < .99), paceDelta = idle ? 0 : +(rem - left).toFixed(4);
     const severity = idle ? 0 : rem <= .15 || paceDelta <= -.2 ? 2 : +(paceDelta < -.05);
     return { officialRemaining: rem, expectedRemaining: idle ? null : left, paceDelta, severity, resetAtMs,

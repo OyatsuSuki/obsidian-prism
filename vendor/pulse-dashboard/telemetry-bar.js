@@ -325,7 +325,7 @@
    const { popover: pop, trigger } = found, ctxP = pop.querySelector?.('[data-testid="context-usage-panel"]'), qP = pop.querySelector?.('[data-testid="model-quota-panel"]'), wrap = ctxP?.parentElement, uCol = qP?.parentElement;
    if (ctxP && qP && wrap?.parentElement === pop && uCol?.parentElement === wrap) for (const [el, a] of [[pop, LAY_ATTRS[0]], [wrap, LAY_ATTRS[1]], [uCol, LAY_ATTRS[2]]]) if (el.getAttribute?.(a) !== '1') el.setAttribute?.(a, '1');
    const snap = snapFor(trigger);
-   try { getFusion()?.syncNativeQuotaAlerts?.(pop, cfg.language, doc, snap); } catch {}
+   try { getFusion()?.syncNativeQuotaAlerts?.(pop, cfg.language, doc); } catch {}
    const str = getStrings(cfg.language), { rows } = buildPopoverRows(snap?.speed, str, convIdForEl(win, doc, trigger));
    let sec = pop.querySelector?.(`[${NATIVE_ATTR}="1"]`);
    if (!rows.length) { sec?.remove?.(); return; }
@@ -346,7 +346,7 @@
   async function refresh(arg = false, target = null) {
    const o = arg && typeof arg === 'object' ? arg : { force: arg };
    const force = !!(o.force || o.immediate), freshContext = !!(o.freshContext || o.immediate);
-   const quotaRefresh = !!o.quotaRefresh, want = o.includeQuota, includeQuota = want == null ? !!(isClassicStyle() && classicCard?.isOpen?.()) : isClassicStyle() && want;
+   const quotaRefresh = !!o.quotaRefresh, includeQuota = o.includeQuota ?? !!(isClassicStyle() && classicCard?.isOpen?.());
    const cidArg = o.cascadeId || o.conversationId || target;
    if (!guardLive() || isOff()) return latestSnap;
    if ((isHome() && !quotaRefresh) || (doc?.hidden && !force)) { schedPoll(); return latestSnap; }
@@ -360,7 +360,7 @@
    }
    lastKey = key;
    capSet(revisions, key, revision, 16);
-   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, manualQuotaForceRefresh: o.manualQuotaForceRefresh, includeUsage: includeQuota && !!want, includeQuota, selectLatest: true, includeConversations: false })
+   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, ...(o.manualQuotaForceRefresh ? { manualQuotaForceRefresh: true } : {}), includeQuota, selectLatest: true, includeConversations: false })
     .then((snap) => {
      if (!snap || typeof snap !== 'object' || !guardLive() || revisions.get(key) !== revision) return latestSnap;
      if (revision < contextRevision && snap.quotaContext !== latestSnap?.quotaContext) return latestSnap;

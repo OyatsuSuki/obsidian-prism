@@ -533,7 +533,8 @@ test('Quota reset controls debounce their two forced refreshes and cancel timers
   fusion.watchQuotaClicks(doc, refresh, win);
   const press = id => click({ target: { closest: selector => selector.includes('[data-testid="' + id + '"]') } });
   press('unrelated');
-  t.mock.timers.tick(2500);
+  press('context-usage-indicator');
+  t.mock.timers.tick(300000);
   assert.equal(requests.length, 0);
   for (const id of ['holiday-hat-button', 'holiday-hat-celebrate-button', 'banked-reset-confirm-button', 'banked-resets-use-button']) {
     press(id);

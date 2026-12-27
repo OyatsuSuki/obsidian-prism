@@ -116,6 +116,7 @@ function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = {}) 
       i++;
       continue;
     }
+    if (/^--max-old-space-size=\d+$/.test(flag)) continue;
     // Unknown options may consume the next argument or select a non-script mode.
     if (/^--(?:import|require|loader|experimental-loader|conditions|env-file)=.+$/.test(flag)) continue;
     if (!/^--(?:no-warnings|trace-warnings|enable-source-maps|preserve-symlinks(?:-main)?)$/.test(flag)) return false;

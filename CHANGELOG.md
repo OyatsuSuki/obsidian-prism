@@ -5,6 +5,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.6] - 2026-12-27
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.6`** 移除整窗容量推算、未计入用量插值与“按平时作息推算”，三处配额界面统一回归与 BakaCode 一致的纯时间匀速进度，同时修复 Linux 热更新校验旧守护进程失败与覆盖源码路径的问题。
+
+### 配额进度简化为纯时间匀速模型
+- **移除容量估算与作息加权**：删除 `src/daemon/quota-intelligence.mjs` 及其全部校准、插值和 48 时段作息统计逻辑，并登记至 `DEFAULT_OBSOLETE_PATHS` 供热更新自动清理旧文件；`src/daemon/telemetry-external.mjs` 恢复为专供 Home Studio 使用的只读外部用量汇总。
+- **三端统一纯匀速进度**：原生弹层、液柱卡片与 Home Studio 配额页统一按窗口剩余时间比例计算 `匀速应余`，保留色条、匀速竖线、状态徽章与自绘动效提示卡，不再显示“整窗容量 / 还在推算 / 按作息应余”。同时保留账户隔离校验、未过期周配额回退保护与冷启动本机作用域验证。
+
+### Linux 热更新修复
+- **兼容 Node `--max-old-space-size` 守护进程验签**：`src/platform/process-probe.cjs` 允许识别带有 `--max-old-space-size=<N>` 参数的守护进程命令行，修复 Linux 下热更新调用 `install-plugin.cjs --install` 停止旧守护进程时报错退出（`Cannot verify live PID owner`）的问题。
+- **热更新保留现有配置与仓库指向**：`src/daemon/linux-release-updater.mjs` 在静默安装参数中附加 `--preserve-existing`，避免临时解压目录覆盖 `repo-meta.json`。
+
 ## [1.3.0-oyatsu.5] - 2026-12-27
 
 > **Oyatsu 精选维护版 `v1.3.0-oyatsu.5`** 将外部用量接入配额容量自校准引擎，把三处配额界面的主显容量统一改为直观的原始总 Token，并为容量与匀速估算补齐深度加权历史基线、新窗口平滑收缩与成本模型择优等自学习机制，同时修复重启后未打开 Home Studio 时本机作用域延迟验证的问题。

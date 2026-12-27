@@ -2160,6 +2160,7 @@ test('Cross-platform sync parity: PURGE_DATA_FILES, DEFAULT_OBSOLETE_PATHS, tool
   }
 
   const expectedRetired = [
+    'src/daemon/quota-intelligence.mjs', 'src/daemon/quota-model.mjs',
     'vendor/host-i18n/host-i18n-runtime.js', 'vendor/host-i18n/reverse-patterns.js', 'vendor/host-i18n/zh-CN.json',
     'src/channels/builders-i18n.cjs', 'src/daemon/isolated-host-i18n.mjs',
     'vendor/swarm-prism/index.js', 'vendor/swarm-prism/swarm-assets.js', 'vendor/swarm-prism/swarm-i18n.js',
@@ -2480,7 +2481,7 @@ test('upgrade links the baseline daemon at every publication and rollback', asyn
   }), /force full rollback/);
   assert.deepEqual(failures, []);
   const newModules = [
-    'src/daemon/quota-intelligence.mjs', 'src/frontend/home-studio-quotas.js', 'vendor/pulse-dashboard/quota-pace-view.js',
+    'src/frontend/home-studio-quotas.js', 'vendor/pulse-dashboard/quota-pace-view.js',
     'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
     'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
     'sidecars/daemon/archive-win-tasklist.mjs', 'src/compiler/bundle-source-stats.cjs',

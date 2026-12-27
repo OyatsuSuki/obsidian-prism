@@ -378,7 +378,7 @@
     }
    }
 
-   Q.renderQuotaRows(refs, cur, snap?.quotaIntelligence, lang, doc);
+   Q.renderQuotaRows(refs, cur, lang, doc);
   };
 
   const syncHostTheme = (vis) => {
