@@ -27,12 +27,12 @@ html[data-ag-cs-theme="light"] div>.ag-cs-quota-pace[data-pace="low"]{color:#B91
 .ag-cs-quota-hist:is(:hover,:focus-within)~.ag-cs-quota-note{visibility:hidden}
 `;
   const QC = 'ag-cs-quota-';
-  const COPY = `待命|充裕|匀速|偏快|过快|余量低|已用完|周|匀速应余 {p}|按作息应余 {p} · 按时间 {q}|容量推算中|近 {n} 个窗口中位 {c}|用到 {p}|原始 token {r} · 已记录 {e} · 本机占比 {p}|竖线：匀速应余 · 空心：估算已用，等待官方更新
-Standby|Ample|On pace|Fast|Too fast|Low|Used up|Wk|Even pace: {p} left|Your schedule: {p} · clock: {q}|Estimating capacity|Median of last {n}: {c}|{p} used|Raw tokens {r} · logged {e} · this device {p}|Line: even pace · Outline: estimated use, not yet reported
-待機|余裕|適正|速め|速すぎ|残りわずか|使い切り|週|均等ペース目安 {p}|生活リズム目安 {p} · 時間基準 {q}|容量を推定中|直近{n}回の中央値 {c}|{p} 使用|生トークン {r} · 記録済み {e} · この端末 {p}|縦線：均等ペース · 白抜き：推定使用分（未反映）
-Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: {p} übrig|Nach Rhythmus: {p} · nach Uhr: {q}|Kapazität wird geschätzt|Median der letzten {n}: {c}|{p} genutzt|Roh-Token {r} · erfasst {e} · dieses Gerät {p}|Linie: gleichmäßig · Umriss: geschätzt, noch nicht gemeldet`.split('\n').map((s) => s.split('|'));
+  const COPY = `待命|充裕|匀速|偏快|过快|余量低|已用完|周|匀速应余 {p}|按作息应余 {p} · 按时间 {q}|容量推算中|近 {n} 个窗口中位 {c}|用到 {p}|等效 {r} · 已记录 {e} · 本机占比 {p}|竖线：匀速应余 · 空心：未计入用量
+Standby|Ample|On pace|Fast|Too fast|Low|Used up|Wk|Even pace: {p} left|Your schedule: {p} · clock: {q}|Estimating capacity|Median of last {n}: {c}|{p} used|Weighted {r} · logged {e} · this device {p}|Line: pace · Outline: unreported use
+待機|余裕|適正|速め|速すぎ|残りわずか|使い切り|週|均等ペース目安 {p}|生活リズム {p} · 時間 {q}|容量を推定中|直近{n}回の中央値 {c}|{p} 使用|換算 {r} · 記録済み {e} · この端末 {p}|縦線：目安 · 白抜き：未反映
+Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Rhythmus: {p} · Uhr: {q}|Kapazität wird geschätzt|Median ({n}): {c}|{p} genutzt|Gewichtet {r} · erfasst {e} · dieses Gerät {p}|Linie: Soll · Umriss: ausstehend`.split('\n').map((s) => s.split('|'));
   const fill = (s, v) => s.replace(/{(\w)}/g, (_, k) => v[k]);
-  const pct = (v) => Math.round(v * 100) + '%';
+  const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
 
   const badgeText = (t, wk, w) => {
     const label = t['idle slow on_pace fast critical'.split(' ').indexOf(w.paceStatus)], over = w.severity < 2 || w.paceDelta <= -.2;
@@ -47,31 +47,34 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: 
     const dots = c => '●'.repeat(['low', 'medium', 'high'].indexOf(c) + 1).padEnd(3, '○');
     const mark = (cls, css, attrs) => { const e = mk('i', cls, attrs); e.style.cssText = css; return e; };
 
-    const trend = (rows, median) => {
-      const top = Math.max(...rows.map((r) => r.capacityEq)), box = div('hist');
+    const trend = (w, median, cap, raw) => {
+      const values = [...w.history.map(r => raw ? r.capacityRaw : r.capacityEq), cap];
+      const top = Math.max(...values), box = div('hist');
       box.style.cssText = '--qp-m:' + (1 - median / top) * 100 + '%';
-      const bars = rows.map((r) => {
+      const bars = [...w.history, w].map((r, i) => {
         const at = r.windowEndMs, when = at ? new Date(at).toLocaleString(lang, { month: 'numeric', day: 'numeric', hour: 'numeric' }) + ' · ' : '';
-        return mark('', `--qp-h:${r.capacityEq / top * 100}%`, { role: 'img', tabindex: at ? -1 : 0, 'data-c': r.confidence,
-          'aria-label': `${when}${eq(r.capacityEq)} eq${at ? ' · ' + fill(t[12], { p: pct(r.maxUsedFraction) }) : ''} · ${dots(r.confidence)}` });
+        return mark('', `--qp-h:${values[i] / top * 100}%`, { role: 'img', tabindex: at ? -1 : 0, 'data-c': r.confidence,
+          'aria-label': `${when}${eq(values[i])}${at ? ' · ' + fill(t[12], { p: pct(r.maxUsedFraction) }) : ''} · ${dots(r.confidence)}` });
       });
       box.onkeydown = (ev) => bars[bars.indexOf(ev.target) + ({ ArrowLeft: -1, ArrowRight: 1 })[ev.key]]?.focus();
       return ap(box, ...bars);
     };
 
     const renderCapacity = w => {
-      const cap = w.currentEstimatedCapacityEq;
+      const n = w.history?.length;
+      const raw = (!n || w.baselineCapacityRaw && w.history.every(r => r.capacityRaw)) && w.currentEstimatedCapacityRaw;
+      const cap = raw || w.currentEstimatedCapacityEq, median = raw ? w.baselineCapacityRaw : w.baselineCapacityEq;
       if (!cap) return div('note', t[10]);
-      const n = w.history?.length, d = w.capacityDeltaRatio, median = w.baselineCapacityEq;
-      const raw = fill(t[13], { r: eq(w.currentEstimatedCapacityRaw), e: eq(w.observedEqTokens), p: pct(w.localCoverageRatio) });
-      return ap(div('cap', { title: raw }), mk('b', '', eq(cap) + ' eq'), mk('span', '', dots(w.confidence)),
+      const d = n && (cap - median) / median;
+      const detail = fill(t[13], { r: eq(w.currentEstimatedCapacityEq), e: eq(w.observedRawTokens || w.observedEqTokens), p: pct(w.localCoverageRatio) });
+      return ap(div('cap', { title: detail }), mk('b', '', eq(cap)), mk('span', '', dots(w.confidence)),
         n && mk('span', '', (d < 0 ? '−' : '+') + pct(Math.abs(d))),
-        n && trend([...w.history, { capacityEq: cap, confidence: w.confidence }], median),
-        div('note', n ? fill(t[11], { n, c: eq(median) }) : raw));
+        n && trend(w, median, cap, raw),
+        div('note', n ? fill(t[11], { n, c: eq(median) }) : detail));
     };
 
     const now = Date.now();
-    const renderWindow = (wk, w) => {
+    const renderWindow = ([wk, w]) => {
       const x = w.expectedRemaining, o = w.officialRemaining, e = w.isInterpolated ? w.effectiveRemaining : o;
       const pace = x == null ? t[0] : fill(t[w.usesScheduleWeighting ? 9 : 8], { p: pct(x), q: pct(w.linearExpectedRemaining) });
       const val = ap(span('win-val', pct(o)), mk('span', '', (e < o ? ` ≈${pct(e)}` : '') + (w.resetAtMs ? ' · ' + u.shortEta(w.resetAtMs - now, lang) : '')));
@@ -91,7 +94,7 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: 
       const lead = wins.reduce((a, b) => rank(b) > rank(a) ? b : a);
       const header = ap(div('card-head'), span('name', u.quotaGroupLabel(g, lang)),
         span('pace', badgeText(t, ...lead), { 'data-pace': ['idle', 'tight', 'low'][lead[1].severity] }));
-      ap(grid, ap(div('card'), header, ...wins.map(pair => renderWindow(...pair))));
+      ap(grid, ap(div('card'), header, ...wins.map(renderWindow)));
     }
     return [grid, mk('div', 'ag-cs-home-local-note', t[14])];
   };

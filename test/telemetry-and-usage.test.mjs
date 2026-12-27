@@ -2790,9 +2790,11 @@ test('Quota surfaces contain no retired predictions or hatched fills', () => {
 
 function interpolatedQuota() {
   return { officialRemaining: .8, effectiveRemaining: .63, expectedRemaining: .70, isInterpolated: true, paceDelta: -.07,
-    severity: 1, paceStatus: 'fast', currentEstimatedCapacityEq: 15800000, currentEstimatedCapacityRaw: 12000000,
-    observedEqTokens: 3000000, localCoverageRatio: .85, confidence: 'medium', baselineCapacityEq: 17900000,
-    history: [{ windowEndMs: Date.now(), capacityEq: 17900000, maxUsedFraction: .84, confidence: 'low' }], capacityDeltaRatio: -.12 };
+    severity: 1, paceStatus: 'fast', currentEstimatedCapacityEq: 15800000, currentEstimatedCapacityRaw: 120000000,
+    observedEqTokens: 3000000, observedRawTokens: 22000000, localCoverageRatio: .85, confidence: 'medium',
+    baselineCapacityEq: 17900000, baselineCapacityRaw: 150000000,
+    history: [{ windowEndMs: Date.now(), capacityEq: 17900000, capacityRaw: 150000000, maxUsedFraction: .84, confidence: 'low' }],
+    capacityDeltaRatio: -.2 };
 }
 
 test('Home skips empty quota groups without losing later windows or building empty cards', () => {
@@ -2823,14 +2825,17 @@ test('Home and Classic preserve official quota while showing estimated use, hist
   const [grid] = home.render({ mk, ap, lang: 'en', u: usageCore, groups: [group], intel });
   assert.match(grid.textContent, /80% ≈63%/);
   assert.match(grid.textContent, /Your schedule: 70% · clock: 64%/);
-  assert.match(grid.textContent, /≈15.8M eq●●○−12%/);
+  assert.match(grid.textContent, /≈120M●●○−20%.*Median of last 1: ≈150M/);
+  assert.equal(grid.querySelector('.ag-cs-quota-cap').getAttribute('title'), 'Weighted ≈15.8M · logged ≈22M · this device 85%');
   assert.match(grid.querySelector('.ag-cs-qbar-solid').style.cssText, /width:63%/);
   const outline = grid.querySelector('.ag-cs-quota-est');
   assert.match(outline.style.cssText, /right:20%;width:80%/);
   assert.equal(outline.nextSibling, grid.querySelector('.ag-cs-qbar-solid'));
   const hist = grid.querySelector('.ag-cs-quota-hist');
   assert.deepEqual(hist.children.map(c => c.getAttribute('tabindex')), ['-1', '0']);
-  assert.match(hist.children[0].getAttribute('aria-label'), /84% used/);
+  assert.match(hist.children[0].getAttribute('aria-label'), /≈150M · 84% used/);
+  assert.equal(hist.children[1].getAttribute('aria-label'), '≈120M · ●●○');
+  assert.equal(hist.children[1].style.cssText, '--qp-h:80%');
   let focused = false;
   hist.children[0].focus = () => { focused = true; };
   hist.onkeydown({ key: 'ArrowLeft', target: hist.children[1] });
@@ -2841,9 +2846,9 @@ test('Home and Classic preserve official quota while showing estimated use, hist
   assert.match(cold.textContent, /Estimating capacity/);
   assert.equal(cold.querySelector('.ag-cs-qbar-mark'), null);
   assert.equal(cold.querySelector('.ag-cs-quota-est'), null);
-  const first = renderHome({ pools: { claude: { windows: { weekly: { ...weekly, history: [], baselineCapacityEq: null } } } } });
+  const first = renderHome({ pools: { claude: { windows: { weekly: { ...weekly, history: [], baselineCapacityEq: null, baselineCapacityRaw: null } } } } });
   assert.equal(first.querySelector('.ag-cs-quota-hist'), null);
-  assert.match(first.textContent, /Raw tokens ≈12M · logged ≈3M · this device 85%/);
+  assert.match(first.textContent, /Weighted ≈15\.8M · logged ≈22M · this device 85%/);
   const refs = { qrows: makeNode('div'), qpace: makeNode('span') };
   const draw = () => view.renderQuotaRows(refs, group, intel, 'en', doc);
   draw();
@@ -2853,17 +2858,17 @@ test('Home and Classic preserve official quota while showing estimated use, hist
   assert.equal(row.querySelector('.qe').style.right, '20%');
   assert.equal(row.querySelector('.qe').style.width, '80%');
   assert.match(row.querySelector('.qt').style.left, /^clamp\(4px, 70%/);
-  assert.match(row.getAttribute('aria-label'), /17.9M.*Raw tokens.*Confidence: medium/);
+  assert.match(row.getAttribute('aria-label'), /Full window ≈120M · Median of last 1: ≈150M .*Weighted ≈15\.8M · logged ≈22M.*Confidence: medium/);
   const foot = refs.qrows.querySelector('.qfoot');
-  assert.match(foot.textContent, /Full window.*15.8M/);
+  assert.equal(foot.textContent, 'Full window  Wk ≈120M');
   const capacity = foot.textContent;
   row.dispatchEvent({ type: 'mouseenter' });
   t.mock.timers.tick(120);
   const tip = doc.getElementById('ag-prism-quota-tip').shadowRoot.querySelector('.tip');
   assert.equal(tip.hidden, false);
   assert.match(tip.textContent, /Estimated left≈63%.*Not yet reported≈17%.*Pace70%.*by clock alone, 64%/);
-  assert.match(tip.textContent, /Full window≈15.8M eq. tokens.*−12%.*Medium · 85% from this device/);
-  assert.doesNotMatch(tip.textContent, /Raw tokens/);
+  assert.match(tip.textContent, /Full window≈120M tokens.*−20%.*Medium · 85% from this device/);
+  assert.doesNotMatch(tip.textContent, /Weighted/);
   weekly.expectedRemaining = .72;
   draw();
   assert.equal(refs.qrows.querySelector('.qrow'), row);
@@ -2884,6 +2889,31 @@ test('Home and Classic preserve official quota while showing estimated use, hist
   t.mock.timers.tick(80);
   t.mock.timers.tick(100);
   assert.ok(tip.hidden);
+  weekly.history.push({ ...weekly.history[0], capacityRaw: 0 });
+  weekly.localCoverageRatio = null;
+  draw();
+  assert.equal(foot.textContent, 'Full window  Wk ≈15.8M');
+  assert.match(row.getAttribute('aria-label'), /Median of last 2: ≈17\.9M \(−12%\).*this device —/);
+  const mixed = renderHome(intel);
+  assert.match(mixed.textContent, /≈15\.8M●●○−12%.*Median of last 2: ≈17\.9M/);
+  assert.match(mixed.querySelector('.ag-cs-quota-cap').getAttribute('title'), /logged ≈22M · this device —/);
+  const bars = mixed.querySelector('.ag-cs-quota-hist').children;
+  for (const bar of bars.slice(0, 2)) {
+    assert.match(bar.getAttribute('aria-label'), /≈17\.9M · 84% used/);
+    assert.equal(bar.style.cssText, '--qp-h:100%');
+  }
+  weekly.history.pop();
+  delete weekly.currentEstimatedCapacityRaw;
+  delete weekly.baselineCapacityRaw;
+  delete weekly.observedRawTokens;
+  delete weekly.history[0].capacityRaw;
+  weekly.capacityDeltaRatio = -.12;
+  draw();
+  assert.equal(foot.textContent, 'Full window  Wk ≈15.8M');
+  assert.match(row.getAttribute('aria-label'), /Median of last 1: ≈17\.9M .*logged ≈3M/);
+  const fallback = renderHome(intel);
+  assert.match(fallback.textContent, /≈15\.8M●●○−12%.*Median of last 1: ≈17\.9M/);
+  assert.match(fallback.querySelector('.ag-cs-quota-hist').children[0].getAttribute('aria-label'), /≈17\.9M · 84% used/);
   view.renderQuotaRows(refs, group, null, 'en', doc);
   assert.equal(foot.textContent, 'Estimating capacity');
   assert.ok(row.querySelector('.qe').hidden && row.querySelector('.qt').hidden);
@@ -3143,7 +3173,8 @@ test('Native quota sync ignores injected text, trusts host percent, and performs
   assert.equal(line.getAttribute('data-qp'), 'line');
   assert.equal(line.getAttribute('data-ag-prism-quota-badge'), '1');
   assert.match(header.children.at(-1).textContent, /5h 偏快 −7%/);
-  assert.match(line.textContent, /应余 70%.*15.8M/);
+  assert.equal(line.textContent, '应余 70% · ≈120M');
+  assert.match(line.getAttribute('aria-label'), /窗口容量 ≈120M · 近 1 个窗口中位 ≈150M .*等效 ≈15\.8M · 已记录 ≈22M · 本机占比 85%/);
   const idleLine = idle.querySelector('[data-qp="line"]');
   assert.ok(idleLine);
   assert.equal(idleLine.querySelector('.qs').style.width, '100%');
@@ -3165,11 +3196,11 @@ test('Native quota sync ignores injected text, trusts host percent, and performs
   assert.equal(row.children.at(-1), line);
   official.textContent = '5h limit 79% left Resets in 3h';
   sync();
-  assert.match(row.textContent, /15.8M/);
+  assert.match(row.textContent, /≈120M/);
   official.textContent = '5h limit 78% left Resets in 3h';
   sync();
   assert.match(row.textContent, /应余 60%/);
-  assert.doesNotMatch(row.textContent, /15.8M/);
+  assert.doesNotMatch(row.textContent, /≈120M/);
   idle.children[0].textContent = 'Weekly limit 97% left';
   sync();
   assert.equal(idleLine.querySelector('.qs').style.width, '97%');
@@ -4413,7 +4444,7 @@ test('M7 Native recognizes 3p and opaque Claude/GPT pools after groups clear', (
   for (const [id, meta] of [['3p', {}], ['custom-3p-v2', {}], ['opaque', { groupName: 'Claude and GPT models' }], ['pool', { poolKind: '3p' }]]) {
     const pools = { [id]: { ...meta, windows: { '5h': interpolatedQuota() } } };
     syncNativeQuotaAlerts(body, 'en', doc, { groups: [], quotaIntelligence: { pools } });
-    assert.match(row.textContent, /15.8M/, id);
+    assert.match(row.textContent, /≈120M/, id);
   }
   row.children[0].textContent = '5h limit 0% left Resets in 3h';
   const expired = { expired: true, officialRemaining: 1, severity: 0, paceStatus: 'idle' };

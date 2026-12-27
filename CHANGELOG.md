@@ -5,6 +5,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.5] - 2026-12-27
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.5`** 将外部用量接入配额容量自校准引擎，把三处配额界面的主显容量统一改为直观的原始总 Token，并为容量与匀速估算补齐深度加权历史基线、新窗口平滑收缩与成本模型择优等自学习机制，同时修复重启后未打开 Home Studio 时本机作用域延迟验证的问题。
+
+### 外部用量接入与实时采集修复
+- **外部用量并入配额引擎**：`src/daemon/telemetry-external.mjs` 与 `src/daemon/quota-intelligence.mjs` 在已验证的本机作用域下接入 `~/.gemini/config/obsidian-prism-external-usage/`（如 `bakacode.json`、`antigravity-cli.json`），历史部分按分小时调用与当前已逝时间精确折算窗口重叠并排除桌面端重复会话，运行期间新增的外部用量直接按精确到达时刻落入当前 `5h` / `weekly` 窗口并同步补入 48 槽作息分布；外部回调或删除记录时仅退回外部增量，不误删桌面端新记录。
+- **冷启动自动验证本机作用域与实时采集**：`src/daemon/telemetry-cache.mjs` 在本机 `store` 首次建立时即挂载轻量 `onTrajectory` 捕获桌面实时会话，不必等待打开 Home Studio；`src/daemon/telemetry-scope.mjs` 在 `GetAllCascadeTrajectories` 确认本机作用域后自动置位 `_usageScopeVerified`，重启守护进程后直接生效。
+
+### 容量自学习与三端统一总 Token 显示
+- **原始总 Token 主显**：`vendor/pulse-dashboard/quota-pace-view.js` 与 `src/frontend/home-studio-quotas.js` 统一以原始总 Token 作为三处界面的主显示容量（与首页 Usage 口径一致，不再附带 `eq` 后缀），加权等效值保留在悬停与明细中对照；混合旧历史缺少原始容量时自动保持前后比较口径统一；缺乏可测降幅或历史参照时本机占比如实显示 `—`。
+- **抗延迟分段与自学习收敛**：对 Antigravity 连续浮点余量放宽低可信度冷启动门槛至已用 `0.5%`，并将细粒度分段校准收紧至 `>= 2%`、累计洁净扣减未达 `5%` 前一律以整窗累计推算，避免服务端延迟批量入账制造假分段；历史保留上限扩至 `5h` 16 期 / `weekly` 12 期并按使用深度、本机占比与可信度加权定锚；已有可靠历史基线后，新窗口前期按已用深度向基线平滑收缩，推进至 `15%+` 后切换为纯当窗观测；累计多段后自动比较原始总 Token 与加权等效 Token 的离散度（CV），择优驱动内部插值与高可信度判定。
+
 ## [1.3.0-oyatsu.4] - 2026-12-27
 
 > **Oyatsu 精选维护版 `v1.3.0-oyatsu.4`** 统一了原生弹层、液柱卡片和 Home Studio 的配额进度。现在可以对照官方余量和匀速刻度，判断用量是否偏快，也能查看整个配额窗口的估算容量和历史变化。

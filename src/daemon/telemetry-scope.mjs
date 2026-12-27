@@ -585,6 +585,13 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
             lastErr = new Error('renderer_scope_mismatch');
             continue;
           }
+        } else if (scopeHint === 'local' || Object.values(normalized?.trajectorySummaries || {}).some((s) =>
+          Array.isArray(s?.workspaces) && s.workspaces.some((w) => {
+            const u = String(w?.workspaceFolderAbsoluteUri || w || '');
+            return /^file:\/\//i.test(u) || /^[a-z]:[\\/]/i.test(u);
+          })
+        )) {
+          entry._usageScopeVerified = true;
         }
         if (scopeHint) {
           Object.defineProperty(normalized, '_scopeHint', {

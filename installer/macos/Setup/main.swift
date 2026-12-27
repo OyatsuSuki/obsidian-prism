@@ -940,7 +940,7 @@ enum InstallerCore {
     }
 
     static func generateLauncherInfoPlist(version: String) -> String {
-        let safeShort = xmlEscape(version.isEmpty ? "1.3.0-oyatsu.4" : version)
+        let safeShort = xmlEscape(version.isEmpty ? "1.3.0-oyatsu.5" : version)
         let numericParts = version.split(separator: "-").first.map(String.init) ?? "1.3.0"
         let safeBundleVer = xmlEscape(numericParts.isEmpty ? "1.3.0" : numericParts)
         return """

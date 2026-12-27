@@ -13,7 +13,8 @@ import {
 export { computeRowEquivalentTokens };
 const HOUR = 3600000;
 const SPANS = { '5h': 5 * HOUR, weekly: 168 * HOUR };
-const HISTORY = { '5h': 12, weekly: 8 };
+const HISTORY = { '5h': 16, weekly: 12 };
+const MAX_SEGMENTS = 16;
 const MAX_ACCOUNTS = 12, MAX_POOLS = 16, MAX_IDS = 4096, MAX_PENDING = 2048, MAX_BYTES = 4 * 1024 * 1024;
 const clamp = x => Math.min(1, Math.max(0, x));
 const round = x => +x.toFixed(8);
@@ -21,48 +22,70 @@ const hash = id => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id);
 const reliable = c => c === 'medium' || c === 'high';
 const sum = (rows, fn) => rows.reduce((s, row) => s + fn(row), 0);
 
-function median(rows, field) {
-  if (!rows.length) return null;
-  const values = rows.map(r => r[field]).sort((a, b) => a - b);
-  const i = Math.floor(values.length / 2);
-  return values.length % 2 ? values[i] : (values[i - 1] + values[i]) / 2;
-}
+const historyWeight = r => Math.max(.05, r.maxUsedFraction) * Math.max(.25, r.localCoverageRatio ?? .5) *
+  (r.confidence === 'high' ? 1.5 : r.confidence === 'medium' ? 1 : .4);
 
-function weightedMedian(rows, field, weight) {
-  let remaining = weight / 2;
+function weightedMedian(rows, field, weight = r => r.deltaUsed) {
+  let remaining = sum(rows, weight) / 2;
   for (const row of [...rows].sort((a, b) => a[field] - b[field])) {
-    remaining -= row.deltaUsed;
+    remaining -= weight(row);
     if (remaining <= 1e-9) return row[field];
   }
+  return null;
 }
+
+function variation(segments, field) {
+  const avg = sum(segments, s => s[field]) / segments.length;
+  return Math.sqrt(sum(segments, s => (s[field] - avg) ** 2) / segments.length) / avg;
+}
+
+const offGrid = r => Math.abs(r * 20 - Math.round(r * 20)) > 1e-4;
+const isFineGrained = w => (w.stepGranularity != null && w.stepGranularity < .02) || offGrid(w.officialRemaining);
 
 function estimate(w) {
   const { segments, history, observedEqTokens, observedRawTokens } = w;
   const good = history.filter(r => reliable(r.confidence));
   const samples = good.length ? good : history;
-  const baselineCapacityEq = median(samples, 'capacityEq');
-  const baselineCapacityRaw = median(samples, 'capacityRaw');
+  const baselineCapacityEq = weightedMedian(samples, 'capacityEq', historyWeight);
+  // A zero raw count in a legacy window means only the weighted estimate is available.
+  const baselineCapacityRaw = history.every(r => r.capacityRaw > 0) ? weightedMedian(samples, 'capacityRaw', historyWeight) : null;
   const clean = round(sum(segments, s => s.deltaUsed));
   const used = round(1 - w.officialRemaining);
-  let localCoverageRatio = w.totalDrop ? clamp(w.cleanDrop / w.totalDrop) : 0;
+  let localCoverageRatio = w.totalDrop ? clamp(w.cleanDrop / w.totalDrop) : null;
   let currentEstimatedCapacityEq = null, currentEstimatedCapacityRaw = null, confidence = 'none';
+  const fine = isFineGrained(w);
+  const cvEq = segments.length >= 2 ? variation(segments, 'capacityEq') : 0;
+  const cvRaw = segments.length >= 2 && segments.every(s => s.capacityRaw > 0)
+    ? variation(segments, 'capacityRaw') : null;
+  const bestModel = cvRaw != null && cvRaw < cvEq ? 'raw' : 'eq';
+  const cv = Math.min(cvEq, cvRaw ?? cvEq);
+  // Delayed server updates can skew short segments more than the whole-window ratio.
   if (clean >= .05) {
-    currentEstimatedCapacityEq = weightedMedian(segments, 'capacityEq', clean);
-    currentEstimatedCapacityRaw = weightedMedian(segments, 'capacityRaw', clean);
-    const avg = sum(segments, s => s.capacityEq) / segments.length;
-    const cv = Math.sqrt(sum(segments, s => (s.capacityEq - avg) ** 2) / segments.length) / avg;
+    currentEstimatedCapacityEq = weightedMedian(segments, 'capacityEq');
+    currentEstimatedCapacityRaw = weightedMedian(segments, 'capacityRaw');
     if ((clean >= .15 || segments.length >= 2) && localCoverageRatio >= .75 && cv <= .35) confidence = 'high';
     else confidence = localCoverageRatio >= .45 ? 'medium' : 'low';
-  } else if (!segments.length && used >= .05 && observedEqTokens > 0 && !w.anomalyFiltered) {
+  } else if (used >= (fine ? .005 : .05) && (observedRawTokens > 0 || observedEqTokens > 0) && !w.anomalyFiltered) {
     currentEstimatedCapacityEq = observedEqTokens / used;
     currentEstimatedCapacityRaw = observedRawTokens / used;
-    if (baselineCapacityEq) localCoverageRatio = clamp(currentEstimatedCapacityEq / baselineCapacityEq);
     confidence = 'low';
   }
-  const capacityDeltaRatio = currentEstimatedCapacityEq && baselineCapacityEq
-    ? (currentEstimatedCapacityEq - baselineCapacityEq) / baselineCapacityEq : null;
+  const useRaw = currentEstimatedCapacityRaw && baselineCapacityRaw;
+  const empirical = useRaw ? currentEstimatedCapacityRaw : currentEstimatedCapacityEq;
+  const baseline = useRaw ? baselineCapacityRaw : baselineCapacityEq;
+  // Keep coverage independent of the prior, even when a delayed flush makes the estimate noisy.
+  if (clean < .05 && empirical && baseline) localCoverageRatio = clamp(empirical / baseline);
+  if (good.length && clean < .15) {
+    const evidence = clean >= .05 ? clean : used;
+    const alpha = evidence / (evidence + .08);
+    const shrink = (value, prior) => value > 0 && prior > 0 ? alpha * value + (1 - alpha) * prior : value;
+    currentEstimatedCapacityRaw = shrink(currentEstimatedCapacityRaw, baselineCapacityRaw);
+    currentEstimatedCapacityEq = shrink(currentEstimatedCapacityEq, baselineCapacityEq);
+  }
+  const current = useRaw ? currentEstimatedCapacityRaw : currentEstimatedCapacityEq;
+  const capacityDeltaRatio = current && baseline ? (current - baseline) / baseline : null;
   return { currentEstimatedCapacityEq, currentEstimatedCapacityRaw, baselineCapacityEq, baselineCapacityRaw,
-    capacityDeltaRatio, confidence, localCoverageRatio };
+    capacityDeltaRatio, confidence, localCoverageRatio, bestModel };
 }
 
 function archive(w) {
@@ -76,42 +99,55 @@ function archive(w) {
   return history.slice(-HISTORY[w.window]);
 }
 
-function anchor(w, now) {
+function settleInterpolation(w, now) {
   w.interpolationAt = now;
   w.interpolationObservedEq = w.observedEqTokens;
+  w.interpolationObservedRaw = w.observedRawTokens;
+  w.interpolationExternalEq = w.extObservedEq;
+  w.interpolationExternalRaw = w.extObservedRaw;
+}
+
+function anchor(w, now) {
+  settleInterpolation(w, now);
   w.anchorAt = now;
   w.anchorRemaining = w.officialRemaining;
   w.anchorObservedEq = w.observedEqTokens;
   w.anchorObservedRaw = w.observedRawTokens;
+  w.anchorExternalEq = w.extObservedEq;
+  w.anchorExternalRaw = w.extObservedRaw;
 }
 
 function observe(w, remaining, now) {
   const deltaUsed = round(w.anchorRemaining - remaining);
-  if (deltaUsed >= .01) {
+  const minStep = isFineGrained(w) || offGrid(remaining) ? .02 : .01;
+  if (deltaUsed >= minStep) {
     const deltaEq = w.observedEqTokens - w.anchorObservedEq;
     const deltaRaw = w.observedRawTokens - w.anchorObservedRaw;
     const est = estimate(w);
     const reference = (reliable(est.confidence) ? est.currentEstimatedCapacityEq : null) ?? est.baselineCapacityEq;
     w.stepGranularity = Math.min(w.stepGranularity ?? 1, deltaUsed);
     w.totalDrop = round(w.totalDrop + deltaUsed);
-    if ((deltaUsed >= .02 && deltaEq <= 0) || (reference && deltaEq / deltaUsed < .25 * reference)) {
+    // A sudden rise in cache hits can make a normal raw segment look like
+    // missing usage before we have enough segments to compare both models.
+    const rawRef = reliable(est.confidence) && est.currentEstimatedCapacityRaw;
+    const rawSupported = rawRef > 0 && deltaRaw / deltaUsed >= .25 * rawRef;
+    if ((deltaUsed >= .02 && deltaEq <= 0) || (reference && deltaEq / deltaUsed < .25 * reference && !rawSupported)) {
       w.anomalyFiltered = true;
     } else if (deltaEq > 0) {
       w.cleanDrop = round(w.cleanDrop + deltaUsed);
       w.segments.push({ deltaUsed, capacityEq: deltaEq / deltaUsed, capacityRaw: deltaRaw / deltaUsed });
-      if (w.segments.length > 16) w.segments.shift();
+      if (w.segments.length > MAX_SEGMENTS) w.segments.shift();
     }
   }
   const increased = remaining > w.officialRemaining;
   // Even a fractional step settles the interpolated usage, but keep measuring
-  // the calibration segment until the cumulative official drop reaches 1%.
-  if (remaining < w.officialRemaining && deltaUsed < .01) {
-    w.interpolationAt = now;
-    w.interpolationObservedEq = w.observedEqTokens;
+  // the calibration segment until the cumulative drop reaches a full step.
+  if (remaining < w.officialRemaining && deltaUsed < minStep) {
+    settleInterpolation(w, now);
   }
   w.officialRemaining = remaining;
   w.maxUsedFraction = Math.max(w.maxUsedFraction, round(1 - remaining));
-  if (deltaUsed >= .01 || increased) anchor(w, now);
+  if (deltaUsed >= minStep || increased) anchor(w, now);
 }
 
 function newWindow(window, resetAtMs, remaining, previous, now) {
@@ -121,6 +157,7 @@ function newWindow(window, resetAtMs, remaining, previous, now) {
     totalDrop: 0, cleanDrop: 0, stepGranularity: null, anomalyFiltered: false,
     history: previous ? archive(previous) : [], segments: [],
     baseObservedEq: 0, baseObservedRaw: 0, baseObservedRequests: 0,
+    extObservedEq: 0, extObservedRaw: 0, extObservedRequests: 0, extHydrated: false,
     hydratedRevision: -1, liveRows: new Map(),
   };
   anchor(w, now);
@@ -156,9 +193,12 @@ function scheduleRemaining(hist, maturity, end, now) {
 function snapshotWindow(w, now, hist, profile, schedules, expired) {
   const { window, resetAtMs, officialRemaining, stepGranularity } = w;
   const est = estimate(w);
-  const ref = (reliable(est.confidence) ? est.currentEstimatedCapacityEq : null)
-    ?? est.baselineCapacityEq ?? est.currentEstimatedCapacityEq;
-  const unaccounted = Math.max(0, w.observedEqTokens - w.interpolationObservedEq);
+  const reference = (current, baseline) => (reliable(est.confidence) ? current : null) ?? baseline ?? current;
+  const refRaw = reference(est.currentEstimatedCapacityRaw, est.baselineCapacityRaw);
+  const useRaw = est.bestModel === 'raw' && refRaw > 0;
+  const ref = useRaw ? refRaw : reference(est.currentEstimatedCapacityEq, est.baselineCapacityEq);
+  const unaccounted = Math.max(0, useRaw ? w.observedRawTokens - w.interpolationObservedRaw
+    : w.observedEqTokens - w.interpolationObservedEq);
   const drop = ref > 0 ? Math.min(unaccounted / ref, .25, (stepGranularity || 1) * 1.15) : 0;
   const effectiveRemaining = Math.max(0, officialRemaining - drop);
   const interpolatedDelta = +(effectiveRemaining - officialRemaining).toFixed(4);
@@ -228,7 +268,10 @@ function addToWindow(w, row, base) {
   w.observedEqTokens += eq;
   w.observedRawTokens += raw;
   w.observedRequests += next.requests - (old?.requests || 0);
-  if (row.at < w.interpolationAt) w.interpolationObservedEq += eq;
+  if (row.at < w.interpolationAt) {
+    w.interpolationObservedEq += eq;
+    w.interpolationObservedRaw += raw;
+  }
   if (row.at < w.anchorAt) {
     w.anchorObservedEq += eq;
     w.anchorObservedRaw += raw;
@@ -244,7 +287,8 @@ function hydrateWindow(w, counts, revision, ids) {
   w.baseObservedEq = counts.observedEqTokens;
   w.baseObservedRaw = counts.observedTokens;
   w.baseObservedRequests = counts.requests;
-  let eq = w.baseObservedEq, raw = w.baseObservedRaw, requests = w.baseObservedRequests;
+  let eq = w.baseObservedEq + w.extObservedEq, raw = w.baseObservedRaw + w.extObservedRaw;
+  let requests = w.baseObservedRequests + w.extObservedRequests;
   for (const [id, row] of w.liveRows) {
     if (row.revision <= revision) {
       w.liveRows.delete(id);
@@ -256,16 +300,54 @@ function hydrateWindow(w, counts, revision, ids) {
     raw += next.raw;
     requests += next.requests;
   }
-  // A scan can also correct totals downward. Keep only the uncharged part
-  // that still fits inside the revised total.
-  const adjust = (at, total, old) => Math.min(total, Math.max(0, at + (total - old)));
-  w.interpolationObservedEq = adjust(w.interpolationObservedEq, eq, w.observedEqTokens);
-  w.anchorObservedEq = adjust(w.anchorObservedEq, eq, w.observedEqTokens);
-  w.anchorObservedRaw = adjust(w.anchorObservedRaw, raw, w.observedRawTokens);
+  replaceTotals(w, eq, raw, requests);
+  return true;
+}
+
+function replaceTotals(w, eq, raw, requests, external = null) {
+  // A correction can only retire outstanding usage from its own source.
+  // Fractional quota updates settle interpolation before the calibration segment.
+  function adjust(kind, total, old, ext) {
+    for (const prefix of ['interpolation', 'anchor']) {
+      const observed = prefix + 'Observed' + kind, settled = prefix + 'External' + kind;
+      if (external) {
+        const next = w.extHydrated ? Math.min(w[settled], ext) : ext;
+        w[observed] = Math.min(total, w[observed] - w[settled] + next);
+        w[settled] = next;
+      } else {
+        w[observed] = Math.max(w[settled], Math.min(total, w[observed] + (total - old)));
+      }
+    }
+  }
+  adjust('Eq', eq, w.observedEqTokens, external?.eq);
+  adjust('Raw', raw, w.observedRawTokens, external?.raw);
   w.observedEqTokens = eq;
   w.observedRawTokens = raw;
   w.observedRequests = requests;
+}
+
+function hydrateExternalWindow(w, counts) {
+  if (counts && (!Number.isSafeInteger(counts.resetMinute) || Math.abs(counts.resetMinute - w.resetMinute) > 2)) return false;
+  const { observedEqTokens: eq, observedTokens: raw, requests } = counts || { observedEqTokens: 0, observedTokens: 0, requests: 0 };
+  if (!amount(eq) || !amount(raw) || !Number.isSafeInteger(requests) || requests < 0) return false;
+  const deltaEq = eq - w.extObservedEq, deltaRaw = raw - w.extObservedRaw, deltaReq = requests - w.extObservedRequests;
+  if (w.extHydrated && !deltaEq && !deltaRaw && !deltaReq) return false;
+  replaceTotals(w, Math.max(eq, w.observedEqTokens + deltaEq), Math.max(raw, w.observedRawTokens + deltaRaw),
+    Math.max(requests, w.observedRequests + deltaReq), { eq, raw });
+  w.extObservedEq = eq;
+  w.extObservedRaw = raw;
+  w.extObservedRequests = requests;
+  w.extHydrated = true;
   return true;
+}
+
+function combinedHistogram(desktop, external) {
+  if (!external) return desktop;
+  const asOf = Math.max(desktop.asOf, external.asOf);
+  const a = decay(asOf - desktop.asOf), b = decay(asOf - external.asOf);
+  const bins = key => desktop[key].map((n, i) => n * a + external[key][i] * b);
+  return { asOf, weekday: bins('weekday'), weekend: bins('weekend'),
+    activeDays: [...new Set([...desktop.activeDays, ...external.activeDays])] };
 }
 
 function advanceHistogram(hist, now) {
@@ -286,7 +368,8 @@ function remember(set, id) {
 
 function accountState(now) {
   return { groups: [], windows: Object.create(null), histogram: createActivityHistogram(now),
-    seen: new Set(), pending: [], hydratedAt: 0, hydratedRevision: -1, live: new Map(), baseline: new Map() };
+    extHistogram: null, extSig: '', seen: new Set(), pending: [], hydratedAt: 0, hydratedRevision: -1,
+    live: new Map(), baseline: new Map() };
 }
 
 export class QuotaIntelligenceStore {
@@ -348,7 +431,7 @@ export class QuotaIntelligenceStore {
     this.changed();
   }
 
-  ingestUsageRows(key, rows, now = this.now(), revision = Infinity) {
+  ingestUsageRows(key, rows, now = this.now(), revision = Infinity, { provisional = revision === Infinity } = {}) {
     if (!key || !rows?.length) return;
     const state = this.account(key, now);
     if (revision <= state.hydratedRevision) return;
@@ -364,7 +447,7 @@ export class QuotaIntelligenceStore {
       // Unknown pre-commit rows in a truncated index may be replays. The
       // ordered writer reports actual changes with their commit revision.
       if (!old && !base && (state.seen.has(r.id) ||
-          (revision === Infinity && state.requestOverflow && r.at <= state.hydratedAt))) continue;
+          (provisional && state.requestOverflow && r.at <= state.hydratedAt))) continue;
       const tokens = computeRowEquivalentTokens(r);
       if (!(tokens.eqTokens > 0) || !Number.isFinite(tokens.eqTokens) || !Number.isFinite(tokens.rawTokens)) continue;
       const prevEq = old?.eqTokens ?? base?.eq ?? 0, prevRaw = old?.rawTokens ?? base?.raw ?? 0;
@@ -423,9 +506,34 @@ export class QuotaIntelligenceStore {
     }
   }
 
+  hasExternalHydration(key, sig) {
+    const state = this.accounts.get(key);
+    return !!state?.extHistogram && (sig === undefined || state.extSig === sig) &&
+      state.groups.every(g => Object.keys(g.windows).every(name => {
+        const w = state.windows[g.id][name];
+        return w.extHydrated || g.windows[name].expired || w.resetAtMs <= state.extHistogram.asOf;
+      }));
+  }
+
+  hydrateExternalUsage(key, external, now = this.now()) {
+    const state = this.accounts.get(key);
+    if (!state || !external || typeof key !== 'string') return;
+    state.extSig = external.sig || '';
+    state.extHistogram = external.activityHistogram || createActivityHistogram(now);
+    for (const group of state.groups) {
+      for (const name of Object.keys(group.windows)) {
+        const w = state.windows[group.id][name];
+        // Retain expired totals until observeQuotaGroups archives the old window.
+        if (group.windows[name].expired || w.resetAtMs <= now) continue;
+        if (hydrateExternalWindow(w, external.quotaWindows?.[group.id + ':' + name])) this.changed();
+      }
+    }
+  }
+
   buildSnapshot(key, groups, now = this.now()) {
     const state = this.accounts.get(key);
-    const profile = scheduleProfile(state?.histogram, now);
+    const hist = combinedHistogram(state?.histogram, state?.extHistogram);
+    const profile = scheduleProfile(hist, now);
     const pools = Object.create(null), schedules = new Map();
     const selected = groups?.length ? new Set(groups.map(g => g?.id)) : null;
     for (const group of state?.groups || []) {
@@ -434,7 +542,7 @@ export class QuotaIntelligenceStore {
       let lead = null;
       for (const name of Object.keys(group.windows)) {
         const w = state.windows[group.id][name];
-        const out = snapshotWindow(w, now, state.histogram, profile, schedules, group.windows[name].expired);
+        const out = snapshotWindow(w, now, hist, profile, schedules, group.windows[name].expired);
         windows[name] = out;
         if (!lead || out.severity * 9 - out.paceDelta > lead.severity * 9 - lead.paceDelta) lead = out;
       }
@@ -559,15 +667,33 @@ function restoreWindow(name, saved) {
   w.observedEqTokens = saved.observedEqTokens;
   w.observedRawTokens = saved.observedRawTokens;
   w.observedRequests = saved.observedRequests;
-  w.baseObservedEq = w.observedEqTokens;
-  w.baseObservedRaw = w.observedRawTokens;
-  w.baseObservedRequests = w.observedRequests;
+  const { extObservedEq = 0, extObservedRaw = 0, extObservedRequests = 0, extHydrated = false } = saved;
+  if (!amount(extObservedEq) || !amount(extObservedRaw) || !Number.isSafeInteger(extObservedRequests) ||
+      extObservedRequests < 0 || typeof extHydrated !== 'boolean' || extObservedEq > w.observedEqTokens ||
+      extObservedRaw > w.observedRawTokens || extObservedRequests > w.observedRequests ||
+      (!extHydrated && (extObservedEq || extObservedRaw || extObservedRequests))) return;
+  Object.assign(w, { extObservedEq, extObservedRaw, extObservedRequests, extHydrated });
+  w.baseObservedEq = w.observedEqTokens - extObservedEq;
+  w.baseObservedRaw = w.observedRawTokens - extObservedRaw;
+  w.baseObservedRequests = w.observedRequests - extObservedRequests;
   w.anchorRemaining = clamp(saved.anchorRemaining);
   w.anchorObservedEq = bounded(saved.anchorObservedEq, w.observedEqTokens);
   w.anchorObservedRaw = bounded(saved.anchorObservedRaw, w.observedRawTokens);
   if (validTime(saved.interpolationAt)) w.interpolationAt = saved.interpolationAt;
   w.interpolationObservedEq = Number.isFinite(saved.interpolationObservedEq)
     ? bounded(saved.interpolationObservedEq, w.observedEqTokens) : w.anchorObservedEq;
+  w.interpolationObservedRaw = Number.isFinite(saved.interpolationObservedRaw)
+    ? bounded(saved.interpolationObservedRaw, w.observedRawTokens) : w.observedRawTokens;
+  // Older snapshots have only the combined anchor. Attribute as much as
+  // possible to settled external history without exceeding either total.
+  for (const prefix of ['interpolation', 'anchor']) {
+    for (const kind of ['Eq', 'Raw']) {
+      const field = prefix + 'External' + kind, settled = w[prefix + 'Observed' + kind];
+      const max = Math.min(settled, w['extObserved' + kind]);
+      const min = Math.max(0, settled - w['baseObserved' + kind]);
+      w[field] = amount(saved[field]) ? Math.min(max, Math.max(min, saved[field])) : max;
+    }
+  }
   w.maxUsedFraction = Math.max(w.maxUsedFraction, clamp(saved.maxUsedFraction));
   w.totalDrop = clamp(saved.totalDrop);
   w.cleanDrop = bounded(saved.cleanDrop, w.totalDrop);
@@ -575,12 +701,12 @@ function restoreWindow(name, saved) {
   if (fraction(saved.stepGranularity) && saved.stepGranularity > 0) w.stepGranularity = saved.stepGranularity;
   for (const r of saved.history.slice(-HISTORY[name])) {
     if (!capacity(r) || !validTime(r.windowEndMs) || !fraction(r.maxUsedFraction) ||
-        !fraction(r.localCoverageRatio) || !['low', 'medium', 'high'].includes(r.confidence)) continue;
+        (r.localCoverageRatio !== null && !fraction(r.localCoverageRatio)) || !['low', 'medium', 'high'].includes(r.confidence)) continue;
     const { windowEndMs, maxUsedFraction, capacityEq, capacityRaw, confidence, localCoverageRatio } = r;
     w.history.push({ windowEndMs, maxUsedFraction, capacityEq, capacityRaw, confidence, localCoverageRatio });
   }
-  for (const r of saved.segments.slice(-16)) {
-    if (!capacity(r) || !fraction(r.deltaUsed) || r.deltaUsed < .01) continue;
+  for (const r of saved.segments.slice(-MAX_SEGMENTS)) {
+    if (!capacity(r) || !fraction(r.deltaUsed) || r.deltaUsed < (isFineGrained(w) ? .02 : .01)) continue;
     w.segments.push({ deltaUsed: r.deltaUsed, capacityEq: r.capacityEq, capacityRaw: r.capacityRaw });
   }
   return w;

@@ -125,6 +125,7 @@ test('initial mid-window rows calibrate at low confidence without double interpo
   qi.hydrateUsage(account, usage);
   assert.equal(win(qi).confidence, 'low');
   assert.equal(win(qi).currentEstimatedCapacityEq, 1000);
+  assert.equal(win(qi).localCoverageRatio, null);
   assert.equal(win(qi).interpolatedDelta, 0);
   qi.ingestUsageRows(account, [row(10, 50)]);
   qi.hydrateUsage(account, usage);
@@ -141,14 +142,14 @@ test('jitter does not roll a window, history is bounded and medium/high samples 
   qi.ingestUsageRows(account, [row(1, 100)]);
   qi.observeQuotaGroups(account, groups(.9, .9, now + 120000), now);
   assert.equal(win(qi).history.length, 0);
-  for (let i = 1; i <= 15; i++) {
+  for (let i = 1; i <= 18; i++) {
     const t = now + i * 7 * day;
     qi.observeQuotaGroups(account, groups(1, 1, t), t);
-    assert.equal(win(qi, t).history.length, Math.min(i, 12));
-    assert.equal(pool(qi, t).windows.weekly.history.length, Math.min(i, 8));
+    assert.equal(win(qi, t).history.length, Math.min(i, 16));
+    assert.equal(pool(qi, t).windows.weekly.history.length, Math.min(i, 12));
     assert.equal(win(qi, t).observedEqTokens, 0);
-    qi.ingestUsageRows(account, [row(i + 1, 200, t)], t);
-    qi.observeQuotaGroups(account, groups(.9, .9, t), t);
+    qi.ingestUsageRows(account, [row(i + 1, 400, t)], t);
+    qi.observeQuotaGroups(account, groups(.8, .8, t), t);
     if (i === 1) {
       assert.equal(win(qi, t).baselineCapacityEq, 1000);
       assert.equal(win(qi, t).capacityDeltaRatio, 1);
@@ -402,7 +403,7 @@ test('an anonymous group stays bound to its collector across native polls, never
   assert.equal(fresh.quotaIntelligence.pools[groupId], undefined);
 });
 
-test('sub-percent drops snap interpolation but accumulate toward a calibration segment', async () => {
+test('half-percent drops settle interpolation while calibration waits for a 2% drop', async () => {
   const qi = await engine();
   qi.observeQuotaGroups(account, groups(1), now);
   qi.ingestUsageRows(account, [row(1, 50)]);
@@ -412,7 +413,7 @@ test('sub-percent drops snap interpolation but accumulate toward a calibration s
     qi.observeQuotaGroups(account, groups(.95 - .005 * i), now);
     assert.equal(win(qi).interpolatedDelta, 0);
   }
-  assert.equal(win(qi).stepGranularity, .01);
+  assert.equal(win(qi).stepGranularity, .02);
   assert.equal(win(qi).confidence, 'high');
   assert.equal(win(qi).currentEstimatedCapacityEq, 1000);
   assert.equal(win(qi).currentEstimatedCapacityRaw, 1000);
@@ -455,4 +456,344 @@ test('quota signature reflects counts, anomaly flags and schedule profile withou
   assert.notEqual(sig({}, { maturity: .3 }), sig({}, { maturity: .4 }));
   assert.notEqual(sig({}, { mode: 'blended' }), sig({}, { mode: 'schedule' }));
   assert.equal(sig({ expectedRemaining: .431 }), sig({ expectedRemaining: .432 }));
+});
+
+test('external hours weight each model by elapsed local time and exclude desktop conversations', async () => {
+  const { summarizeExternalQuotaUsage } = await import('../src/daemon/telemetry-external.mjs');
+  const active = groups(.99);
+  // Starts at 10:30. Half the 10:00 calls and all calls so far at 12:30 are in range.
+  active[0].windows['5h'].resetAt = new Date(now + 3 * hour).toISOString();
+  active.push({ id: '3p', windows: structuredClone(active[0].windows) });
+  active[1].windows['5h'].resetAt = new Date(now + 4.75 * hour).toISOString(); // 12:15
+  const hours = Array(24).fill(0);
+  hours[10] = 2;
+  hours[12] = 2;
+  const counts = { input: 100, cacheRead: 900, cacheWrite: 8, output: 4, calls: 8, total: 1012 };
+  const models = { 'gemini-4-neon': counts, 'claude-opus-5-5-high': counts };
+  const entry = { total: 2024, lastModifiedSec: 12, record: { days: { '2026-05-11': { hours, models } } } };
+  const byId = new Map([[cid, entry], ['other', entry]]);
+  const project = () => summarizeExternalQuotaUsage(byId, active, now, new Set([cid]));
+  const { quotaWindows: windows, activityHistogram: hist, sig } = project();
+  const values = w => [w.observedEqTokens, w.observedTokens, w.requests];
+  assert.deepEqual(values(windows[groupId + ':5h']), [165, 759, 6]);
+  assert.deepEqual(values(windows['3p:5h']), [137.5, 253, 2]);
+  assert.deepEqual(values(windows['3p:weekly']), [550, 1012, 8]);
+  assert.equal(hist.weekday.length + hist.weekend.length, 48);
+  assert.deepEqual(hist.weekday.flatMap((n, i) => n ? [i] : []), [10, 12]);
+  assert.ok(hist.weekday[12] > 384 && hist.weekday[12] <= 385);
+  assert.equal(sig, project().sig);
+  assert.notEqual(sig, summarizeExternalQuotaUsage(byId, active, now).sig);
+  active[0].windows['5h'].resetAt = new Date(now + 2 * hour).toISOString();
+  assert.notEqual(sig, project().sig);
+  const fallback = { record: { days: { '2026-05-11': { model: 'Gemini', input: 1250, calls: 25 } } } };
+  const dayOnly = summarizeExternalQuotaUsage(new Map([[cid, fallback]]), groups(), now);
+  assert.deepEqual(values(dayOnly.quotaWindows[groupId + ':5h']), [250, 250, 5]);
+  assert.equal(dayOnly.activityHistogram.weekday[12], 1250);
+});
+
+test('desktop and external history merge distinct days and bins without overwriting either scan', async () => {
+  const qi = await engine(), combined = await engine();
+  const desktop = keys.createActivityHistogram(now - day), external = keys.createActivityHistogram(now);
+  const expected = keys.createActivityHistogram(now);
+  for (let i = 1; i <= 10; i++) {
+    const at = now - i * day - hour;
+    keys.addActivity(i <= 5 ? desktop : external, at, i * 100);
+    keys.addActivity(expected, at, i * 100);
+  }
+  for (const h of [external, expected]) keys.addActivity(h, now - day, 800);
+  for (const store of [qi, combined]) store.observeQuotaGroups(account, groups(.8), now);
+  combined.hydrateUsage(account, { activityHistogram: expected });
+  qi.hydrateExternalUsage(account, { activityHistogram: external, sig: 'v1' });
+  qi.hydrateUsage(account, { activityHistogram: desktop });
+  qi.hydrateExternalUsage(account, { activityHistogram: external, sig: 'v2' });
+  assert.equal(qi.buildSnapshot(account, [], now).scheduleProfile.activeDays, 10);
+  const remaining = store => pool(store).windows.weekly.scheduleExpectedRemaining;
+  assert.ok(Math.abs(remaining(qi) - remaining(combined)) < 1e-12);
+  assert.equal(qi.accounts.get(account).histogram.activeDays.length, 5);
+});
+
+test('external hydration anchors history once and preserves live deltas across desktop scans and restarts', async t => {
+  const dir = tmp(t);
+  let qi = await engine(dir);
+  qi.observeQuotaGroups(account, groups(.9));
+  const resetMinute = Math.round((now + 2.5 * hour) / 60000);
+  const counts = (n, shift = 0) => ({ [groupId + ':5h']: {
+    observedEqTokens: n, observedTokens: 2 * n, requests: n / 10, resetMinute: resetMinute + shift,
+  } });
+  const sync = (n, shift) => qi.hydrateExternalUsage(account, { quotaWindows: counts(n, shift) });
+  const totals = () => [win(qi).observedEqTokens, win(qi).observedRawTokens, win(qi).observedRequests];
+  sync(100, 2);
+  assert.equal(win(qi).interpolatedDelta, 0);
+  sync(400, 3);
+  assert.deepEqual(totals(), [100, 200, 10]);
+  sync(150);
+  qi.hydrateUsage(account, { revision: 1, quotaWindows: counts(30) });
+  assert.deepEqual(totals(), [180, 360, 18]);
+  assert.equal(win(qi).interpolatedDelta, -.0278);
+  qi.dispose();
+  qi = await engine(dir);
+  sync(150);
+  assert.deepEqual(totals(), [180, 360, 18]);
+  qi.observeQuotaGroups(account, groups(.85));
+  assert.equal(win(qi).currentEstimatedCapacityEq, 1000);
+  assert.equal(win(qi).currentEstimatedCapacityRaw, 2000);
+  sync(50);
+  assert.deepEqual(totals(), [80, 160, 8]);
+  qi.hydrateExternalUsage(account, { quotaWindows: {} });
+  assert.deepEqual(totals(), [30, 60, 3]);
+  assert.equal(win(qi).interpolatedDelta, 0);
+  sync(100);
+  assert.equal(win(qi).interpolatedDelta, -.0575);
+  qi.dispose();
+});
+
+test('continuous estimates start at 0.5% and use the whole window across tiny drops and restarts', async t => {
+  const dir = tmp(t);
+  let qi = await engine(dir);
+  qi.observeQuotaGroups(account, groups(.9880303, .9932081));
+  qi.ingestUsageRows(account, [row(1, 100, now - 1)]);
+  for (const [w, used] of [[win(qi), .0119697], [pool(qi).windows.weekly, .0067919]]) {
+    assert.equal(w.confidence, 'low');
+    assert.equal(w.localCoverageRatio, null);
+    assert.equal(w.currentEstimatedCapacityEq, 100 / used);
+    assert.equal(w.currentEstimatedCapacityRaw, 100 / used);
+  }
+  for (let i = 1; i <= 3; i++) {
+    qi.ingestUsageRows(account, [row(i + 1, 4)]);
+    qi.observeQuotaGroups(account, groups(.9880303 - .002 * i, .9932081));
+    assert.equal(win(qi).stepGranularity, null);
+    assert.equal(win(qi).interpolatedDelta, 0);
+    assert.equal(win(qi).confidence, 'low');
+    if (i === 1) assert.equal(win(qi).currentEstimatedCapacityEq, 104 / .0139697);
+  }
+  qi.dispose();
+  qi = await engine(dir);
+  assert.equal(win(qi).currentEstimatedCapacityEq, 112 / .0179697);
+  const next = now + 5 * hour;
+  qi.observeQuotaGroups(account, groups(1, 1, next), next);
+  assert.deepEqual(win(qi, next).history, []);
+  qi.ingestUsageRows(account, [row(9, 10, next)], next);
+  qi.observeQuotaGroups(account, groups(.996, 1, next), next);
+  assert.equal(win(qi, next).confidence, 'none');
+  qi.observeQuotaGroups(account, groups(.995, 1, next), next);
+  assert.equal(win(qi, next).confidence, 'low');
+  qi.dispose();
+});
+
+test('expired external counts remain available for rollover until the next active window', async () => {
+  const qi = await engine();
+  qi.observeQuotaGroups(account, groups(.9));
+  const end = now + 2.5 * hour;
+  qi.hydrateExternalUsage(account, { quotaWindows: { [groupId + ':5h']: {
+    observedEqTokens: 100, observedTokens: 200, requests: 1, resetMinute: Math.round(end / 60000),
+  } } });
+  qi.hydrateExternalUsage(account, { quotaWindows: {} }, end);
+  qi.observeQuotaGroups(account, groups(1, 1, now + 5 * hour), end);
+  assert.equal(win(qi, end).baselineCapacityEq, 1000);
+  assert.equal(win(qi, end).observedEqTokens, 0);
+});
+
+test('v1 windows accept absent external fields and reject invalid external totals and flags', async t => {
+  const dir = tmp(t), file = path.join(dir, 'quota-intelligence-v1.json');
+  const qi = await engine(dir);
+  qi.observeQuotaGroups(account, groups(.9));
+  qi.ingestUsageRows(account, [row(1, 100)]);
+  qi.dispose();
+  const data = JSON.parse(fs.readFileSync(file));
+  const windows = data.accounts[0][1].windows[groupId];
+  for (const key of ['extObservedEq', 'extObservedRaw', 'extObservedRequests', 'extHydrated']) delete windows.weekly[key];
+  for (const patch of [{ extObservedEq: -1 }, { extObservedRaw: '1' }, { extObservedRequests: 1.2 },
+    { extHydrated: 1 }, { extObservedEq: 101, extHydrated: true }]) {
+    const copy = structuredClone(data);
+    Object.assign(copy.accounts[0][1].windows[groupId]['5h'], patch);
+    fs.writeFileSync(file, JSON.stringify(copy));
+    const restored = await engine(dir);
+    assert.equal(win(restored), undefined);
+    assert.equal(pool(restored).windows.weekly.observedEqTokens, 100);
+    restored.dispose();
+  }
+});
+
+test('sustained 0.2% drops calibrate in 2% segments and retain calibration across restarts', async t => {
+  const dir = tmp(t);
+  let qi = await engine(dir);
+  qi.observeQuotaGroups(account, groups());
+  for (let i = 1; i <= 30; i++) {
+    qi.ingestUsageRows(account, [row(i, 2)]);
+    qi.observeQuotaGroups(account, groups(1 - i * .002));
+    if (i >= 3 && i < 30) assert.equal(win(qi).confidence, 'low');
+    assert.equal(win(qi).stepGranularity, i < 10 ? null : .02);
+    if (i === 24) {
+      qi.dispose();
+      qi = await engine(dir);
+    }
+  }
+  assert.equal(win(qi).confidence, 'high');
+  assert.equal(win(qi).currentEstimatedCapacityEq, 1000);
+  qi.dispose();
+  qi = await engine(dir);
+  assert.equal(win(qi).confidence, 'high');
+  qi.dispose();
+});
+
+test('delayed quota updates cannot replace the cumulative estimate before 5% clean coverage', async () => {
+  const qi = await engine();
+  qi.observeQuotaGroups(account, groups(.99));
+  qi.ingestUsageRows(account, [{ ...row(1, 100, now - 1), cacheRead: 900 }]);
+  for (let i = 1; i <= 5; i++) {
+    qi.ingestUsageRows(account, [row(i + 1, 4)]);
+    qi.observeQuotaGroups(account, groups(.99 - i * .008));
+    assert.equal(win(qi).interpolatedDelta, 0);
+    assert.equal(win(qi).stepGranularity, i < 3 ? null : .024);
+  }
+  const w = win(qi);
+  assert.equal(w.confidence, 'low');
+  assert.equal(w.currentEstimatedCapacityRaw, 1020 / .05);
+  assert.equal(w.currentEstimatedCapacityEq, 210 / .05);
+  qi.ingestUsageRows(account, [row(7, 44)]);
+  qi.observeQuotaGroups(account, groups(.94));
+  assert.equal(win(qi).confidence, 'medium');
+  assert.equal(win(qi).currentEstimatedCapacityRaw, 52 / .026);
+});
+
+test('coverage and capacity change follow raw tokens even when weighted capacity grows', async () => {
+  const qi = await engine();
+  qi.observeQuotaGroups(account, groups());
+  qi.ingestUsageRows(account, [{ ...row(1, 100), cacheRead: 900 }]);
+  qi.observeQuotaGroups(account, groups(.9));
+  const next = now + 5 * hour;
+  qi.observeQuotaGroups(account, groups(.99, 1, next), next);
+  qi.ingestUsageRows(account, [row(2, 50, next)], next);
+  const w = win(qi, next);
+  assert.equal(w.baselineCapacityRaw, 10000);
+  assert.equal(w.baselineCapacityEq, 1900);
+  // At 1% usage the new reading carries 1/9 of the estimate. Coverage still measures actual usage.
+  assert.ok(Math.abs(w.currentEstimatedCapacityRaw - 85000 / 9) < 1e-9);
+  assert.ok(Math.abs(w.currentEstimatedCapacityEq - 20200 / 9) < 1e-9);
+  assert.equal(w.localCoverageRatio, .5);
+  assert.ok(Math.abs(w.capacityDeltaRatio + 1 / 18) < 1e-10);
+});
+
+test('a window with only raw usage can still estimate capacity', async () => {
+  const qi = await engine();
+  qi.observeQuotaGroups(account, groups(.99));
+  qi.hydrateUsage(account, { quotaWindows: { [groupId + ':5h']: {
+    observedEqTokens: 0, observedTokens: 120, requests: 1,
+  } } });
+  assert.equal(win(qi).currentEstimatedCapacityRaw, 12000);
+  assert.equal(win(qi).confidence, 'low');
+});
+
+test('mixed history after a restart compares equivalent capacities without losing observed raw counts', async t => {
+  const dir = tmp(t);
+  let qi = await engine(dir);
+  for (const [offset, raw] of [[0, 0], [5, 1000]]) {
+    const at = now + offset * hour;
+    qi.observeQuotaGroups(account, groups(.9, 1, at), at);
+    qi.hydrateUsage(account, { quotaWindows: { [groupId + ':5h']: {
+      observedEqTokens: 100, observedTokens: raw, requests: 1,
+    } } });
+  }
+  const next = now + 10 * hour;
+  qi.observeQuotaGroups(account, groups(.99, 1, next), next);
+  qi.dispose();
+  qi = await engine(dir);
+  qi.ingestUsageRows(account, [row(1, 20, next)], next);
+  const w = win(qi, next);
+  assert.deepEqual(w.history.map(r => r.capacityRaw), [0, 10000]);
+  assert.equal(w.history[0].localCoverageRatio, null);
+  assert.equal(w.observedRawTokens, 20);
+  assert.equal(w.baselineCapacityEq, 1000);
+  assert.equal(w.capacityDeltaRatio, 1);
+  assert.equal(w.localCoverageRatio, 1);
+  qi.dispose();
+});
+
+test('a 90% high-confidence window outweighs shallow low and medium samples in both baselines', async () => {
+  const qi = await engine();
+  const observe = (at, rem) => qi.observeQuotaGroups(account, groups(rem, 1, at), at);
+  observe(now, 1);
+  qi.ingestUsageRows(account, [{ ...row(1, 900), cacheRead: 900 }]);
+  observe(now, .1);
+  for (let i = 1; i <= 3; i++) {
+    const at = now + i * 5 * hour;
+    observe(at, i === 1 ? .94 : 1);
+    qi.ingestUsageRows(account, [row(i + 1, 300, at)], at);
+    observe(at, .94);
+  }
+  const next = now + 20 * hour;
+  observe(next, 1);
+  const w = win(qi, next);
+  assert.deepEqual(w.history.map(h => h.confidence), ['high', 'low', 'medium', 'medium']);
+  assert.deepEqual(w.history.map(h => h.maxUsedFraction), [.9, .06, .06, .06]);
+  assert.equal(w.baselineCapacityRaw, 2000);
+  assert.equal(w.baselineCapacityEq, 1100);
+});
+
+test('8% clean evidence splits the estimate equally, 15% adopts the changed capacity outright', async () => {
+  const qi = await engine();
+  qi.observeQuotaGroups(account, groups());
+  qi.ingestUsageRows(account, [row(1, 80)]);
+  qi.observeQuotaGroups(account, groups(.92));
+  assert.equal(win(qi).currentEstimatedCapacityRaw, 1000); // no prior
+  const at = now + 5 * hour;
+  const observe = r => qi.observeQuotaGroups(account, groups(r, 1, at), at);
+  observe(.98);
+  qi.ingestUsageRows(account, [row(2, 240, at)], at);
+  observe(.90);
+  assert.equal(win(qi, at).currentEstimatedCapacityRaw, 2000);
+  assert.equal(win(qi, at).currentEstimatedCapacityEq, 2000);
+  assert.equal(win(qi, at).capacityDeltaRatio, 1);
+  qi.ingestUsageRows(account, [row(3, 210, at)], at);
+  observe(.83);
+  assert.equal(win(qi, at).currentEstimatedCapacityRaw, 3000);
+  assert.equal(win(qi, at).currentEstimatedCapacityEq, 3000);
+  assert.equal(win(qi, at).capacityDeltaRatio, 2);
+});
+
+test('stable raw segments drive confidence and interpolation through hydration, restart and tiny steps', async t => {
+  const dir = tmp(t);
+  let qi = await engine(dir);
+  qi.observeQuotaGroups(account, groups());
+  qi.ingestUsageRows(account, [{ ...row(1, 0), cacheRead: 100 }]);
+  qi.observeQuotaGroups(account, groups(.9));
+  qi.ingestUsageRows(account, [row(2, 100)]);
+  qi.observeQuotaGroups(account, groups(.8));
+  assert.equal(win(qi).confidence, 'high');
+  qi.ingestUsageRows(account, [row(3, 40), row(4, 50, now - 1)]);
+  const counts = n => ({ quotaWindows: { [groupId + ':5h']: {
+    resetMinute: Math.round((now + 2.5 * hour) / 60000), observedTokens: n, observedEqTokens: n / 10, requests: 1,
+  } } });
+  qi.hydrateUsage(account, counts(100));
+  qi.hydrateExternalUsage(account, counts(100));
+  assert.equal(win(qi).interpolatedDelta, -.04);
+  qi.hydrateExternalUsage(account, counts(120));
+  assert.equal(win(qi).interpolatedDelta, -.06);
+  qi.dispose();
+  qi = await engine(dir);
+  assert.equal(win(qi).interpolatedDelta, -.06);
+  qi.observeQuotaGroups(account, groups(.795));
+  assert.equal(win(qi).interpolatedDelta, 0);
+  qi.ingestUsageRows(account, [row(5, 30)]);
+  assert.equal(win(qi).interpolatedDelta, -.03);
+  qi.dispose();
+  const file = path.join(dir, 'quota-intelligence-v1.json');
+  const saved = JSON.parse(fs.readFileSync(file));
+  delete saved.accounts[0][1].windows[groupId]['5h'].interpolationObservedRaw;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  qi = await engine(dir);
+  assert.equal(win(qi).interpolatedDelta, 0);
+  qi.dispose();
+});
+
+test('stable equivalent segments interpolate discounted cache reads despite noisy raw counts', async () => {
+  const qi = await engine();
+  qi.observeQuotaGroups(account, groups());
+  qi.ingestUsageRows(account, [{ ...row(1, 0), cacheRead: 1000 }]);
+  qi.observeQuotaGroups(account, groups(.9));
+  qi.ingestUsageRows(account, [row(2, 100)]);
+  qi.observeQuotaGroups(account, groups(.8));
+  qi.ingestUsageRows(account, [{ ...row(3, 0), cacheRead: 400 }]);
+  assert.equal(win(qi).confidence, 'high');
+  assert.equal(win(qi).interpolatedDelta, -.04);
 });

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveTrustedWindowsGeminiRootJunction } from '../utils/fs-safe.cjs';
+import { attachUsageHooks, syncExternalQuotaUsage } from './telemetry-external.mjs';
 import { quotaContextKey } from './quota-guard.mjs';
 import { QuotaIntelligenceStore } from './quota-intelligence.mjs';
 import { readUsageSnapshot, mergeRecoveredUsage } from './telemetry-cache-reader.mjs';
@@ -176,17 +177,8 @@ export async function ensureLazyDesktopUsage(tel) {
       tel._quotaIntelligence.ingestUsageRows(key, rows, Date.now(), revision);
     },
   });
-  const usage = tel._lazyUsage;
-  usage.ledger.revision = tel._nextUsageRevision || 0;
-  // The shared store can emit rows inside snapshot(), before the caller has
-  // had a chance to reject a result for another renderer.
-  const accepts = scope => {
-    const ctx = RPC_ROUTE_STORAGE.getStore();
-    const renderer = ctx?.owner === tel && ctx.preferredEntry?.quotaAccountHash;
-    return !renderer || scope === renderer;
-  };
-  store.onTrajectory = (scope, id, raw, options) => accepts(scope) && usage.ingestLive(scope, id, raw, options);
-  store.onBackgroundResult = (scope, id, jobDb, options) => accepts(scope) && usage.ingestDisk(scope, id, jobDb, options);
+  tel._lazyUsage.ledger.revision = tel._nextUsageRevision || 0;
+  attachUsageHooks(tel, store);
   return tel._lazyUsage;
 }
 
@@ -278,11 +270,13 @@ export async function ensureMetricsCollector(tel, entry = null) {
       });
     }
     store = tel._lazyStore;
+    if (!tel._lazyUsage && !store.onTrajectory) attachUsageHooks(tel, store);
   }
-  tel._quotaIntelligence ??= new QuotaIntelligenceStore();
-  const qi = tel._quotaIntelligence;
+  // An isolated renderer can have the same account hash as a local window.
+  const qi = isolated ? (isolatedSlot.qi ??= new QuotaIntelligenceStore())
+    : (tel._quotaIntelligence ??= new QuotaIntelligenceStore());
   tel._quotaAccounts ??= new WeakMap();
-  qi.open(tel.resolveDataDir?.());
+  if (!isolated) qi.open(tel.resolveDataDir?.());
   let anonymous = Symbol('anonymous quota');
   return async (input) => {
     const callNow = Date.now();
@@ -327,6 +321,10 @@ export async function ensureMetricsCollector(tel, entry = null) {
         scope: store.serverScope, document: owner.sidebarDocument });
     } else if (snapParams.includeQuota) tel._quotaAccounts.delete(owner);
     if (base?.groups?.length) qi.observeQuotaGroups(accountKey, base.groups, callNow);
+    if (!isolated && scopeKey === 'local' && typeof accountKey === 'string') {
+      await syncExternalQuotaUsage(tel, qi, accountKey, store, callNow, Boolean(input?.force || input?.includeUsage)).catch(() => null);
+      if (entry.quotaAccountHash && entry.quotaAccountHash !== accountKey) throw new Error('renderer_account_changed');
+    }
     let usageSnap = null;
     if (!isolated && input?.includeUsage === true && tel._lazyUsage) {
       if (input?.force) void tel._lazyUsage.sync(true);

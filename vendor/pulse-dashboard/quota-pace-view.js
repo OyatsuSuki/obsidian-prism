@@ -3,16 +3,16 @@
  'use strict';
  const style = typeof module === 'object' && module.exports ? require('./classic-card-style.js') : G.__agPrismClassicCardStyle;
  const { resolveLang, getT, mk, setTx, markNoTr, readHostVisuals, qWin, groupMeta, fmtEtaCompact, fmtEtaLocal } = style;
- const COPY = `待命|充裕|匀速|偏快|过快|余量低|已用完|周|匀速应余 {p}|按作息应余 {p} · 按时间 {q}|容量推算中|近 {n} 个窗口中位 {c}|用到 {p}|原始 token {r} · 已记录 {e} · 本机占比 {p}|竖线：匀速应余 · 空心：估算已用，等待官方更新|窗口容量|应余 {p}|推算可信度：高 / 中 / 低
-Standby|Ample|On pace|Fast|Too fast|Low|Used up|Wk|Even pace: {p} left|Your schedule: {p} · clock: {q}|Estimating capacity|Median of last {n}: {c}|{p} used|Raw tokens {r} · logged {e} · this device {p}|Line: even pace · Outline: estimated use, not yet reported|Full window|Pace {p}|Confidence: high / medium / low
-待機|余裕|適正|速め|速すぎ|残りわずか|使い切り|週|均等ペース目安 {p}|生活リズム目安 {p} · 時間基準 {q}|容量を推定中|直近{n}回の中央値 {c}|{p} 使用|生トークン {r} · 記録済み {e} · この端末 {p}|縦線：均等ペース · 白抜き：推定使用分（未反映）|枠の容量|目安 {p}|推定の信頼度：高 / 中 / 低
-Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: {p} übrig|Nach Rhythmus: {p} · nach Uhr: {q}|Kapazität wird geschätzt|Median der letzten {n}: {c}|{p} genutzt|Roh-Token {r} · erfasst {e} · dieses Gerät {p}|Linie: gleichmäßig · Umriss: geschätzt, noch nicht gemeldet|Volles Fenster|Soll {p}|Sicherheit: hoch / mittel / niedrig`.split('\n').map(s => s.split('|'));
+ const COPY = `待命|充裕|匀速|偏快|过快|余量低|已用完|周|匀速应余 {p}|按作息应余 {p} · 按时间 {q}|容量推算中|近 {n} 个窗口中位 {c}|用到 {p}|等效 {r} · 已记录 {e} · 本机占比 {p}|竖线：匀速应余 · 空心：未计入用量|窗口容量|应余 {p}|推算可信度：高 / 中 / 低
+Standby|Ample|On pace|Fast|Too fast|Low|Used up|Wk|Even pace: {p} left|Your schedule: {p} · clock: {q}|Estimating capacity|Median of last {n}: {c}|{p} used|Weighted {r} · logged {e} · this device {p}|Line: pace · Outline: unreported use|Full window|Pace {p}|Confidence: high / medium / low
+待機|余裕|適正|速め|速すぎ|残りわずか|使い切り|週|均等ペース目安 {p}|生活リズム {p} · 時間 {q}|容量を推定中|直近{n}回の中央値 {c}|{p} 使用|換算 {r} · 記録済み {e} · この端末 {p}|縦線：目安 · 白抜き：未反映|枠の容量|目安 {p}|推定の信頼度：高 / 中 / 低
+Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Rhythmus: {p} · Uhr: {q}|Kapazität wird geschätzt|Median ({n}): {c}|{p} genutzt|Gewichtet {r} · erfasst {e} · dieses Gerät {p}|Linie: Soll · Umriss: ausstehend|Volles Fenster|Soll {p}|Sicherheit: hoch / mittel / niedrig`.split('\n').map(s => s.split('|'));
  const LOCALES = ['zh-CN', 'en', 'ja', 'de'];
- const TIP_COPY = `5 小时配额|每周配额|剩余|估算还剩|官方还没计入|应余|匀速用到重置时，此刻该剩这么多|按你平时的作息推算，只看时间是 {q}|重置|{e}后|整窗容量|还在推算|{c} 等效 token|对比近 {n} 个窗口|可信度|高/中/低|本机记录 {p}|比应余多 {d}，可以放心用|和应余差不多，照常用就好|比应余少 {d}，可以稍微放慢|比应余少 {d}，建议放慢或换个模型|只剩 {r}，留给要紧的任务|已用完，等重置后恢复|还没开始用，首次使用后计时|刚开始计时，稍后给出应余|已到重置时间，等官方更新
-5-hour quota|Weekly quota|Left|Estimated left|Not yet reported|Pace|What would be left now at an even pace|Based on your usual hours; by clock alone, {q}|Resets|in {e}|Full window|Still estimating|{c} eq. tokens|vs. last {n} windows|Confidence|High/Medium/Low|{p} from this device|{d} more left than pace. Plenty of room|Right on pace. Carry on|{d} less left than pace. Ease off a little|{d} less left than pace. Slow down or switch models|Only {r} left. Save it for what matters|Used up until the next reset|Not started. The clock starts on first use|Just started. Pace appears shortly|Reset time passed. Waiting for an update
-5時間枠|週間枠|残り|推定残り|未反映の使用分|目安|均等に使った場合に、今残っているはずの量|普段の利用時間帯から推定（時間だけなら {q}）|リセット|{e}後|枠の容量|推定中|{c} 換算トークン|直近{n}回との差|信頼度|高/中/低|この端末 {p}|目安より {d} 多く残っています。余裕があります|ほぼ目安どおり。このままで大丈夫です|目安より {d} 少なめ。少し抑えましょう|目安より {d} 少なめ。抑えるか別のモデルへ|残り {r}。大事な作業に残しましょう|使い切りました。リセットで回復します|未使用。最初の利用から計測します|計測を始めたばかりです。目安はまもなく表示|リセット時刻を過ぎました。更新待ちです
-5-Stunden-Kontingent|Wochenkontingent|Übrig|Geschätzt übrig|Noch nicht gemeldet|Soll|So viel wäre bei gleichmäßiger Nutzung jetzt übrig|Nach deinen üblichen Zeiten; rein nach Uhr {q}|Reset|in {e}|Volles Fenster|Wird noch geschätzt|{c} Äq.-Token|Zu den letzten {n} Fenstern|Sicherheit|hoch/mittel/niedrig|{p} von diesem Gerät|{d} über Soll. Genug Reserve|Genau im Soll. Weiter so|{d} unter Soll. Etwas langsamer|{d} unter Soll. Drosseln oder Modell wechseln|Nur noch {r}. Für Wichtiges aufheben|Aufgebraucht bis zum Reset|Unbenutzt. Zeit läuft ab der ersten Nutzung|Gerade gestartet. Soll folgt gleich|Reset-Zeit vorbei. Warte auf Aktualisierung`.split('\n').map(s => s.split('|'));
- const pct = v => Math.round(v * 100) + '%';
+ const TIP_COPY = `5 小时配额|每周配额|剩余|估算还剩|官方还没计入|应余|匀速用到重置时，此刻该剩这么多|按你平时的作息推算，只看时间是 {q}|重置|{e}后|整窗容量|还在推算|{c} token|对比近 {n} 个窗口|可信度|高/中/低|本机记录 {p}|比应余多 {d}，可以放心用|和应余差不多，照常用就好|比应余少 {d}，可以稍微放慢|比应余少 {d}，建议放慢或换个模型|只剩 {r}，留给要紧的任务|已用完，等重置后恢复|还没开始用，首次使用后计时|刚开始计时，稍后给出应余|已到重置时间，等官方更新
+5-hour quota|Weekly quota|Left|Estimated left|Not yet reported|Pace|What would be left now at an even pace|Based on your usual hours; by clock alone, {q}|Resets|in {e}|Full window|Still estimating|{c} tokens|vs. last {n} windows|Confidence|High/Medium/Low|{p} from this device|{d} more left than pace. Plenty of room|Right on pace. Carry on|{d} less left than pace. Ease off a little|{d} less left than pace. Slow down or switch models|Only {r} left. Save it for what matters|Used up until the next reset|Not started. The clock starts on first use|Just started. Pace appears shortly|Reset time passed. Waiting for an update
+5時間枠|週間枠|残り|推定残り|未反映の使用分|目安|均等に使った場合に、今残っているはずの量|普段の利用時間帯から推定（時間だけなら {q}）|リセット|{e}後|枠の容量|推定中|{c} トークン|直近{n}回との差|信頼度|高/中/低|この端末 {p}|目安より {d} 多く残っています。余裕があります|ほぼ目安どおり。このままで大丈夫です|目安より {d} 少なめ。少し抑えましょう|目安より {d} 少なめ。抑えるか別のモデルへ|残り {r}。大事な作業に残しましょう|使い切りました。リセットで回復します|未使用。最初の利用から計測します|計測を始めたばかりです。目安はまもなく表示|リセット時刻を過ぎました。更新待ちです
+5-Stunden-Kontingent|Wochenkontingent|Übrig|Geschätzt übrig|Noch nicht gemeldet|Soll|So viel wäre bei gleichmäßiger Nutzung jetzt übrig|Nach deinen üblichen Zeiten; rein nach Uhr {q}|Reset|in {e}|Volles Fenster|Wird noch geschätzt|{c} Token|Zu den letzten {n} Fenstern|Sicherheit|hoch/mittel/niedrig|{p} von diesem Gerät|{d} über Soll. Genug Reserve|Genau im Soll. Weiter so|{d} unter Soll. Etwas langsamer|{d} unter Soll. Drosseln oder Modell wechseln|Nur noch {r}. Für Wichtiges aufheben|Aufgebraucht bis zum Reset|Unbenutzt. Zeit läuft ab der ersten Nutzung|Gerade gestartet. Soll folgt gleich|Reset-Zeit vorbei. Warte auf Aktualisierung`.split('\n').map(s => s.split('|'));
+ const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
  const fill = (s, values) => s.replace(/{(\w)}/g, (_, k) => values[k]);
  const eq = n => {
   if (!(n > 0)) return '—';
@@ -55,25 +55,29 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: 
  const lead = wins => wins.reduce((a, b) => rank(b[1]) > rank(a[1]) ? b : a);
  const paceText = (t, w) => w.expectedRemaining == null ? t[0] : fill(t[w.usesScheduleWeighting ? 9 : 8],
   { p: pct(w.expectedRemaining), q: pct(w.linearExpectedRemaining) });
+ function capacities(w) {
+  const raw = (!w.history?.length || w.baselineCapacityRaw && w.history.every(r => r.capacityRaw)) && w.currentEstimatedCapacityRaw;
+  const cap = raw || w.currentEstimatedCapacityEq, base = raw ? w.baselineCapacityRaw : w.baselineCapacityEq;
+  return { cap, base, delta: base ? (cap - base) / base : null };
+ }
  function details(t, wk, w) {
   const o = w.officialRemaining, e = w.isInterpolated ? w.effectiveRemaining : o;
   const estimate = e < o ? ' ≈' + pct(e) : '';
-  const pace = paceText(t, w), cap = w.currentEstimatedCapacityEq;
+  const pace = paceText(t, w), { cap, base, delta } = capacities(w);
   const parts = [windowLabel(t, wk) + ' ' + pct(o) + estimate, pace];
   if (cap) {
-   parts.push(t[15] + ' ' + eq(cap) + ' eq');
-   if (w.baselineCapacityEq) {
-    const delta = w.capacityDeltaRatio;
-    parts.push(fill(t[11], { n: w.history.length, c: eq(w.baselineCapacityEq) }) + ' (' + (delta < 0 ? '−' : '+') + pct(Math.abs(delta)) + ')');
+   parts.push(t[15] + ' ' + eq(cap));
+   if (base) {
+    parts.push(fill(t[11], { n: w.history.length, c: eq(base) }) + ' (' + (delta < 0 ? '−' : '+') + pct(Math.abs(delta)) + ')');
    }
-   parts.push(fill(t[13], { r: eq(w.currentEstimatedCapacityRaw), e: eq(w.observedEqTokens), p: pct(w.localCoverageRatio) }));
+   parts.push(fill(t[13], { r: eq(w.currentEstimatedCapacityEq), e: eq(w.observedRawTokens || w.observedEqTokens), p: pct(w.localCoverageRatio) }));
    const level = ['high', 'medium', 'low'].indexOf(w.confidence);
    if (level >= 0) {
     const [prefix, values] = t[17].split(/(?<=[:：])\s*/);
     parts.push(prefix + (prefix.endsWith(':') ? ' ' : '') + values.split(' / ')[level]);
    }
   } else parts.push(t[10]);
-  return { o, e, estimate, summary: parts.join(' · ') };
+  return { o, e, estimate, cap, summary: parts.join(' · ') };
  }
 
  function tipModel(t, wk, w, lang) {
@@ -95,7 +99,7 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: 
    marks.push(['k', c[5], pct(x), w.usesScheduleWeighting ? fill(c[7], { q: pct(w.linearExpectedRemaining) }) : c[6]]);
   }
 
-  const meta = [], cap = w.currentEstimatedCapacityEq;
+  const meta = [], { cap, base, delta } = capacities(w);
   if (left > 0) {
    const time = { hour: '2-digit', minute: '2-digit' };
    const at = new Date(w.resetAtMs).toLocaleString(lang, wk === '5h' ? time : { month: 'numeric', day: 'numeric', ...time });
@@ -103,12 +107,14 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: 
   }
   if (cap) {
    meta.push([c[10], fill(c[12], { c: eq(cap) })]);
-   if (w.baselineCapacityEq) {
-    const delta = w.capacityDeltaRatio;
+   if (base) {
     meta.push([fill(c[13], { n: w.history.length }), (delta < 0 ? '−' : '+') + pct(Math.abs(delta))]);
    }
    const level = ['high', 'medium', 'low'].indexOf(w.confidence);
-   if (level >= 0) meta.push([c[14], c[15].split('/')[level] + ' · ' + fill(c[16], { p: pct(w.localCoverageRatio) })]);
+   if (level >= 0) {
+    const coverage = w.localCoverageRatio == null ? '' : ' · ' + fill(c[16], { p: pct(w.localCoverageRatio) });
+    meta.push([c[14], c[15].split('/')[level] + coverage]);
+   }
   } else if (x != null) meta.push([c[10], c[11]]);
   return { sev: w.severity, title: c[wk === '5h' ? 0 : 1], status: statusWord(t, w), say, marks, meta };
  }
@@ -423,9 +429,9 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Gleichmäßig: 
    paint(item.track, d, w);
    item.tip = () => tipModel(t, wk, w, locale);
    tips.get(doc)?.update(row);
-   if (w.currentEstimatedCapacityEq) caps.push(windowLabel(t, wk) + ' ' + eq(w.currentEstimatedCapacityEq));
+   if (d.cap) caps.push(windowLabel(t, wk) + ' ' + eq(d.cap));
   }
-  setTx(state.foot, caps.length ? t[15] + '  ' + caps.join(' · ') + ' eq' : t[10]);
+  setTx(state.foot, caps.length ? t[15] + '  ' + caps.join(' · ') : t[10]);
   refs.qpace.hidden = !wins.length;
   if (wins.length) chip(refs.qpace, t, lead(wins));
  }
@@ -548,9 +554,8 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
      : pool ? { ...cached, officialRemaining: remaining }
      : { ...uniformPace({ remaining, resetAt: reset ? now + reset : null }, wk, now), resetApprox: true };
     wins.push([wk, w]);
-    const cap = w.currentEstimatedCapacityEq, x = w.expectedRemaining;
-    const d = details(t, wk, w);
-    const label = [x != null && fill(t[16], { p: pct(x) }), cap && eq(cap) + ' eq'].filter(Boolean).join(' · ');
+    const d = details(t, wk, w), x = w.expectedRemaining;
+    const label = [x != null && fill(t[16], { p: pct(x) }), d.cap && eq(d.cap)].filter(Boolean).join(' · ');
     inject(doc, row, true, vis, [wk, d.o, d.e, x, w.severity, d.summary, label], el => {
      el.setAttribute('data-sev', w.severity);
      el.setAttribute('aria-label', d.summary);
