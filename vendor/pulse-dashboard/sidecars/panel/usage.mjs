@@ -12,40 +12,12 @@ import {discoverLocalConversations,conversationId} from './local-conversations.m
 import {setImmediate as yieldToLiveRequests} from 'node:timers/promises';
 import {delegatedIds} from './delegation.mjs';
 import {collectionFailure} from './collection-state.mjs';
-import {quotaModelFamily,classifyQuotaGroupId,dateKey,weekStart} from './usage-keys.mjs';
+import {quotaModelFamily,classifyQuotaGroupId,dateKey,weekStart,quotaSummaryPlan,quotaTotals,addQuotaRow,quotaChange,publicUsage} from './usage-keys.mjs';
 export {quotaModelFamily,classifyQuotaGroupId,dateKey,weekStart};
 const HASH=/^[a-f0-9]{64}$/,GUID=/^[a-f0-9-]{36}$/i;
 const hash=value=>createHash('sha256').update(value).digest('hex');
 export const LOCAL_SCOPE=hash('ag-pulse:local-unauthenticated');
 const keys=['uncached','cacheRead','cacheWrite','output'];
-function buildQuotaWindowSpecs(groups){
-  const specs=[],groupInfos=[];
-  for(const g of (Array.isArray(groups)?groups:[])){
-    if(!g||typeof g.id!=='string')continue;
-    groupInfos.push({id:g.id,name:String(g.name||'')});
-    for(const win of ['5h','weekly']){
-      const b=g.windows?.[win];
-      if(!b?.available||b.disabled===true)continue;
-      const endAt=typeof b.resetAt==='string'?Date.parse(b.resetAt):NaN;
-      if(!Number.isFinite(endAt))continue;
-      const dur=win==='5h'?18000000:604800000;
-      const remaining=typeof b.remaining==='number'&&Number.isFinite(b.remaining)&&b.remaining>=0&&b.remaining<=1?b.remaining:null;
-      specs.push({id:`${g.id}:${win}`,groupId:g.id,window:win,startAt:endAt-dur,endAt,resetMinute:Math.round(endAt/60000),remaining});
-    }
-  }
-  return {specs,groupInfos};
-}
-function finalizeQuotaWindows(specs,counts={}){
-  const out={};
-  for(const spec of specs){
-    const c=counts[spec.id];
-    if(!c||!c.requests)continue;
-    const usedFraction=typeof spec.remaining==='number'?Math.max(0,Math.min(1,1-spec.remaining)):null;
-    const estimatedFullTokens=c.observedTokens>0&&usedFraction!==null&&usedFraction>=0.05?Math.round(c.observedTokens/usedFraction):null;
-    out[spec.id]={observedTokens:c.observedTokens,estimatedFullTokens,requests:c.requests,usedFraction};
-  }
-  return out;
-}
 const cleanModel=resolveDisplayModel;
 const stamp=value=>typeof value==='string'&&/^20\d\d-\d\d-\d\dT/.test(value)&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
 const sum=r=>keys.reduce((n,k)=>n+(r[k]??0),0);
@@ -215,20 +187,26 @@ export class UsageLedger{
     if(!scope)return Promise.resolve();
     return this.ingestRows(scope,id,usageRecords(raw,id),{isCurrent});
   }
-  ingestRows(scope,id,rows,{isCurrent=()=>true}={}){
+  ingestRows(scope,id,rows,{isCurrent=()=>true,onRows}={}){
     if(!scope)return Promise.resolve();
     const file=this.file(scope,id);this.beginUsageWrite(scope);
     return this.enqueue(file,async()=>{
       if(isCurrent()!==true)return;
       if(await this.diskExists(scope,id)){
         this.diskWrites=(this.diskWrites||0)+1;
-        try{return await this.mergeDisk(scope,id,{records:rows},{isCurrent});}finally{this.diskWrites--;}
+        try{return await this.mergeDisk(scope,id,{records:rows,reportRows:!!onRows},{isCurrent,onRows});}finally{this.diskWrites--;}
       }
       let previous;try{previous=JSON.parse(await readBounded(file,16*1024*1024));}catch(e){if(isCurrent()!==true)return;if(e.code!=='ENOENT')throw Error('Usage ledger cannot be read');}
       if(isCurrent()!==true)return;
       if(previous&&(previous.schema!==1||previous.account!==scope||!Array.isArray(previous.records)||!previous.records.every(validRow)))throw Error('Invalid usage ledger');
       const merged=new Map((previous?.records||[]).map(r=>[r.id,r]));
-      for(const row of rows)merged.set(row.id,mergeUsageRow(row,merged.get(row.id)));
+      const changes=[];
+      for(const row of rows){
+        const old=merged.get(row.id),value=mergeUsageRow(row,old);
+        merged.set(row.id,value);
+        const change=onRows&&quotaChange(value,old);
+        if(change)changes.push(change);
+      }
       const records=[...merged.values()].sort((a,b)=>a.id.localeCompare(b.id));
       if(previous&&JSON.stringify(previous.records)===JSON.stringify(records))return;
       await mkdir(join(this.directory,scope),{recursive:true});if(isCurrent()!==true)return;const temp=file+'.'+randomUUID()+'.tmp';
@@ -237,6 +215,7 @@ export class UsageLedger{
       // Keep the last same-account/day result as a visibly stale fallback
       // while a potentially expensive disk-backed summary is rebuilt.
       this.revision++;
+      if(changes.length&&isCurrent())onRows(scope,changes,this.revision);
     }).catch(error=>{if(isCurrent()===true)throw error;}).finally(()=>this.endUsageWrite(scope));
   }
   async diskExists(scope,id){try{return (await stat(this.file(scope,id).replace(/\.json$/,'.sqlite'))).isFile();}catch(e){if(e.code==='ENOENT')return false;throw e;}}
@@ -264,8 +243,8 @@ export class UsageLedger{
       });
     });
   }
-  ingestDisk(scope,id,jobDb,options={}){return this.ingestDiskRows(scope,id,{jobDb},options);}
-  async mergeDisk(scope,id,input,{isCurrent=()=>true}={}){
+  ingestDisk(scope,id,jobDb,options={}){return this.ingestDiskRows(scope,id,{jobDb,reportRows:!!options.onRows},options);}
+  async mergeDisk(scope,id,input,{isCurrent=()=>true,onRows}={}){
     const file=this.file(scope,id).replace(/\.json$/,'.sqlite');
     if(isCurrent()!==true)return;
     await mkdir(join(this.directory,scope),{recursive:true});
@@ -286,7 +265,11 @@ export class UsageLedger{
     const staging=file+'.'+randomUUID()+'.tmp';
     try{
       const result=await this.diskJob({action:'merge',scope,previous,staging,...input},{isCurrent});if(!result||isCurrent()!==true)return;
-      if(result.changed!==false){await rename(staging,file);this.revision++;await this._maybePrune(previous!==file);}
+      if(result.changed!==false){
+        await rename(staging,file);this.revision++;
+        if(result.quotaRows?.length&&isCurrent()===true)onRows?.(scope,result.quotaRows,this.revision);
+        await this._maybePrune(previous!==file);
+      }
       this.diskSignatures??=new Map();this.diskSignatures.delete(file);
       if(signature){const info=await lstat(file);if(!info.isSymbolicLink()&&info.isFile())this.diskSignatures.set(file,{signature,size:info.size,mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,ino:info.ino});}
       while(this.diskSignatures.size>128)this.diskSignatures.delete(this.diskSignatures.keys().next().value);
@@ -307,9 +290,12 @@ export class UsageLedger{
     this.diskSummaryPending=this.diskJob({action:'summary',scope,directory:scope==='all'?this.directory:join(this.directory,scope),buckets:options.buckets||null,quotaAccount:options.quotaAccount||null,quotaGroups:options.groupInfos||null,quotaWindowSpecs:options.specs||null,localScope:LOCAL_SCOPE,staging,now,timeZone:this.timeZone,source:this.source},{isCurrent}).then(raw=>{
       if(!raw||isCurrent()!==true)return;this.diskSummaryError=false;
       const {quotaWindowCounts,...value}=raw;
+      value.revision=scanRevision;
       if(quotaWindowCounts)Object.defineProperty(value,'_quotaWindowCounts',{value:quotaWindowCounts,enumerable:false,configurable:true});
       const entry={key:cacheKey,revision:scanRevision,value};
-      if(this.revision===scanRevision){this._cache=entry;this._setBounded(this.caches,cacheKey,entry,64);this._diskSummaryRetry=null;this.diskSummaryRetries.delete(cacheKey);this.diskSummaryLastError=null;}
+      if(this.revision===scanRevision){this._cache=entry;this._setBounded(this.caches,cacheKey,entry,64);this._diskSummaryRetry=null;this.diskSummaryRetries.delete(cacheKey);this.diskSummaryLastError=null;
+        if(options.quotaAccount)this.onSummary?.(options.quotaAccount,options.finalize(value));
+      }
       else {
         const existing=this.caches.get(cacheKey);
         if(!existing||existing.revision<=scanRevision){this._cache=entry;this._setBounded(this.caches,cacheKey,entry,64);}
@@ -338,15 +324,10 @@ export class UsageLedger{
   async summary(scope,now=Date.now(),{isCurrent=()=>true,groups=null,quotaAccount=null}={}){
     const allBuckets=scope==='all';
     if(!scope||(!allBuckets&&!HASH.test(scope)))return null;
-    const {specs,groupInfos}=quotaAccount&&Array.isArray(groups)&&groups.length?buildQuotaWindowSpecs(groups):{specs:[],groupInfos:[]};
-    const winSig=specs.length?'|'+quotaAccount+'|'+specs.map(s=>`${s.id}@${s.resetMinute}`).join(','):'';
+    const {specs,groupInfos,winSig,finalize}=quotaSummaryPlan(quotaAccount,groups);
     const today=dateKey(now,this.timeZone),cacheKey=scope+':'+today+winSig;
-    const finalize=rawValue=>{
-      if(!specs.length)return rawValue;
-      return {...rawValue,quotaWindows:finalizeQuotaWindows(specs,rawValue._quotaWindowCounts||{})};
-    };
     const cached=this.caches.get(cacheKey);
-    const unknown=()=>({accountKey:allBuckets?'all-local':scope,timeZone:this.timeZone,today,days:[],models:[],todayTokens:null,weekTokens:null,monthTokens:null,totalTokens:null,requests:null,unreadableFiles:0,source:this.source,summaryStale:true,...(allBuckets?{accountsCount:0}:{}),...(specs.length?{quotaWindows:{}}:{}),});
+    const unknown=()=>({revision:this.revision,accountKey:allBuckets?'all-local':scope,timeZone:this.timeZone,today,days:[],models:[],todayTokens:null,weekTokens:null,monthTokens:null,totalTokens:null,requests:null,unreadableFiles:0,source:this.source,summaryStale:true,...(allBuckets?{accountsCount:0}:{}),...(specs.length?{quotaWindows:{}}:{}),});
     const writing=allBuckets?this.usageWrites.size>0:Boolean(this.usageWrites.get(scope));
     if(writing)return cached?{...finalize(cached.value),summaryStale:true}:unknown();
     if(cached&&cached.revision===this.revision)return finalize(cached.value);
@@ -360,10 +341,14 @@ export class UsageLedger{
       bucketEntries.push({dir:b,files});
     }
     if(hasSqlite){
-      this.startDiskSummary(scope,now,scanRevision,cacheKey,isCurrent,{buckets:allBuckets?bucketNames:null,quotaAccount,groupInfos,specs});
+      this.startDiskSummary(scope,now,scanRevision,cacheKey,isCurrent,{buckets:allBuckets?bucketNames:null,quotaAccount,groupInfos,specs,finalize});
       return cached?{...finalize(cached.value),summaryStale:true}:unknown();
     }
-    const daily=new Map(),models=new Set(),seen=new Map(),acctIds=new Set(),activeAccounts=new Set();let unreadable=0,unknownTokens=0,unknownRequests=0,partialRequests=0;
+    const daily=new Map(),models=new Set(),seen=new Map(),activeAccounts=new Set();let unreadable=0,unknownTokens=0,unknownRequests=0,partialRequests=0;
+    // Project this account before other accounts can replace its rows in the shared deduplication map.
+    const totals=quotaTotals(now);
+    const first=bucketEntries.findIndex(entry=>entry.dir===quotaAccount);
+    if(first>0)bucketEntries.unshift(...bucketEntries.splice(first,1));
     for(const entry of bucketEntries){
       const jsonFiles=entry.files.filter(name=>/^[a-f0-9]{64}\.json$/.test(name));
       for(const name of jsonFiles){
@@ -371,19 +356,13 @@ export class UsageLedger{
           const text=await this.readSummaryRecord(join(this.directory,entry.dir,name));
           const record=JSON.parse(text);if(record.schema!==1||record.account!==entry.dir||!Array.isArray(record.records)||!record.records.every(validRow))throw Error('Invalid ledger');
           if(entry.dir!==LOCAL_SCOPE&&record.records.length)activeAccounts.add(entry.dir);
-          for(const r of record.records){const previous=seen.get(r.id);if(!previous||sum(r)>sum(previous))seen.set(r.id,r);if(entry.dir===quotaAccount)acctIds.add(r.id);}
+          for(const r of record.records){const previous=seen.get(r.id);if(!previous||sum(r)>sum(previous))seen.set(r.id,r);}
         }catch{unreadable++;}
       }
+      if(entry.dir===quotaAccount)for(const r of seen.values())addQuotaRow(totals,r,groupInfos,specs);
     }
-    const windowCounts={};
     for(const r of seen.values()){
       models.add(r.model);if(r.partial)partialRequests++;
-      if(specs.length&&r.at!==null&&acctIds.has(r.id)){
-        const gid=classifyQuotaGroupId(groupInfos,r.model);
-        for(const spec of specs)if(spec.groupId===gid&&r.at>=spec.startAt&&r.at<=spec.endAt){
-          const item=windowCounts[spec.id]||{observedTokens:0,requests:0};item.observedTokens+=sum(r);item.requests++;windowCounts[spec.id]=item;
-        }
-      }
       if(r.at===null){unknownTokens+=sum(r);unknownRequests++;continue;}
       const date=dateKey(r.at,this.timeZone);if(!daily.has(date))daily.set(date,{date,models:{}});
       const day=daily.get(date);day.models[r.model]||={uncached:0,cacheRead:0,cacheWrite:0,output:0,total:0,requests:0};
@@ -391,12 +370,13 @@ export class UsageLedger{
     }
     const days=[...daily.values()].sort((a,b)=>a.date.localeCompare(b.date));
     const total=day=>Object.values(day.models).reduce((n,r)=>n+r.total,0);
-    const value={accountKey:allBuckets?'all-local':scope,timeZone:this.timeZone,today,days,models:[...models].sort(),todayTokens:days.filter(d=>d.date===today).reduce((n,d)=>n+total(d),0),
+    const value={revision:scanRevision,accountKey:allBuckets?'all-local':scope,timeZone:this.timeZone,today,days,models:[...models].sort(),todayTokens:days.filter(d=>d.date===today).reduce((n,d)=>n+total(d),0),
       weekTokens:days.filter(d=>d.date>=weekStart(today)&&d.date<=today).reduce((n,d)=>n+total(d),0),
       monthTokens:days.filter(d=>d.date.slice(0,7)===today.slice(0,7)&&d.date<=today).reduce((n,d)=>n+total(d),0),
       totalTokens:days.reduce((n,d)=>n+total(d),0)+unknownTokens,unknownTokens,unknownRequests,partialRequests,unreadableFiles:unreadable,
       requests:seen.size,firstDate:days[0]?.date||null,updatedAt:new Date(now).toISOString(),source:this.source,...(allBuckets?{accountsCount:activeAccounts.size}:{})};
-    if(specs.length)Object.defineProperty(value,'_quotaWindowCounts',{value:windowCounts,enumerable:false,configurable:true});
+    if(quotaAccount)Object.assign(value,{activityHistogram:totals.activityHistogram,requestIds:totals.requestIds,requestOverflow:totals.requestOverflow});
+    if(specs.length)Object.defineProperty(value,'_quotaWindowCounts',{value:totals.quotaWindowCounts});
     const stillWriting=allBuckets?this.usageWrites.size>0:Boolean(this.usageWrites.get(scope));
     if(this.revision===scanRevision&&!stillWriting){const entry={key:cacheKey,revision:scanRevision,value};this._cache=entry;this._setBounded(this.caches,cacheKey,entry,64);return finalize(value);}
     return {...finalize(value),summaryStale:true};
@@ -412,6 +392,8 @@ export class DesktopUsage{
     const {host='app',discoverLocal=null,owns=()=>true,now=Date.now,sliceMs=3000,continueDelay=250,
     maxCandidates=10,maxCandidatesPerSlice=10,maxPassMs=15000,maxMapEntries=1024,localScanMs=30000,
     liveMaxConversations=6,liveMaxRows=2048,liveMaxBytes=1024*1024,liveMaxGroups=128,liveMaxRecoveryGuards=16,liveMaxRecoveries=256,liveRetryMs=1000,livePollMs=3000,liveRecoveryPollMs=3000,liveBackgroundPollMs=3000,liveBackgroundRetryMs=60000}=rawOpts;
+    this.quotaGroups=rawOpts.quotaGroups;this.onRows=rawOpts.onRows;this.onSummary=rawOpts.onSummary;
+    if(this.onSummary)ledger.onSummary=this.onSummary;
     this.store=store;this.ledger=ledger;this.fingerprints=new Map();this.host=host;this.owns=()=>owns()===true;this.now=now;
     this.discoverLocal=discoverLocal||(()=>host?discoverLocalConversations({host}):Promise.resolve({conversations:[],errors:0}));
     this.customDiscover=Boolean(discoverLocal);this.localScanMs=localScanMs;this.localScanAt=-Infinity;this.localScanResult=null;
@@ -447,6 +429,7 @@ export class DesktopUsage{
     try{
       this.ledger.file(scope,id);id=id.toLowerCase();this.rememberDelegates(scope,id,raw);
       const rows=usageRecords(raw,id,{maxRows:this.liveMaxRows,maxBytes:this.liveMaxBytes});if(!rows.length&&!rows.overflow)return {deferred:true};
+      this.onRows?.(scope,rows,Infinity);
       const key=scope+':'+id;let state=this.liveStates.get(key);
       if(!state){
         if(this.liveStates.size+this.liveOrphans.size>=this.liveMaxConversations){this.queueLiveRecovery(scope,id,epoch,guardKey,guard);return {deferred:true};}
@@ -571,7 +554,7 @@ export class DesktopUsage{
     try{
       if(state.batch){
         const batch=state.batch,current=()=>state.current()&&guardActive(batch.guard);
-        await this.ledger.ingestRows(state.scope,state.id,[...batch.rows.values()],{isCurrent:current});
+        await this.ledger.ingestRows(state.scope,state.id,[...batch.rows.values()],{isCurrent:current,onRows:this.onRows});
         if(!state.current())return;
         this.releaseLiveGroup(batch);state.batch=null;if(state.failureKind==='write'){state.failed=false;state.failureKind=null;state.failures=0;}if(current())state.persistedForegroundVersion=batch.foregroundVersion;
       }else{
@@ -626,7 +609,9 @@ export class DesktopUsage{
   }
   async ingestDisk(scope,id,jobDb,{isCurrent=()=>true}={}){
     const epoch=this.store.epoch,current=()=>!this.disposed&&this.owns()&&scope===this.writeScope()&&epoch===this.store.epoch&&isCurrent()===true;
-    if(!current())return;await this.ledger.ingestDisk(scope,id,jobDb,{isCurrent:current});
+    if(!current())return;
+    const result=await this.ledger.ingestDisk(scope,id,jobDb,{isCurrent:current,onRows:this.onRows});
+    if(result?.overflow&&current())await this.snapshot({sync:false,groups:this.quotaGroups?.(scope)||this.store.quota});
     if(!current())return;
     const state=this.liveStates.get(scope+':'+String(id).toLowerCase());
     if(state?.needsDisk&&state.backgroundRequested&&state.epoch===epoch&&this.liveRecoveryCurrent(state)){state.backgroundCommitted=true;this.scheduleLive(state,0);}
@@ -792,13 +777,14 @@ export class DesktopUsage{
     }
     const ledgerTarget=requestedScope==='account'?identity:'all';
     const value=await this.ledger.summary(ledgerTarget,Date.now(),{isCurrent:current,groups:identity?groups:null,quotaAccount:identity});if(!current())return null;
+    if(identity)this.onSummary?.(identity,value);
     if(scope!==undefined&&!value?.summaryStale&&identity&&!this.ledger.diskSummaryPending&&!this.ledger.usageWrites.size){
       const otherScope=requestedScope==='local'?identity:'all';
       const prefix=otherScope+':'+value.today;
       if(![...this.ledger.caches.keys()].some(k=>k.startsWith(prefix)))void this.ledger.summary(otherScope,Date.now(),{isCurrent:current,groups,quotaAccount:identity}).catch(()=>{});
     }
     const stillSyncing=syncing||value?.summaryStale===true;
-    return {...value,scope:requestedScope,accountKey:requestedScope==='local'?'all-local':identity,activeAccountKey:identity||null,accountAvailable:Boolean(identity),syncing:stillSyncing,status:stillSyncing?'syncing':this.status,missingConversations:this.missingConversations,confirmedMissingConversations:this.confirmedMissingConversations,retryingConversations:this.retryingConversations,persistenceError:this.store.usagePersistenceError===true||this.ledger.diskSummaryError===true};
+    return {...publicUsage(value),scope:requestedScope,accountKey:requestedScope==='local'?'all-local':identity,activeAccountKey:identity||null,accountAvailable:Boolean(identity),syncing:stillSyncing,status:stillSyncing?'syncing':this.status,missingConversations:this.missingConversations,confirmedMissingConversations:this.confirmedMissingConversations,retryingConversations:this.retryingConversations,persistenceError:this.store.usagePersistenceError===true||this.ledger.diskSummaryError===true};
   }
   dispose(){this.disposed=true;this.forceQueued=false;clearTimeout(this.continuation);this.continuation=null;clearTimeout(this.liveRecoveryTimer);this.liveRecoveryTimer=null;this.refreshLiveScope();this.fullRemaining.clear();this.fullJournal=null;this.fingerprints.clear();this.readFailures.clear();this.delegatedCandidates.clear();this.passSeen.clear();this.passFailures.clear();if(this.ledger){this.ledger._cache=null;this.ledger._diskSummaryRetry=null;this.ledger.caches?.clear?.();this.ledger.diskSummaryRetries?.clear?.();this.ledger.diskSignatures?.clear?.();}}
 }

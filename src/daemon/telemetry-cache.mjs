@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { attachUsageHooks, openDesktopUsage, quotaCollector } from './quota-collector.mjs';
 import { readUsageSnapshot, mergeRecoveredUsage } from './telemetry-cache-reader.mjs';
 import {
   GUID_RE, RPC_ROUTE_STORAGE, USAGE_CACHE_MAX_BYTES, USAGE_CACHE_MAX_PER_SCOPE,
@@ -234,6 +235,7 @@ export function releaseIdleTelemetry(tel, force = false) {
   const storeClient = tel._lazyStore?.client || null;
   const lsClient = tel._lazyLsClient && tel._lazyLsClient !== storeClient ? tel._lazyLsClient : null;
   const targets = [tel._lazyUsage, tel._lazyStore, lsClient];
+  if (tel._lazyUsage?.ledger) tel._nextUsageRevision = tel._lazyUsage.ledger.revision + 1;
   tel._lazyUsage = null;
   tel._lazyStore = null;
   tel._lazyLsClient = null;
@@ -276,13 +278,7 @@ export function syncClientCdpPort(tel, clientOrStore) {
 
 export async function ensureLazyDesktopUsage(tel) {
   if (tel._lazyUsage || !tel._lazyStore) return tel._lazyUsage;
-  const { DesktopUsage } = await import(new URL('../../vendor/pulse-dashboard/sidecars/panel/usage.mjs', import.meta.url).href);
-  tel._lazyUsage = new DesktopUsage(tel._lazyStore, { dataDir: resolveTelemetryDataDir(tel) });
-  tel._lazyStore.onTrajectory = (scope, id, raw, options) =>
-    typeof tel._lazyUsage.ingestLive === 'function' ? tel._lazyUsage.ingestLive(scope, id, raw, options) : tel._lazyUsage.ingest(scope, id, raw);
-  tel._lazyStore.onBackgroundResult = (scope, id, jobDb, options) =>
-    typeof tel._lazyUsage.ingestDisk === 'function' ? tel._lazyUsage.ingestDisk(scope, id, jobDb, options) : undefined;
-  return tel._lazyUsage;
+  return openDesktopUsage(tel, resolveTelemetryDataDir(tel));
 }
 
 function createRendererHistory() {
@@ -327,6 +323,7 @@ async function ensureLazySharedMetricsStore(tel) {
       ...(activePort ? { cdpPort: activePort } : {}),
     });
   }
+  if (!tel._lazyStore.onTrajectory && !tel._lazyUsage) attachUsageHooks(tel, tel._lazyStore);
   return tel._lazyStore;
 }
 
@@ -362,6 +359,7 @@ export async function ensureMetricsCollector(tel, entry = null) {
     if (entry) disposeEntryMetrics(tel, entry);
     store = await ensureLazySharedMetricsStore(tel);
   }
+  const collector = quotaCollector(tel, entry);
   return async (input) => {
     const callNow = Date.now();
     tel._lastTelemetryActivityAt = callNow;
@@ -390,10 +388,12 @@ export async function ensureMetricsCollector(tel, entry = null) {
       manualQuotaForceRefresh: Boolean(input?.manualQuotaForceRefresh),
       selectLatest: input?.selectLatest === false ? false : true,
       includeConversations: input?.includeConversations !== false,
+      includeQuota: input?.includeQuota !== false,
     };
-    const base = !isIsolatedCall && entry
-      ? await RPC_ROUTE_STORAGE.run({ owner: tel, preferredEntry: entry, scopeKey: 'local' }, () => activeStore.snapshot(snapParams))
-      : await activeStore.snapshot(snapParams);
+    if (!isIsolatedCall && input?.includeUsage === true && !tel._lazyUsage) {
+      await ensureLazyDesktopUsage(tel).catch(() => null);
+    }
+    const base = isIsolatedCall ? await activeStore.snapshot(snapParams) : await collector.snapshot(activeStore, snapParams);
     if (isIsolatedCall && !activeStore.owned()) throw new Error('renderer_document_replaced');
     if (isIsolatedCall && scopeKey === 'local' && entry && entry._usageScopeVerified !== true && (base?.connection === 'live' || base?.connection === 'degraded') && resolveUsageScopeKey({ entry }) === 'local') {
       const ids = [safeId, ...(Array.isArray(base?.conversations) ? base.conversations.slice(0, 8).map((c) => c?.id) : [])];
@@ -409,21 +409,10 @@ export async function ensureMetricsCollector(tel, entry = null) {
         }
       }
     }
-    let usageSnap = null;
-    if (!isIsolatedCall && input?.includeUsage === true) {
-      if (!tel._lazyUsage) {
-        await ensureLazyDesktopUsage(tel).catch(() => null);
-      }
-      if (tel._lazyUsage) {
-        if (input?.force) void tel._lazyUsage.sync(true);
-        usageSnap = await tel._lazyUsage
-          .snapshot({ groups: Array.isArray(base?.groups) ? base.groups : null })
-          .catch(() => null);
-      }
-    }
+    const snap = await collector.enrich(activeStore, isIsolatedCall ? isolatedSlot : null, base, input, callNow);
     const transportMode = activeStore.client?.server?.mode === 'renderer-proxy' ? 'renderer-proxy' : '';
     const scopeTag = isIsolatedCall && scopeKey && scopeKey !== 'local' ? { scopeKey } : {};
-    return { ...base, ...(transportMode ? { transport: transportMode } : {}), ...scopeTag, usage: usageSnap };
+    return { ...snap, ...(transportMode ? { transport: transportMode } : {}), ...scopeTag };
   };
 }
 

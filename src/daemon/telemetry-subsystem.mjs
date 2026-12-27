@@ -1,4 +1,5 @@
 // Obsidian Prism 遥测子系统（TelemetrySubsystem：封装 UsageService、4MB LRU 盘缓存、LS-RPC 60s 冷却与 Scope 隔离，无原型 Mixin）
+import { QuotaIntelligenceStore } from './quota-intelligence.mjs';
 import { QuotaForceRefreshGuard } from './quota-guard.mjs';
 import { resolveUsageCachePath } from './constants.mjs';
 import {
@@ -80,6 +81,8 @@ export class TelemetrySubsystem {
     this._telemetryInFlight = 0;
     this._customMetricsProvider = metricsProvider;
     this._telemetryDataDir = '';
+    this._quotaIntelligence = new QuotaIntelligenceStore();
+    this._quotaAccounts = new WeakMap();
     this._discoveredSubagentsByScope = null;
     this._rendererModelLabels = null;
     this._quotaForceRefreshGuard = new QuotaForceRefreshGuard({
@@ -196,6 +199,7 @@ export class TelemetrySubsystem {
     this._backendSummariesAt = 0;
     this._scopedTrajCache?.clear?.();
     this._scopedTrajInFlight?.clear?.();
+    this._quotaIntelligence.dispose();
     await this.waitPendingUsageFlush();
     this._usageDiskCache = null;
   }

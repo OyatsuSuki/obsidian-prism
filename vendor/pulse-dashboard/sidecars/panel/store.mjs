@@ -608,7 +608,7 @@ export class MetricsStore {
     return entry.pending;
   }
 
-  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, manualQuotaForceRefresh = false, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
+  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, manualQuotaForceRefresh = false, selectLatest = true, cdpPort = null, includeConversations = true, includeQuota = true } = {}) {
     if (cdpPort) this.setCdpPort(cdpPort);
     let connection = 'live', error = null, speed = null, sessionError = null, collection = null;
     try {
@@ -620,7 +620,7 @@ export class MetricsStore {
         this.serverPid = server.pid;
       }
       try {
-        await this.refreshQuota(force || quotaRefresh, { manualForce: manualQuotaForceRefresh });
+        if (includeQuota) await this.refreshQuota(force || quotaRefresh, { manualForce: manualQuotaForceRefresh });
       } catch (e) {
         connection = this.quota ? 'stale' : 'offline';
         error = e.message;
@@ -674,7 +674,7 @@ export class MetricsStore {
       serverTime: new Date().toISOString(),
       quotaContext: quotaContextKey(this.quotaScopeKey || this.client.server?.scopeKey || 'local', this.identity),
       quotaUpdatedAt: this.quotaAt ? new Date(this.quotaAt).toISOString() : null,
-      groups: this.quota || [],
+      groups: includeQuota ? this.quota || [] : [],
       ...(this.isUsingLocalGeminiApiKey ? { isUsingLocalGeminiApiKey: true } : {}),
       speed,
       conversations: includeConversations === false ? [] : this.summaries,

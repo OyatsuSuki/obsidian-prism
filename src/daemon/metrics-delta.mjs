@@ -27,6 +27,25 @@ function pickGroupsSig(groups) {
   });
 }
 
+function pickQuotaIntelligenceSig(qi) {
+  if (!qi?.pools) return undefined;
+  const fraction = n => Number.isFinite(n) ? +n.toFixed(2) : null;
+  const pools = Object.entries(qi.pools).map(([id, pool]) => [
+    id, pool.groupName, pool.poolKind, pool.summaryPace, ...['5h', 'weekly'].map(key => {
+      const w = pool.windows?.[key];
+      const lowOnly = w?.severity === 2 && w.paceDelta > -.2;
+      const gap = w?.severity > 0 && !lowOnly ? Math.round(-w.paceDelta * 100) : 0;
+      return w && [w.expired, w.severity, +lowOnly, gap, fraction(w.effectiveRemaining), fraction(w.expectedRemaining), w.isInterpolated, w.paceStatus,
+        w.resetAtMs, w.officialRemaining, w.observedEqTokens, w.observedRawTokens, w.observedRequests,
+        w.currentEstimatedCapacityEq, w.currentEstimatedCapacityRaw, w.baselineCapacityEq, w.baselineCapacityRaw,
+        w.bestModel, w.capacityDeltaRatio, w.confidence, w.localCoverageRatio, w.anomalyFiltered, w.stepGranularity, w.usesScheduleWeighting,
+        w.history?.length, w.history?.at(-1)?.windowEndMs];
+    }),
+  ]);
+  const profile = qi.scheduleProfile;
+  return [qi.version, profile?.activeDays, profile?.maturity, profile?.mode, pools];
+}
+
 function pickSpeedSig(speed) {
   if (!speed || typeof speed !== 'object') return null;
   const ctx = speed.context && typeof speed.context === 'object' ? speed.context : null;
@@ -126,6 +145,7 @@ export function computeMetricsSnapshotSig(snap, { includeConversations = true } 
     qAt: snap.quotaUpdatedAt ?? null,
     col: col ? [col.state ?? '', col.freshness ?? '', col.kind ?? '', col.lastSuccessAt ?? ''] : null,
     g: pickGroupsSig(snap.groups),
+    qi: pickQuotaIntelligenceSig(snap.quotaIntelligence),
     s: pickSpeedSig(snap.speed),
     cv: pickConversationsSig(snap.conversations, includeConversations),
   };
