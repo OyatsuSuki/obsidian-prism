@@ -16,6 +16,7 @@ import {
   markHeavyTrajectory,
 } from './telemetry-scope.mjs';
 import { getUsageDiskCacheScope, putUsageDiskCache } from './telemetry-cache.mjs';
+import { withExternalSummaries } from './telemetry-external.mjs';
 import {
   hasAnyLocalConversationFile,
   getDiscoveredSubagents,
@@ -292,17 +293,25 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
     }
     const allowDiskCache = !(hasEntrySession && scopeKey === 'local' && entry?._usageScopeVerified !== true);
     const diskCache = allowDiskCache ? getUsageDiskCacheScope(tel, scopeKey, false) : new Map();
+    const list = Array.isArray(rawItems) ? rawItems.slice(0, 16) : [];
+    // Keep producer data out of the shared backend cache, including on scope changes.
+    const canReadExternal = allowDiskCache && scopeKey === 'local' && (!entry || entry._usageScopeVerified === true);
+    const needsExternal = wantSummaries || list.some(item => !backendPack.byId.has(String(item?.id || '').toLowerCase()));
+    const external = canReadExternal && needsExternal && !backendPack.failed && !backendPack.deferred
+      ? (await tel.loadExternalUsageRecords?.())?.byId : null;
+    const summaries = wantSummaries && external?.size
+      ? withExternalSummaries(backendPack, external) : backendPack.list;
 
     if (action === 'list-summaries') {
       if (backendPack.failed) return { ok: false, scopeKey, records: [], summaries: [] };
       const cachedRecords = [];
       const presentIds = new Set();
-      for (const s of backendPack.list) {
+      for (const s of summaries) {
         const sid = String(s?.id || '').trim();
         if (!sid) continue;
         const lowerId = sid.toLowerCase();
         presentIds.add(lowerId);
-        const hit = diskCache.get(lowerId);
+        const hit = s.externalSource ? external.get(lowerId) : diskCache.get(lowerId);
         if (hit?.record?.days && !(s.isFork && !hit.forkSliced)) {
           const clean = sanitizeUsageRecord(sid, hit.record);
           cachedRecords.push({ id: sid, mode: 'full', record: hit.forkSliced && !clean.forkSliced ? { ...clean, forkSliced: 1 } : clean });
@@ -315,13 +324,12 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
           cachedRecords.push({ id: cleanArchived.cascadeId || key, mode: 'full', archived: true, record: cleanArchived });
         }
       }
-      return { ok: true, scopeKey, records: cachedRecords, summaries: backendPack.list, incomplete: backendPack.incomplete };
+      return { ok: true, scopeKey, records: cachedRecords, summaries, incomplete: backendPack.incomplete };
     }
 
-    const list = Array.isArray(rawItems) ? rawItems.slice(0, 16) : [];
     if (list.length === 0) {
       return wantSummaries
-        ? { ok: true, scopeKey, records: [], summaries: backendPack.list }
+        ? { ok: true, scopeKey, records: [], summaries }
         : { ok: true, scopeKey, records: [] };
     }
 
@@ -332,6 +340,15 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
       if (!GUID_RE.test(id)) continue;
       const lowId = id.toLowerCase();
       const backendSum = backendPack.byId.get(lowId) || null;
+      const ext = !backendSum && external?.get(lowId);
+      if (ext) {
+        records.push({
+          id, mode: 'full', subagent: ext.subagent, record: ext.record,
+          ...(ext.parentId ? { parentId: ext.parentId } : {}),
+          ...(ext.workspace ? { workspace: ext.workspace } : {}),
+        });
+        continue;
+      }
       const hasRpcSum = Boolean(backendSum && !backendSum._localDisk);
       const stepCount = Math.max(0, Number(item.stepCount || backendSum?.stepCount || 0));
       const lastModifiedSec = Math.max(0, Number(item.lastModifiedSec || backendSum?.lastModifiedSec || 0));
@@ -685,6 +702,6 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
       }
     }
     if (healedAnyWs && tel._backendSummariesCache instanceof Map) tel._backendSummariesCache.clear();
-    return wantSummaries ? { ok: true, scopeKey, records, summaries: backendPack.list } : { ok: true, scopeKey, records };
+    return wantSummaries ? { ok: true, scopeKey, records, summaries } : { ok: true, scopeKey, records };
   });
 }

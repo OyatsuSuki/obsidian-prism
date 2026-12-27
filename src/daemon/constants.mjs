@@ -151,6 +151,19 @@ export function resolveStorageGuardStatePath(customPath = null) {
   return path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-storage-guard-state.json');
 }
 
+export const EXTERNAL_USAGE_MAX_FILE_BYTES = 8 * 1024 * 1024;
+export const EXTERNAL_USAGE_MAX_FILES = 16;
+export const EXTERNAL_USAGE_MAX_PER_FILE = 8000;
+export const EXTERNAL_USAGE_MAX_TOTAL_RECORDS = 16000;
+
+export function resolveExternalUsageDir(customDir = null) {
+  const dir = (typeof customDir === 'string' && customDir.trim()) || process.env.PRISM_EXTERNAL_USAGE_DIR?.trim();
+  if (dir) return path.resolve(dir);
+  // Tests must explicitly supply a fixture rather than import the developer's usage.
+  if (process.env.NODE_TEST_CONTEXT) return null;
+  return path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-external-usage');
+}
+
 export function resolveUsageCachePath(customPath = null) {
   if (typeof customPath === 'string' && customPath.trim()) {
     return path.resolve(customPath.trim());
