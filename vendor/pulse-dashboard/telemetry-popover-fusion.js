@@ -4,14 +4,17 @@
  const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
  if (!G) return;
  const S = (typeof module === 'object' && module.exports) ? require('./classic-card-style.js') : (G.__agPrismClassicCardStyle || (typeof window !== 'undefined' ? window.__agPrismClassicCardStyle : null));
- if (!S) return;
+ const Q = typeof module === 'object' && module.exports ? require('./quota-pace-view.js') : G.__agPrismQuotaPaceView;
+ if (!S || !Q) return;
+ const { syncNativeQuotaAlerts, clearNativeQuotaAlerts } = Q;
  const {
   PORTAL_ID, CARD_ATTR, COMPACT_ATTR, CARD_CSS,
-  resolveLang, getT, markNoTr, mk, setTx, readHostVisuals, getPalCols,
-  fmtEtaCompact, formatPaceBadge, computeForecast, qWin, hasQuotaWin, groupMeta, chooseQuotaGroup,
-  detectCamp, computeLayerRatios, triggerCompactInsert, mkRefreshSvg, syncNativeQuotaAlerts, clearNativeQuotaAlerts,
+  getT, markNoTr, mk, setTx, readHostVisuals, getPalCols,
+  qWin, hasQuotaWin, groupMeta, chooseQuotaGroup,
+  detectCamp, computeLayerRatios, triggerCompactInsert, mkRefreshSvg,
  } = S;
 
+ const missingWeekly = g => hasQuotaWin(g) && !qWin(g.windows?.weekly || g.weekly);
  const activeCards = new Set();
  const displayModel = (speed) => [speed?.model, speed?.modelLabel, speed?.selectedModel]
   .map(v => String(v || '').trim()).find(v => v && !/^model_placeholder_/i.test(v)) || '';
@@ -86,7 +89,7 @@
   const vSt = {
    isDark: true, lightPreset: 'crystal', accentTone: 'cobalt', palette: 'obsidian',
    camp: 'gemini', critical: false, fill: 0.08, maxTokens: 512000, hoveredSlice: -1,
-   streaming: false, ratios: [0, 0, 0], used: 0, tpsStr: '', ttftStr: '', fmt: null,
+   streaming: false, ratios: [0, 0, 0], fmt: null,
   };
 
   const getVialCore = () => win?.__agVialCore || G.__agVialCore || (typeof require === 'function' ? (() => { try { return require('./vial-core.js'); } catch { return null; } })() : null);
@@ -171,7 +174,7 @@
    const vh = Number(win?.innerHeight || doc?.documentElement?.clientHeight || 800);
    const cw = Math.min(396, Math.max(260, vw - 24));
    const left = Math.max(12, Math.min(vw - cw - 12, Math.round(r.right - cw)));
-   const bottom = Math.max(12, Math.min(Math.max(12, vh - 300), Math.round(vh - r.top + 10)));
+   const bottom = Math.max(12, Math.min(Math.max(12, vh - 392), Math.round(vh - r.top + 10)));
    portal.style.left = `${left}px`;
    portal.style.top = 'auto';
    portal.style.bottom = `${bottom}px`;
@@ -180,19 +183,14 @@
   const updateBarReadout = (t) => {
    if (!refs) return;
    const fmt = vSt.fmt || ((n) => (n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(Math.round(n || 0))));
-   const h = vSt.hoveredSlice;
-   const names = [t.sys, t.msg, t.tool];
-   if (h >= 0 && h <= 2) {
-    const r = vSt.ratios[h] || 0;
-    const est = Math.round(r * vSt.maxTokens);
-    setTx(refs.tlL, `${names[h]} · ~${fmt(est)} (${(r * 100).toFixed(1)}%)`);
-   } else {
-    const parts = [];
-    if (vSt.ttftStr) parts.push(`TTFT ${vSt.ttftStr}`);
-    if (vSt.tpsStr) parts.push(`TPS ${vSt.tpsStr}`);
-    setTx(refs.tlL, parts.join(' · ') || `${t.sys} / ${t.msg} / ${t.tool}`);
-   }
-   setTx(refs.tlR, `${fmt(vSt.used)} / ${fmt(vSt.maxTokens).toUpperCase()}`);
+   const h = vSt.hoveredSlice, r = vSt.ratios[h] || 0;
+   [t.sys, t.msg, t.tool].forEach((name, i) => {
+    setTx(refs.legend[i].text, name);
+    const hover = i === h ? '1' : '0';
+    refs.legend[i].el.setAttribute('data-hover', hover);
+    refs.segs[i].setAttribute('data-hover', hover);
+   });
+   setTx(refs.tlR, h >= 0 ? `~${fmt(Math.round(r * vSt.maxTokens))} · ${(r * 100).toFixed(1)}%` : '');
   };
 
   const ensureDom = () => {
@@ -216,11 +214,10 @@
    const well = mk(doc, 'div', 'pv-well');
    const vhd = mk(doc, 'div', 'pv-hd');
    const vCap = mk(doc, 'span', '', 'CTX');
-   const vPct = mk(doc, 'strong', '', '0%');
+   const vPct = mk(doc, 'strong');
    vhd.appendChild(vCap); vhd.appendChild(vPct);
    const vslot = mk(doc, 'div', 'pv-slot');
-   const vft = mk(doc, 'div', 'pv-ft', '');
-   well.appendChild(vhd); well.appendChild(vslot); well.appendChild(vft);
+   well.appendChild(vhd); well.appendChild(vslot);
    rail.appendChild(well);
 
    // Header (grabbable to slosh the WebGL2 vial!)
@@ -243,7 +240,9 @@
    });
    acts.appendChild(cmpBtn); acts.appendChild(refBtn);
    const mtxt = mk(doc, 'span', 'mtxt', ''); mtxt.hidden = true;
-   hd.appendChild(mtitle); hd.appendChild(acts); hd.appendChild(mtxt);
+   for (const btn of [refBtn, cmpBtn]) Q.attachTip(doc, btn, () => ({ text: btn.getAttribute('aria-label') }));
+   Q.attachTip(doc, mtxt, () => mtxt.scrollWidth > mtxt.clientWidth ? { text: mtxt.textContent } : null);
+   hd.appendChild(mtxt); hd.appendChild(acts);
 
    // Grab-heading horizontal slosh interaction (authentic cd2519a physics!)
    hd.addEventListener('pointerdown', (ev) => {
@@ -261,34 +260,40 @@
    const heroTop = mk(doc, 'div', 'hero-top');
    const pctEl = mk(doc, 'span', 'pct', '0%');
    const subEl = mk(doc, 'span', 'sub', '');
-   heroTop.appendChild(pctEl); heroTop.appendChild(subEl);
-   const tokEl = mk(doc, 'span', 'tok', '0 / 512K tokens');
-   heroRow.appendChild(heroTop); heroRow.appendChild(tokEl);
+   const tokEl = mk(doc, 'span', 'tok');
+   heroTop.appendChild(mtitle); heroTop.appendChild(tokEl); heroTop.appendChild(subEl);
+   heroRow.appendChild(pctEl); heroRow.appendChild(heroTop);
 
    // Interactive 3-segment stratified minibar (hover highlights ring inside WebGL2 vial)
    const bw = mk(doc, 'div', 'pv-bw');
    const trk = mk(doc, 'div', 'pv-trk');
+   const setHov = (v) => {
+    if (vSt.hoveredSlice === v) return;
+    vSt.hoveredSlice = v;
+    updateBarReadout(getT(lastPayload?.lang, doc));
+    try { vial?.step?.(0.016); wakeVial(true); } catch {}
+   };
+   const tl = mk(doc, 'div', 'pv-tl'), legend = [];
    const segs = [0, 1, 2].map((idx) => {
     const s = mk(doc, 'span', 'pv-seg');
     s.setAttribute('data-layer-slice', String(idx));
-    const setHov = (v) => {
-     if (vSt.hoveredSlice === v) return;
-     vSt.hoveredSlice = v;
-     segs.forEach((el, k) => el.setAttribute('data-hover', k === v ? '1' : '0'));
-     updateBarReadout(getT(lastPayload?.lang, doc));
-     try { vial?.step?.(0.016); wakeVial(true); } catch {}
-    };
-    s.addEventListener('pointerenter', () => setHov(idx));
-    s.addEventListener('pointerleave', () => { if (vSt.hoveredSlice === idx) setHov(-1); });
+    const el = mk(doc, 'span', 'pv-lg'), text = mk(doc, 'span');
+    el.appendChild(mk(doc, 'i')); el.appendChild(text);
+    tl.appendChild(el);
+    legend.push({ el, text });
+    const enter = () => setHov(idx);
+    const leave = () => { if (vSt.hoveredSlice === idx) setHov(-1); };
+    for (const target of [s, el]) {
+     target.addEventListener('pointerenter', enter);
+     target.addEventListener('pointerleave', leave);
+    }
     trk.appendChild(s);
     return s;
    });
    const th = mk(doc, 'i', 'pv-th'); th.setAttribute('aria-hidden', 'true');
    trk.appendChild(th);
-   const tl = mk(doc, 'div', 'pv-tl');
-   const tlL = mk(doc, 'span', '', '');
-   const tlR = mk(doc, 'span', '', '');
-   tl.appendChild(tlL); tl.appendChild(tlR);
+   const tlR = mk(doc, 'span', 'pv-tr');
+   tl.appendChild(tlR);
    bw.appendChild(trk); bw.appendChild(tl);
 
    // Compact 3-col KPI strip + pills
@@ -307,20 +312,19 @@
    });
    const pillsEl = mk(doc, 'div', 'pills'); pillsEl.hidden = true;
 
-   // Authentic compact single-line quota section
+   // Account quota spans the vial and the context column.
    const qsec = mk(doc, 'section', 'pv-qt');
    const qhd = mk(doc, 'div', 'pv-qh');
-   const qTitleWrap = mk(doc, 'span', 'pv-qtitle');
-   const qtitle = mk(doc, 'span', '', 'Model Quota');
+   const qtitle = mk(doc, 'span', 'pv-qtitle', 'Model Quota');
    const qpace = mk(doc, 'span', 'qbadge', ''); qpace.hidden = true;
-   qTitleWrap.appendChild(qtitle); qTitleWrap.appendChild(qpace);
    const qtabs = mk(doc, 'div', 'pv-qtabs'); qtabs.hidden = true;
-   qhd.appendChild(qTitleWrap); qhd.appendChild(qtabs);
+   qhd.appendChild(qtitle); qhd.appendChild(qtabs); qhd.appendChild(qpace);
    const qrows = mk(doc, 'div', 'pv-qrows');
    qsec.appendChild(qhd); qsec.appendChild(qrows);
 
-   card.appendChild(rail); card.appendChild(hd); card.appendChild(heroRow);
-   card.appendChild(bw); card.appendChild(kpisEl); card.appendChild(pillsEl); card.appendChild(qsec);
+   const main = mk(doc, 'div', 'pv-main');
+   for (const el of [hd, heroRow, bw, kpisEl, pillsEl]) main.appendChild(el);
+   card.appendChild(rail); card.appendChild(main); card.appendChild(qsec);
    rootHost.appendChild(card);
    doc.body.appendChild(portal);
 
@@ -329,7 +333,7 @@
    card.addEventListener('pointerdown', (ev) => { ev?.stopPropagation?.(); });
    syncFsmAttr();
 
-   refs = { rail, vCap, vPct, vslot, vft, hd, mtitle, cmpBtn, refBtn, mtxt, pctEl, subEl, tokEl, bw, segs, tlL, tlR, kpiCells, pillsEl, qsec, qtitle, qpace, qtabs, qrows };
+   refs = { rail, vCap, vPct, vslot, hd, mtitle, cmpBtn, refBtn, mtxt, pctEl, subEl, tokEl, bw, segs, legend, tlR, kpiCells, pillsEl, qsec, qtitle, qpace, qtabs, qrows };
   };
 
   const splitValUnit = (raw) => {
@@ -342,9 +346,9 @@
    if (!refs) return;
    const groups = Array.isArray(snap?.groups) ? snap.groups.filter((g) => g && typeof g === 'object' && hasQuotaWin(g)) : [];
    while (refs.qtabs.firstChild) refs.qtabs.removeChild(refs.qtabs.firstChild);
-   while (refs.qrows.firstChild) refs.qrows.removeChild(refs.qrows.firstChild);
 
    if (!groups.length) {
+    refs.qrows.textContent = '';
     setTx(refs.qtitle, t.quotaTitle);
     refs.qpace.hidden = true;
     refs.qtabs.hidden = true;
@@ -355,7 +359,7 @@
    const activeModel = displayModel(snap?.speed);
    const cur = (selectedGroupId && groups.find((g) => String(g.id || g.groupId || g.name) === selectedGroupId)) || chooseQuotaGroup(groups, activeModel, win) || groups[0];
    const [, , fullName] = groupMeta(cur, t);
-   setTx(refs.qtitle, fullName);
+   setTx(refs.qtitle, groups.length > 1 ? t.quotaTitle : fullName);
 
    refs.qtabs.hidden = groups.length <= 1;
    if (groups.length > 1) {
@@ -374,60 +378,17 @@
     }
    }
 
-   const nowMs = Date.now();
-   const b5h = cur?.windows?.['5h'] || cur?.fiveHour;
-   const bWk = cur?.windows?.weekly || cur?.weekly;
-   const w5h = qWin(b5h);
-   const grpKey = String(cur?.id || cur?.groupId || cur?.name || fullName || '').trim().toLowerCase().slice(0, 32);
-   const winDefs = [
-    ['5h', t.fiveH, b5h],
-    ['weekly', t.weekly, bWk],
-   ];
-   let worstStatus = 'idle', minExhaustMs = Infinity;
-   const rank = { idle: 0, ok: 1, tight: 2, exhaust: 3 };
-   for (const [wk, label, rawB] of winDefs) {
-    const w = qWin(rawB);
-    if (!w) continue;
-    const fc = computeForecast(rawB, wk, nowMs, win, {
-     seriesKey: `${grpKey}:${wk}`,
-     sibling5hRem: wk === 'weekly' && w5h ? w5h.r : undefined,
-    });
-    const pct = Math.round(w.r * 100);
-    const st = fc?.status || (pct <= 15 ? 'exhaust' : pct <= 35 ? 'tight' : 'ok');
-    if (rank[st] > rank[worstStatus]) worstStatus = st;
-    if (st === 'exhaust' && Number.isFinite(fc?.exhaustInMs) && fc.exhaustInMs < minExhaustMs) minExhaustMs = fc.exhaustInMs;
-    const warn = pct <= 15 || st === 'exhaust' ? '2' : pct <= 35 || st === 'tight' ? '1' : '';
-    const eta = fc?.resetInMs > 0 ? fmtEtaCompact(fc.resetInMs) : '';
-
-    const row = mk(doc, 'div', 'qrow');
-    row.setAttribute('data-window', wk);
-    if (warn) row.setAttribute('data-warn', warn);
-    const lbl = mk(doc, 'span', 'qlbl', label);
-    const bar = mk(doc, 'div', 'qbar');
-    const fill = mk(doc, 'i', 'qs');
-    fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-    bar.appendChild(fill);
-    const val = mk(doc, 'span', 'qval', eta ? `${pct}% · ${eta}` : `${pct}%`);
-    row.appendChild(lbl); row.appendChild(bar); row.appendChild(val);
-    refs.qrows.appendChild(row);
-   }
-   const rLang = resolveLang(lang, doc);
-   refs.qpace.hidden = false;
-   refs.qpace.setAttribute('data-status', worstStatus);
-   setTx(refs.qpace, formatPaceBadge(worstStatus, Number.isFinite(minExhaustMs) ? minExhaustMs : null, rLang, t));
+   Q.renderQuotaRows(refs, cur, snap?.quotaIntelligence, lang, doc);
   };
 
-  const syncHostTheme = (vis, cols) => {
+  const syncHostTheme = (vis) => {
    if (!portal) return;
    if (!vis.isDark) portal.setAttribute('data-pv-light', '1'); else portal.removeAttribute('data-pv-light');
-   portal.setAttribute('data-pv-pal', vis.pal);
+   portal.setAttribute('data-pv-pal', vis.host ? 'host' : vis.pal);
+   portal.setAttribute('data-pv-accent', vis.accent);
    portal.setAttribute('data-pv-preset', vis.preset);
    portal.setAttribute('data-pv-corners', vis.corners);
    portal.setAttribute('data-pv-motion', vis.motion);
-   portal.style.setProperty('--g0', cols[0]);
-   portal.style.setProperty('--ac', cols[1]);
-   portal.style.setProperty('--em', cols[2]);
-   portal.style.setProperty('--sl', `${cols[1]}${vis.isDark ? '29' : '1f'}`);
   };
 
   const update = (payload) => {
@@ -459,27 +420,22 @@
    const streaming = Boolean(doc?.querySelector?.('[data-testid="input-cancel-button"],[data-testid="stop-button"],[data-testid="cancel-button"]'));
 
    // Sync theme & accent tokens
-   const cols = getPalCols(vis.isDark, vis.accent, false);
    const segCols = getPalCols(vis.isDark, vis.accent, crit);
-   syncHostTheme(vis, cols);
+   syncHostTheme(vis);
 
    setTx(refs.mtitle, t.ctxTitle);
-   refs.refBtn.title = t.refreshTip;
    refs.refBtn.setAttribute('aria-label', t.refreshTip);
 
    // Update WebGL2 vial state
    const prevFrac = vSt.fill;
    const prevCrit = vSt.critical;
-   const spKpi = kpis.find((k) => k.id === 'speed');
-   const ttKpi = kpis.find((k) => k.id === 'ttft');
    Object.assign(vSt, {
     isDark: vis.isDark, lightPreset: vis.preset, accentTone: vis.accent, palette: vis.pal,
     camp: detectCamp(model), critical: crit, fill: frac, maxTokens: max,
-    streaming, ratios, used, tpsStr: spKpi?.val || '', ttftStr: ttKpi?.val || '', fmt,
+    streaming, ratios, fmt,
    });
    refs.rail.setAttribute('data-level', crit ? 'crit' : pct >= 65 ? 'warn' : 'ok');
-   setTx(refs.vPct, `${pct}%`);
-   setTx(refs.vft, spKpi?.val || ratioStr);
+   setTx(refs.vPct, maxStr);
    mountVial();
    if (vial) {
     if (!prevCrit && crit) try { vial.impulse(0.85); } catch {}
@@ -490,17 +446,17 @@
    // Header & hero
    setTx(refs.pctEl, `${pct}%`);
    if (warnLv) refs.pctEl.setAttribute('data-warn', warnLv); else refs.pctEl.removeAttribute('data-warn');
-   setTx(refs.subEl, `${t.used} · ${Math.max(0, 100 - pct)}% ${t.free}`);
-   setTx(refs.tokEl, `${ratioStr} tokens`);
+   setTx(refs.subEl, `${100 - pct}% ${t.free}`);
+   setTx(refs.tokEl, ratioStr);
    if (pct >= 85) {
     refs.cmpBtn.hidden = false;
     const tip = t.compactTip.replace('{p}', String(pct));
-    refs.cmpBtn.title = tip; refs.cmpBtn.setAttribute('aria-label', tip);
+    refs.cmpBtn.setAttribute('aria-label', tip);
    } else {
     refs.cmpBtn.hidden = true;
    }
    refs.mtxt.hidden = !model;
-   if (model) setTx(refs.mtxt, model);
+   setTx(refs.mtxt, model);
 
    // Interactive 3-segment stratified minibar
    if (crit) refs.bw.setAttribute('data-warn', '1'); else refs.bw.removeAttribute('data-warn');
@@ -508,6 +464,7 @@
     const r = ratios[i] || 0;
     refs.segs[i].style.width = `${(r * 100).toFixed(2)}%`;
     refs.segs[i].style.setProperty('--sc', segCols[i]);
+    refs.legend[i].el.style.setProperty('--sc', segCols[i]);
     refs.segs[i].setAttribute('data-active', r > 0.002 ? '1' : '0');
    }
    updateBarReadout(t);
@@ -618,6 +575,7 @@
   };
 
   const close = (immediate = false) => {
+   Q.closeTip(doc, immediate || isDisposed());
    clrClose();
    clrOpenRaf();
    pendingPin = false; hovering = false; vSt.hoveredSlice = -1;
@@ -692,7 +650,7 @@
 
  const api = {
   PORTAL_ID, CARD_ATTR, CARD_CSS, CARD_STATES, CARD_TRANSITIONS,
-  createClassicCard, computeForecast, chooseQuotaGroup, computeLayerRatios, triggerCompactInsert, syncNativeQuotaAlerts, clearNativeQuotaAlerts, watchQuotaClicks, cleanup,
+  createClassicCard, missingWeekly, chooseQuotaGroup, computeLayerRatios, triggerCompactInsert, syncNativeQuotaAlerts, clearNativeQuotaAlerts, watchQuotaClicks, cleanup,
  };
  if (typeof module === 'object' && module.exports) { module.exports = api; return; }
  G.__agPrismTelFusion = api;

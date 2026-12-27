@@ -180,7 +180,7 @@
    doc.querySelectorAll(`[${NATIVE_ATTR}="1"]`).forEach((n) => { n.remove(); });
    try { getFusion()?.clearNativeQuotaAlerts?.(doc); } catch {}
   };
-  const ensureClassicCard = () => classicCard || (getFusion()?.createClassicCard ? (classicCard = getFusion().createClassicCard({ win, doc, onRefresh: (a) => refresh({ immediate: true, force: true, quotaRefresh: true, manualQuotaForceRefresh: true, includeQuota: true, conversationId: convIdForEl(win, doc, a || activeClassicFooter) }) })) : null);
+  const ensureClassicCard = () => classicCard ??= getFusion()?.createClassicCard?.({ win, doc, onRefresh: (a) => refresh({ immediate: true, quotaRefresh: true, manualQuotaForceRefresh: true, includeQuota: true }, convIdForEl(win, doc, a || activeClassicFooter)) });
   const buildClassicPayload = (f) => {
    const snap = snapFor(f), { kpis, pills } = buildPopoverRows(snap?.speed, getStrings(cfg.language), convIdForEl(win, doc, f));
    return { snap, lang: cfg.language, kpis, pills, pct: readNativeContextPct(doc, snap, trigFor(f)), fmtCompact: formatCompactTokens };
@@ -189,8 +189,11 @@
    const e = footMap.get(f), cc = ensureClassicCard();
    if (!cc || !e?.host) return;
    activeClassicFooter = f;
-   const ok = pin ? cc.togglePin(e.host, buildClassicPayload(f)) : (cc.cancelClose?.(), cc.open(e.host, buildClassicPayload(f), false), true);
-   if (ok) void refresh({ immediate: pin, includeQuota: true, force: !(Array.isArray(snapFor(f)?.groups) && snapFor(f).groups.length > 0), conversationId: convIdForEl(win, doc, f) });
+   const p = buildClassicPayload(f), groups = p.snap?.groups;
+   if (pin) { if (!cc.togglePin(e.host, p)) return; }
+   else { cc.cancelClose?.(); cc.open(e.host, p, false); }
+   const force = p.snap?.quotaDegraded || !groups?.length || groups.some(getFusion().missingWeekly);
+   void refresh({ immediate: pin, includeQuota: true, force, quotaRefresh: force }, convIdForEl(win, doc, f));
   };
   const cancelPop = () => { popTimers.splice(0).forEach(clearTimeout); };
   const resyncPop = () => {
@@ -198,7 +201,6 @@
    for (const ms of [60, 180]) popTimers.push(setTimeout(schedPop, ms));
   };
   const callRpc = (input) => new Promise((resolve) => {
-   // Both clients share IDs below the legacy 700M and 800M ranges.
    const hub = metricsHub(win, destroy), id = 1e8 + (++hub.seq & 0x1fffffff);
    const finish = (data) => {
     if (!pending.delete(finish)) return;
@@ -322,8 +324,9 @@
    if (!found?.popover) return;
    const { popover: pop, trigger } = found, ctxP = pop.querySelector?.('[data-testid="context-usage-panel"]'), qP = pop.querySelector?.('[data-testid="model-quota-panel"]'), wrap = ctxP?.parentElement, uCol = qP?.parentElement;
    if (ctxP && qP && wrap?.parentElement === pop && uCol?.parentElement === wrap) for (const [el, a] of [[pop, LAY_ATTRS[0]], [wrap, LAY_ATTRS[1]], [uCol, LAY_ATTRS[2]]]) if (el.getAttribute?.(a) !== '1') el.setAttribute?.(a, '1');
-   try { getFusion()?.syncNativeQuotaAlerts?.(pop, cfg.language, doc, win); } catch {}
-   const snap = snapFor(trigger), str = getStrings(cfg.language), { rows } = buildPopoverRows(snap?.speed, str, convIdForEl(win, doc, trigger));
+   const snap = snapFor(trigger);
+   try { getFusion()?.syncNativeQuotaAlerts?.(pop, cfg.language, doc, snap); } catch {}
+   const str = getStrings(cfg.language), { rows } = buildPopoverRows(snap?.speed, str, convIdForEl(win, doc, trigger));
    let sec = pop.querySelector?.(`[${NATIVE_ATTR}="1"]`);
    if (!rows.length) { sec?.remove?.(); return; }
    if (!sec) { sec = markNoTr(mk('div')); sec.setAttribute(NATIVE_ATTR, '1'); pop.appendChild(sec); }
@@ -343,7 +346,7 @@
   async function refresh(arg = false, target = null) {
    const o = arg && typeof arg === 'object' ? arg : { force: arg };
    const force = !!(o.force || o.immediate), freshContext = !!(o.freshContext || o.immediate);
-   const quotaRefresh = !!o.quotaRefresh, includeQuota = o.includeQuota ?? !!(isClassicStyle() && classicCard?.isOpen?.());
+   const quotaRefresh = !!o.quotaRefresh, want = o.includeQuota, includeQuota = want == null ? !!(isClassicStyle() && classicCard?.isOpen?.()) : isClassicStyle() && want;
    const cidArg = o.cascadeId || o.conversationId || target;
    if (!guardLive() || isOff()) return latestSnap;
    if ((isHome() && !quotaRefresh) || (doc?.hidden && !force)) { schedPoll(); return latestSnap; }
@@ -357,7 +360,7 @@
    }
    lastKey = key;
    capSet(revisions, key, revision, 16);
-   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, ...(o.manualQuotaForceRefresh ? { manualQuotaForceRefresh: true } : {}), includeQuota, selectLatest: true, includeConversations: false })
+   const p = callRpc({ conversationId: cid, force, freshContext, quotaRefresh, manualQuotaForceRefresh: o.manualQuotaForceRefresh, includeUsage: includeQuota && !!want, includeQuota, selectLatest: true, includeConversations: false })
     .then((snap) => {
      if (!snap || typeof snap !== 'object' || !guardLive() || revisions.get(key) !== revision) return latestSnap;
      if (revision < contextRevision && snap.quotaContext !== latestSnap?.quotaContext) return latestSnap;

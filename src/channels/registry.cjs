@@ -205,7 +205,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'homeStudio', channelNumber: 12, order: 120, tier: 'studio',
-    label: 'Home Studio Dashboard', configKeys: ['homeLayout'], files: ['src/frontend/usage-core.js', 'src/runtime/home-studio-storage.js', 'src/frontend/home-studio-panel.js', 'src/frontend/i18n-locales.js'],
+    label: 'Home Studio Dashboard', configKeys: ['homeLayout'], files: ['src/frontend/usage-core.js', 'src/runtime/home-studio-storage.js', 'src/frontend/home-studio-quotas.js', 'src/frontend/home-studio-panel.js', 'src/frontend/i18n-locales.js'],
     mountGlobal: '__agPrismHomeStudioPanel', probeExtraKeys: ['needsHomeStudioChannel'],
     respectSkippedByLiveCfg: true, budgetBytes: 64 * 1024,
     probeLines: [
@@ -228,6 +228,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       { path: 'vendor/pulse-dashboard/vial-2d.js' },
       { path: 'vendor/pulse-dashboard/vial-core.js' },
       { path: 'vendor/pulse-dashboard/classic-card-style.js', preprocess: 'css' },
+      { path: 'vendor/pulse-dashboard/quota-pace-view.js', preprocess: 'css' },
       { path: 'vendor/pulse-dashboard/telemetry-popover-fusion.js', preprocess: 'css' },
       { path: 'vendor/pulse-dashboard/telemetry-bar.js', preprocess: 'css' },
     ],

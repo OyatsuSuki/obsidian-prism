@@ -2217,10 +2217,11 @@ test('Battle 5: usage-core.js full 4-locale coverage (en/de zero Han CJK fallbac
     const qLbl = usageCore.quotaGroupLabel({ id: '' }, lang);
     const eta = usageCore.shortEta(90 * 60 * 1000, lang);
     const eta0 = usageCore.shortEta(0, lang);
-    const rst = usageCore.fmtResetTime(Math.floor(nowMs / 1000) + 5400, lang, Math.floor(nowMs / 1000));
-    const pace = usageCore.groupQuotaPace(grp, lang, nowMs);
+    const { COPY, badgeText } = require('../src/frontend/home-studio-quotas.js');
+    const pace = usageCore.uniformPace(grp.windows['5h'], '5h', nowMs);
+    const label = badgeText(COPY[lang === 'en' ? 1 : 3], '5h', pace);
     const dStr = usageCore.homeShortDate(usageCore.homeShortDateFormat(lang), dk);
-    for (const piece of [rAll, r30, hr, agg.funBook, qLbl, eta, eta0, rst, pace.label, pace.detail, dStr]) {
+    for (const piece of [rAll, r30, hr, agg.funBook, qLbl, eta, eta0, label, dStr]) {
       assert.ok(typeof piece === 'string' && piece.length > 0, `${lang} returned empty string`);
       assert.equal(HAN_RE.test(piece), false, `${lang} leaked Han CJK char in "${piece}"`);
     }

@@ -10,7 +10,7 @@
   const OPT_PFX = S_OPT.slice(15, -2), GLOB_TID = S_GLOB.slice(14, -2);
   const PERM_PRESET_PALETTE = frz({ request_review: pair('#34D399', '#059669'), default: pair('#60A5FA', '#2563EB'), auto: pair('#FBBF24', '#D97706'), turbo: pair('#F87171', '#DC2626') });
   function buildPermIconsCss() {
-    const H = 'html[data-ag-cs-style]', HL = `${H}[data-ag-cs-theme="light"]`, T = `${H} .agy-composer-footer ${S_TRIG}[${ATTR_PRESET}]`;
+    const H = 'html[data-ag-cs-style]', HL = `${H}[data-ag-cs-theme="light"]`, F = `${H} .agy-composer-footer ${S_TRIG}`, T = `${F}[${ATTR_PRESET}]`;
     const TH = `${T}:not(:disabled,[aria-disabled="true"],[data-disabled=""],[data-disabled="true"]):is(:hover,[aria-expanded="true"])`;
     const M = `${H} ${S_MENU}`, MI = `${M} :is(${S_OPT},${S_GLOB}[${ATTR_PRESET}])`, SEL = `${S_OPT}[data-ag-perm-selected="1"]`, MS = `${M} ${SEL}`;
     const ink = 'var(--ag-perm-ink)', I = '!important', cm = (p) => `color-mix(in srgb,${ink} ${p}%,transparent)`, bs = (p) => `box-shadow:inset 0 0 0 1px ${cm(p)}`, bg = (p) => `background-color:${cm(p)}${I}`;
@@ -21,7 +21,7 @@
       r.push(`${H} ${sel}{--ag-perm-ink:${pal.dark}}`, `${HL} ${sel}{--ag-perm-ink:${pal.light}}`);
     }
     return r.concat([
-      `${sv(T)}{color:${ink}${I};opacity:.96${I}}`, `${TH}{background:${cm(11)}${I};border-color:${cm(28)}${I}}`, `${sv(TH)}{opacity:1${I}}`,
+      `${sv(T)}{color:${ink}${I};opacity:1${I}}`, `${F}>span{overflow:clip visible${I}}`, `${TH}{background:${cm(11)}${I};border-color:${cm(28)}${I}}`,
       `${MI} [data-icon]{width:28px;height:28px;border-radius:7px;background:${cm(13)};${bs(24)};color:${ink}${I};transition:background-color .14s ease,box-shadow .14s ease}`,
       `${MI} [data-icon] svg{color:${ink}${I};opacity:1${I}}`, `${MI}:is(:hover,[data-highlighted]){${bg(8)};${bs(18)}${I}}`,
       `${MS}{${bg(11)};${bs(24)},inset 0 1px 0 rgba(255,255,255,.07)${I}}`, `${MS} [data-icon]{background:${cm(19)};${bs(36)}}`, `${HL} ${S_MENU} ${SEL}{${bg(10)};${bs(22)}${I}}`,
@@ -96,6 +96,6 @@
   }
   const api = { STYLE_ID, ATTR_PRESET, PERM_PRESET_PALETTE, PERM_ICONS_CSS, normPermPreset, readFiberPreset, readPermPreset, ensureStyle, sync, destroy };
   G.__agPrismPermIcons = api;
-  if (G.window && G.window !== G) G.window.__agPrismPermIcons = api;
+  if (G.window) G.window.__agPrismPermIcons = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);

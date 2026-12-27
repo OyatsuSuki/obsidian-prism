@@ -28,6 +28,7 @@ const DEFERRED_ROOT_MODULES = [
   'src/frontend/dual-mascot-rig.js',
   'src/frontend/settings-panel.js',
   'src/frontend/usage-core.js',
+  'src/frontend/home-studio-quotas.js',
   'src/frontend/home-studio-panel.js',
   'src/frontend/host-workbench-enhancer.js',
 ];
@@ -212,6 +213,8 @@ function preprocessPartToUnits(partName, rawSource, rootDir = path.resolve(__dir
   const glslCleaned = minifyEmbeddedGlslTemplates(rawSource);
   if (
     partName === 'src/frontend/settings-panel.js' ||
+    partName === 'src/frontend/home-studio-quotas.js' ||
+    partName === 'home-studio-quotas.js' ||
     partName === 'src/frontend/home-studio-panel.js' ||
     partName === 'settings-panel.js' ||
     partName === 'home-studio-panel.js'

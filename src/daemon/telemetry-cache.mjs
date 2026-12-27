@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveTrustedWindowsGeminiRootJunction } from '../utils/fs-safe.cjs';
+import { quotaContextKey } from './quota-guard.mjs';
+import { QuotaIntelligenceStore } from './quota-intelligence.mjs';
 import { readUsageSnapshot, mergeRecoveredUsage } from './telemetry-cache-reader.mjs';
 import {
   GUID_RE,
@@ -93,6 +95,8 @@ export function releaseIdleTelemetry(tel, force = false) {
   const storeClient = tel._lazyStore?.client || null;
   const lsClient = tel._lazyLsClient && tel._lazyLsClient !== storeClient ? tel._lazyLsClient : null;
   const targets = [tel._lazyUsage, tel._lazyStore, lsClient];
+  // The quota store outlives idle ledger instances, so its revisions must stay comparable.
+  if (tel._lazyUsage?.ledger) tel._nextUsageRevision = tel._lazyUsage.ledger.revision + 1;
   tel._lazyUsage = null;
   tel._lazyStore = null;
   tel._lazyLsClient = null;
@@ -150,16 +154,39 @@ export async function ensureLazyDesktopUsage(tel) {
   if (tel._lazyUsage || !tel._lazyStore) return tel._lazyUsage;
   const telemetryDataDir = resolveTelemetryDataDir(tel);
   const usageModUrl = new URL('../../vendor/pulse-dashboard/sidecars/panel/usage.mjs', import.meta.url);
-  const { DesktopUsage } = await import(usageModUrl.href);
-  tel._lazyUsage = new DesktopUsage(tel._lazyStore, { dataDir: telemetryDataDir });
-  tel._lazyStore.onTrajectory = (scope, id, raw, options) =>
-    typeof tel._lazyUsage.ingestLive === 'function'
-      ? tel._lazyUsage.ingestLive(scope, id, raw, options)
-      : tel._lazyUsage.ingest(scope, id, raw);
-  tel._lazyStore.onBackgroundResult = (scope, id, jobDb, options) =>
-    typeof tel._lazyUsage.ingestDisk === 'function'
-      ? tel._lazyUsage.ingestDisk(scope, id, jobDb, options)
-      : undefined;
+  const { DesktopUsage, LOCAL_SCOPE } = await import(usageModUrl.href);
+  if (tel._lazyUsage || !tel._lazyStore) return tel._lazyUsage;
+  const store = tel._lazyStore;
+  tel._quotaIntelligence.open(telemetryDataDir);
+  tel._lazyUsage = new DesktopUsage(store, {
+    dataDir: telemetryDataDir,
+    owns: () => store === tel._lazyStore,
+    quotaGroups: scope => tel._quotaIntelligence.groupsFor(scope),
+    onSummary: (scope, value) => {
+      if (store === tel._lazyStore && scope === store.identity) tel._quotaIntelligence.hydrateUsage(scope, value);
+    },
+    onRows: (scope, rows, revision) => {
+      if (store !== tel._lazyStore) return;
+      let key = scope;
+      if (scope === LOCAL_SCOPE) {
+        const ctx = RPC_ROUTE_STORAGE.getStore();
+        key = cachedAccount(tel, ctx?.owner === tel && ctx.preferredEntry || store, store);
+        if (typeof key !== 'symbol') return;
+      }
+      tel._quotaIntelligence.ingestUsageRows(key, rows, Date.now(), revision);
+    },
+  });
+  const usage = tel._lazyUsage;
+  usage.ledger.revision = tel._nextUsageRevision || 0;
+  // The shared store can emit rows inside snapshot(), before the caller has
+  // had a chance to reject a result for another renderer.
+  const accepts = scope => {
+    const ctx = RPC_ROUTE_STORAGE.getStore();
+    const renderer = ctx?.owner === tel && ctx.preferredEntry?.quotaAccountHash;
+    return !renderer || scope === renderer;
+  };
+  store.onTrajectory = (scope, id, raw, options) => accepts(scope) && usage.ingestLive(scope, id, raw, options);
+  store.onBackgroundResult = (scope, id, jobDb, options) => accepts(scope) && usage.ingestDisk(scope, id, jobDb, options);
   return tel._lazyUsage;
 }
 
@@ -189,6 +216,14 @@ export function disposeEntryMetrics(tel, entry) {
     store.history.clear();
     store.dispose();
   }, () => {});
+}
+
+// A forced no-quota refresh clears MetricsStore.identity as well as quota.
+// Never carry an inferred account across a renderer document or server change.
+function cachedAccount(tel, owner, store) {
+  const last = tel._quotaAccounts.get(owner);
+  return last && last.store === store && last.pid === store.serverPid &&
+    last.scope === store.serverScope && last.document === owner.sidebarDocument ? last.key : null;
 }
 
 export async function ensureMetricsCollector(tel, entry = null) {
@@ -244,6 +279,11 @@ export async function ensureMetricsCollector(tel, entry = null) {
     }
     store = tel._lazyStore;
   }
+  tel._quotaIntelligence ??= new QuotaIntelligenceStore();
+  const qi = tel._quotaIntelligence;
+  tel._quotaAccounts ??= new WeakMap();
+  qi.open(tel.resolveDataDir?.());
+  let anonymous = Symbol('anonymous quota');
   return async (input) => {
     const callNow = Date.now();
     tel._lastTelemetryActivityAt = callNow;
@@ -261,25 +301,43 @@ export async function ensureMetricsCollector(tel, entry = null) {
       includeConversations: input?.includeConversations !== false,
       includeQuota: input?.includeQuota !== false,
     };
+    if (!isolated && input?.includeUsage === true && !tel._lazyUsage) {
+      await ensureLazyDesktopUsage(tel).catch(() => null);
+    }
     const base = !isolated && entry
       ? await RPC_ROUTE_STORAGE.run({ owner: tel, preferredEntry: entry, scopeKey: 'local' }, () => store.snapshot(snapParams))
       : await store.snapshot(snapParams);
     if (isolated && !store.owned()) throw new Error('renderer_document_replaced');
+    const owner = entry || store;
+    const renderer = entry?.quotaAccountHash;
+    if (renderer && renderer !== store.identity) {
+      // Local windows can share a collector. Its data belongs to the other account.
+      tel._quotaAccounts.delete(owner);
+      return { connection: base.connection, serverTime: base.serverTime, stale: true, groups: [], usage: null,
+        ...(!store.identity && !snapParams.includeQuota && { speed: base.speed, collection: base.collection }),
+        quotaContext: quotaContextKey(store.serverScope || scopeKey || 'local', renderer),
+        quotaIntelligence: qi.buildSnapshot(renderer, [], callNow) };
+    }
+    const previous = cachedAccount(tel, owner, store);
+    if (previous !== anonymous && base?.groups?.length && !renderer && !store.identity) anonymous = Symbol('anonymous quota');
+    const accountKey = renderer || store.identity || (base?.groups?.length ? anonymous
+      : !snapParams.includeQuota && (previous === anonymous || typeof previous === 'string') && previous);
+    if (accountKey) {
+      tel._quotaAccounts.set(owner, { key: accountKey, store, pid: store.serverPid,
+        scope: store.serverScope, document: owner.sidebarDocument });
+    } else if (snapParams.includeQuota) tel._quotaAccounts.delete(owner);
+    if (base?.groups?.length) qi.observeQuotaGroups(accountKey, base.groups, callNow);
     let usageSnap = null;
-    if (!isolated && input?.includeUsage === true) {
-      if (!tel._lazyUsage) {
-        await ensureLazyDesktopUsage(tel).catch(() => null);
-      }
-      if (tel._lazyUsage) {
-        if (input?.force) void tel._lazyUsage.sync(true);
-        usageSnap = await tel._lazyUsage
-          .snapshot({ groups: Array.isArray(base?.groups) ? base.groups : null })
-          .catch(() => null);
-      }
+    if (!isolated && input?.includeUsage === true && tel._lazyUsage) {
+      if (input?.force) void tel._lazyUsage.sync(true);
+      usageSnap = await tel._lazyUsage.snapshot({ groups: qi.groupsFor(accountKey) }).catch(() => null);
+      if (entry?.quotaAccountHash && entry.quotaAccountHash !== accountKey) throw new Error('renderer_account_changed');
+      if (!tel._lazyUsage?.onSummary && typeof accountKey === 'string') qi.hydrateUsage(accountKey, usageSnap);
     }
     const transportMode = store.client?.server?.mode === 'renderer-proxy' ? 'renderer-proxy' : '';
     const scopeTag = isolated && scopeKey && scopeKey !== 'local' ? { scopeKey } : {};
-    return { ...base, ...(transportMode ? { transport: transportMode } : {}), ...scopeTag, usage: usageSnap };
+    const quotaIntelligence = qi.buildSnapshot(accountKey, base?.groups, callNow);
+    return { ...base, quotaIntelligence, ...(transportMode ? { transport: transportMode } : {}), ...scopeTag, usage: usageSnap };
   };
 }
 
@@ -327,7 +385,8 @@ export function loadUsageDiskCache(tel, beforeWrite = false) {
   catch { /* Busy or malformed: keep pending records separate until the original can be read. */ }
   if (!snapshot) {
     tel._usageReadRetryAt = Date.now() + 1500;
-    return tel._usageDiskCache ??= new Map();
+    tel._usageDiskCache ??= new Map();
+    return tel._usageDiskCache;
   }
   tel._usageReadRetryAt = 0;
   if (pending instanceof Map) {

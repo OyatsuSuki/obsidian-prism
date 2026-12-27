@@ -181,7 +181,7 @@ function createFusionDom({ lang = 'en', withShadow = true, title = 'obsidian-pri
         const i = el.parentElement.children.indexOf(el);
         return i >= 0 ? el.parentElement.children[i + 1] || null : null;
       },
-      get textContent() { return children.length && !text ? children.map((c) => c.textContent).join('') : text; },
+      get textContent() { return text + children.map((c) => c.textContent).join(''); },
       set textContent(v) { children.length = 0; text = String(v ?? ''); },
       get innerHTML() { return ''; },
       set innerHTML(v) {
@@ -1058,6 +1058,43 @@ test('A quota-only account switch invalidates remote summaries and trajectories 
   assert.equal((await read()).groups[0].windows['5h'].remaining, 0.95);
 });
 
+test('Conversation switches reuse fulfilled Redux quota only for the same account and server scope', async t => {
+  const cached = normalizeRendererQuotaSummary({
+    quotaSource: 'redux-cache', refreshCapable: false, fulfilled: true, fulfilledTimeStamp: Date.now() - 10000,
+    buckets: [quotaBucket(.23), { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: .74 }],
+  });
+  for (const [nextEmail, nextScope, reuse] of [
+    ['a@example.test', 'local', true],
+    ['b@example.test', 'local', false],
+    ['a@example.test', 'ssh:other', false],
+  ]) {
+    let email = 'a@example.test', scopeKey = 'local';
+    const store = new MetricsStore({
+      discover: () => ({ pid: 1, scopeKey }),
+      call(method) {
+        if (method === 'GetUserStatus') return { userStatus: { email, cascadeModelConfigData: {
+          clientModelConfigs: [{ label: 'Gemini', quotaInfo: { remainingFraction: .95, window: '5h' } }],
+        } } };
+        if (method === 'RetrieveUserQuotaSummary') return cached;
+      },
+      trajectory: async id => makeTrajectory(id),
+    }, { background: null, history: { load() {}, save() {} } });
+    t.after(() => store.dispose());
+    const read = conversationId => store.snapshot({ conversationId, quotaRefresh: true });
+    const a = await read(CID_1);
+    assert.equal(a.quotaSource, 'redux-cache');
+    assert.equal(a.groups[0].windows.weekly.remaining, .74);
+    email = nextEmail;
+    scopeKey = nextScope;
+    const b = await read(CID_2);
+    assert.equal(b.quotaContext === a.quotaContext, reuse);
+    assert.equal(b.quotaSource, reuse ? 'redux-cache' : 'user-status', email + ' ' + scopeKey);
+    assert.equal(b.groups[0].windows['5h'].remaining, reuse ? .23 : .95);
+    assert.equal(b.groups[0].windows.weekly.available, reuse);
+    if (reuse) assert.equal(b.groups[0].windows.weekly.remaining, .74);
+  }
+});
+
 test('Scope reset detaches pending quota reads and a late reply cannot clear the replacement request', async t => {
   const pending = [];
   const store = new MetricsStore({
@@ -1335,7 +1372,7 @@ test('trajectoryMetrics: cwuSharpDrop recovery & Issue #221 multimodal PDF 512K 
   assert.equal(cpIsolated.context.usedTokens, 163000);
 });
 
-test('Quota classification, pool selection, linear depletion forecast & multi-language pace status', () => {
+test('Quota classification, pool selection, uniform pace status', () => {
   const nowMs = Date.parse('2026-11-18T06:00:00.000Z');
   const unifiedGemini = {
     id: 'gemini',
@@ -1378,18 +1415,23 @@ test('Quota classification, pool selection, linear depletion forecast & multi-la
   assert.equal(usageCore.chooseQuotaGroup([dedicatedArgon, unifiedGemini, claudePool], 'Gemini 4 Carbon (High)')?.id, 'gemini');
   assert.equal(usageCore.chooseQuotaGroup([dedicatedArgon, unifiedGemini, claudePool], 'Claude Sonnet 4.6')?.id, 'claude');
 
-  // Forecast & pace
-  const fcOk = usageCore.quotaForecast(unifiedGemini.windows['5h'], '5h', nowMs);
-  assert.equal(fcOk.status, 'ok');
-  assert.ok(Math.abs(fcOk.endRemaining - 0.44) < 0.01);
-  const fcExhaust = usageCore.quotaForecast(dedicatedArgon.windows.weekly, 'weekly', nowMs);
-  assert.equal(fcExhaust.status, 'exhaust');
-  assert.equal(fcExhaust.willExhaust, true);
-  assert.equal(usageCore.groupQuotaPace(dedicatedArgon, 'zh-CN', nowMs).label, '提前耗尽');
-  assert.equal(usageCore.groupQuotaPace(unifiedGemini, 'en', nowMs).label, 'On track');
+  assert.equal(usageCore.uniformPace(unifiedGemini.windows['5h'], '5h', nowMs).paceStatus, 'slow');
+  assert.equal(usageCore.uniformPace(dedicatedArgon.windows.weekly, 'weekly', nowMs).paceStatus, 'critical');
 });
 
 // ==================== 3. Home Studio Model Colors, SVG Chart, Shell Decoupling & Storage Budget ====================
+
+test('Home Studio returns an empty expression when the quota module is missing', t => {
+  const { createStudioChannelBuilders } = require('../src/channels/builders-studio.cjs');
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-incomplete-studio-'));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const frontend = path.join(rootDir, 'src', 'frontend');
+  fs.mkdirSync(frontend, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'src/frontend/home-studio-panel.js'), path.join(frontend, 'home-studio-panel.js'));
+  const bundleCache = { getChannelMemCache: () => null, resolveChannelAssetsWithDiskCache: opts => opts.compileFn() };
+  const studio = createStudioChannelBuilders({ rootDir, bundleCache, loadLocalesModuleFresh: () => null });
+  assert.equal(studio.buildHomeStudioChannelExpression({ homeLayout: 'studio' }), '');
+});
 
 test('Home Studio model colors (10/16/32 unique), Models tab swatches/SVG chart, shell/body decoupling & prism rim preservation', () => {
   const models10 = [
@@ -1721,8 +1763,7 @@ test('usage-core analyzers, delta merge, Swarm subagent inheritance, heatGrid, c
   assert.doesNotThrow(() => JSON.stringify(merged));
   assert.equal(merged.days[expectedDay].total, 575);
   assert.equal(usageCore.shortEta(3600000n, 'en'), '1h 0m');
-  assert.equal(usageCore.durSec({ seconds: 3n, nanos: 500000000n }), 3.5);
-  assert.equal(usageCore.tsSec(BigInt(stepSec)), stepSec);
+  assert.equal(usageCore.uniformPace({ remaining: .5, resetAt: { seconds: BigInt(stepSec), nanos: 500000000n } }, '5h').resetAtMs, stepSec * 1000 + 500);
   assert.equal(usageCore.axisMax(12500n), 20000);
 });
 
@@ -2504,19 +2545,24 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
   const qPanel = env.makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } });
   qPanel.appendChild(env.makeNode('div', { text: 'Usage' }));
   const qListWrap = env.makeNode('div');
+  const hostRow = text => {
+    const row = env.makeNode('div');
+    row.appendChild(env.makeNode('span', { text }));
+    return row;
+  };
   const qGrpGemini = env.makeNode('div');
-  qGrpGemini.appendChild(env.makeNode('div', { text: 'Gemini Models' }));
-  qGrpGemini.appendChild(env.makeNode('div', { text: 'Weekly limit 68% left Resets in 5d' }));
-  qGrpGemini.appendChild(env.makeNode('div', { text: '5h limit 92% left Resets in 3h 40m' }));
+  qGrpGemini.appendChild(hostRow('Gemini Models'));
+  qGrpGemini.appendChild(hostRow('Weekly limit 68% left Resets in 5d'));
+  qGrpGemini.appendChild(hostRow('5h limit 92% left Resets in 3h 40m'));
   qListWrap.appendChild(qGrpGemini);
   const qGrpIdle = env.makeNode('div');
-  qGrpIdle.appendChild(env.makeNode('div', { text: 'GPT models' }));
-  qGrpIdle.appendChild(env.makeNode('div', { text: 'Weekly limit 100% left' }));
-  qGrpIdle.appendChild(env.makeNode('div', { text: '5h limit 100% left' }));
+  qGrpIdle.appendChild(hostRow('GPT models'));
+  qGrpIdle.appendChild(hostRow('Weekly limit 100% left'));
+  qGrpIdle.appendChild(hostRow('5h limit 100% left'));
   qListWrap.appendChild(qGrpIdle);
   const qGrpClaude = env.makeNode('div');
-  qGrpClaude.appendChild(env.makeNode('div', { text: 'Claude models' }));
-  qGrpClaude.appendChild(env.makeNode('div', { text: '5h limit 18% left Resets in 3h 20m' }));
+  qGrpClaude.appendChild(hostRow('Claude models'));
+  qGrpClaude.appendChild(hostRow('5h limit 18% left Resets in 3h 20m'));
   qListWrap.appendChild(qGrpClaude);
   qPanel.appendChild(qListWrap);
   uCol.appendChild(qPanel);
@@ -2635,26 +2681,26 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
     assert.equal(sr.querySelector('[data-kpi="cache"]')?.getAttribute('data-warn'), '2', 'Cache break must highlight cache KPI');
     assert.equal(sr.querySelectorAll('.pill').length, 2, 'Classic card must render Out/Think & Subagent pills');
 
-    // Quota section loads with includeQuota:true, selects Gemini group, and supports tab switch to Claude (exhaust badge)
-    assert.ok(rpcCalls.some((c) => c.includeQuota === true), 'Opening classic card must fetch quota snapshot');
+    // Quota section loads with includeQuota:true, selects Gemini group, and supports tab switch to Claude (critical pace)
+    assert.ok(rpcCalls.some((c) => c.includeQuota === true && c.includeUsage === true), 'Opening classic card must fetch quota snapshot');
     const qTabs = sr.querySelectorAll('.qtab');
     assert.equal(qTabs.length, 2, 'Must render multi-group quota switcher tabs');
     assert.equal(qTabs[0].getAttribute('aria-pressed'), 'true', 'Active model Gemini must preselect Gemini quota tab');
     qTabs[1].click();
     assert.equal(sr.querySelectorAll('.qtab')[1].getAttribute('aria-pressed'), 'true', 'Clicking Claude tab must switch active quota group');
-    const exhaustBadge = sr.querySelector('.qbadge[data-status="exhaust"]');
-    assert.ok(exhaustBadge && exhaustBadge.textContent.includes('提前耗尽') && exhaustBadge.textContent.includes('约'), `Fast-burning Claude 5h quota must show exhaust badge with ETA, got ${exhaustBadge?.textContent}`);
-
+    const criticalBadge = sr.querySelector('.qbadge[data-status="critical"]');
+    assert.equal(criticalBadge?.textContent, '5h 过快 −46%');
     // Manual refresh button forces quotaRefresh:true
     const beforeRef = rpcCalls.length;
     sr.querySelector('.rbtn').click();
     await sleep(10);
-    assert.ok(rpcCalls.slice(beforeRef).some((c) => c.includeQuota === true && c.quotaRefresh === true && c.manualQuotaForceRefresh === true), 'Refresh button must pass quotaRefresh:true');
+    assert.ok(rpcCalls.slice(beforeRef).some((c) => c.includeQuota === true && c.quotaRefresh === true && c.manualQuotaForceRefresh === true && c.includeUsage === true), 'Refresh button must pass quotaRefresh:true');
 
     // >=85% reveals /compact button and inserts /compact + closes classic card
     assert.equal(sr.querySelector('[data-ag-prism-compact-btn="1"]')?.hidden, true, 'No /compact button below 85%');
     usedTokens = 450000; // 88%
     await ctl.refresh(true);
+    assert.ok(!rpcCalls.at(-1).includeUsage, 'Background updates must not hydrate the usage ledger');
     const cmpBtn = sr.querySelector('[data-ag-prism-compact-btn="1"]');
     assert.ok(cmpBtn && cmpBtn.hidden === false && cmpBtn.textContent === '/compact', '/compact button must show at >=85%');
     assert.equal(sr.querySelector('.rail')?.getAttribute('data-level'), 'crit', '88% context must shift vial to crit level');
@@ -2672,7 +2718,7 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
     // 3) Live switch classic -> native: pure b339641 2-col minimal fusion, zero vial/compact/quota badges, includeQuota:false
     const callsBeforeNative = rpcCalls.length;
     ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'native', language: 'zh-CN' });
-    await ctl.refresh(true);
+    await ctl.refresh({ immediate: true });
     ctl.__test.syncNativePopover();
     assert.equal(env.doc.getElementById('ag-prism-pulse-card-portal'), null, 'Switching to native must tear down classic card portal');
     assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), '1', 'Native style must apply 2-col layout');
@@ -2681,17 +2727,21 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
     assert.equal(pop.querySelector('[data-ag-prism-vial-rail="1"]'), null, 'Native style must have zero vial rail');
     assert.equal(pop.querySelector('[data-ag-prism-compact-btn="1"]'), null, 'Native style must have zero /compact button');
     const nativeOk = qGrpGemini.querySelector('[data-ag-prism-quota-badge="1"]');
-    assert.ok(nativeOk && nativeOk.getAttribute('data-status') === 'ok' && nativeOk.textContent === '充裕', `Native style must show 充裕 badge for healthy group, got ${nativeOk?.getAttribute('data-status')}/${nativeOk?.textContent}`);
+    assert.ok(nativeOk && nativeOk.getAttribute('data-status') === 'on_pace' && nativeOk.textContent === '匀速', `Native style must show 匀速 badge for healthy group, got ${nativeOk?.getAttribute('data-status')}/${nativeOk?.textContent}`);
     const nativeIdle = qGrpIdle.querySelector('[data-ag-prism-quota-badge="1"]');
     assert.ok(nativeIdle && nativeIdle.getAttribute('data-status') === 'idle' && nativeIdle.textContent === '待命', `Native style must show 待命 badge for untouched 100% group, got ${nativeIdle?.getAttribute('data-status')}/${nativeIdle?.textContent}`);
-    const nativeExhaust = qGrpClaude.querySelector('[data-ag-prism-quota-badge="1"]');
-    assert.ok(nativeExhaust && nativeExhaust.getAttribute('data-status') === 'exhaust' && nativeExhaust.textContent.includes('提前耗尽') && nativeExhaust.textContent.includes('约'), `Native style must show zero-RPC exhaust badge with ETA on group header, got ${nativeExhaust?.textContent}`);
-    assert.ok(rpcCalls.slice(callsBeforeNative).every((c) => c.includeQuota === false), 'Native style must make zero quota RPCs');
+    const nativeCritical = qGrpClaude.querySelector('[data-ag-prism-quota-badge="1"]');
+    assert.equal(nativeCritical.getAttribute('data-status'), 'critical');
+    assert.equal(nativeCritical.textContent, '5h 过快 −49%');
+    assert.ok(qGrpClaude.querySelector('[data-ag-prism-qrow="1"]'));
+    assert.ok(rpcCalls.length > callsBeforeNative);
+    assert.ok(rpcCalls.slice(callsBeforeNative).every((c) => c.includeQuota === false && !c.includeUsage), 'Native style must make zero quota RPCs');
 
     // 4) Live switch native -> classic: immediately strips 2-col layout, native telemetry rows & native quota badges
     ctl.sync({ telemetryModule: 'auto', telemetryMetrics: 'speed,cache', telemetryPopoverStyle: 'classic', language: 'zh-CN' });
     assert.equal(pop.getAttribute('data-ag-prism-popover-2col'), null, 'Switching back to classic must strip 2-col attribute');
     assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'Switching back to classic must remove native telemetry section');
+    assert.equal(pop.querySelector('[data-ag-prism-qrow="1"]'), null);
     assert.equal(pop.querySelector('[data-ag-prism-quota-badge="1"]'), null, 'Switching back to classic must remove native quota badges');
 
     // 5) Instant session-switch refresh passes freshContext: true
@@ -2708,49 +2758,425 @@ test('Dual-Style Telemetry Popover: classic 512K optical glass vial card (defaul
   assert.equal(pop.querySelector('[data-ag-prism-native-telemetry="1"]'), null, 'destroy() must leave native popover clean');
 });
 
-test('Recent-consumption quota forecast: avoids false weekly exhaust alarms, reacts to real recent burn, and calms down when idle', () => {
-  const fusion = require('../vendor/pulse-dashboard/telemetry-popover-fusion.js');
+test('Uniform quota pace has identical fallback boundaries and localized chips on both channels', () => {
+  const home = require('../src/frontend/home-studio-quotas.js');
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
   const now = Date.now();
-  const makeWin = () => {
-    const map = new Map();
-    return {
-      localStorage: {
-        getItem: (k) => (map.has(k) ? map.get(k) : null),
-        setItem: (k, v) => { map.set(k, String(v)); },
-      },
-    };
+  for (const [remaining, left, status, label] of [
+    [1, .5, 'slow', 'Ample'], [1, .995, 'idle', 'Standby'],
+    [.75, .8, 'on_pace', 'On pace'], [.74, .8, 'fast', '5h Fast −6%'],
+    [.60, .8, 'critical', '5h Too fast −20%'], [.86, .8, 'slow', 'Ample'],
+    [.15, .1, 'critical', '5h Low'], [0, .5, 'critical', 'Used up'],
+  ]) {
+    const bucket = { remaining, resetAt: now + left * 18e6 };
+    const window = usageCore.uniformPace(bucket, '5h', now);
+    assert.equal(window.paceStatus, status);
+    assert.deepEqual(view.uniformPace(bucket, '5h', now), window);
+    assert.equal(home.badgeText(home.COPY[1], '5h', window), label);
+    for (let i = 0; i < 4; ++i) {
+      for (const wk of ['5h', 'weekly']) {
+        assert.equal(view.badgeText(view.COPY[i], wk, window), home.badgeText(home.COPY[i], wk, window));
+      }
+    }
+  }
+});
+
+test('Quota surfaces contain no retired predictions or hatched fills', () => {
+  for (const file of ['src/frontend/usage-core.js', 'src/frontend/home-studio-quotas.js', 'src/frontend/home-studio-panel.js',
+    ...['quota-pace-view', 'classic-card-style', 'telemetry-popover-fusion', 'telemetry-bar'].map(f => 'vendor/pulse-dashboard/' + f + '.js')]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, file), 'utf8'), /耗尽|Est\. empty|枯渇予測|erschöpft|repeating-linear-gradient/i, file);
+  }
+});
+
+function interpolatedQuota() {
+  return { officialRemaining: .8, effectiveRemaining: .63, expectedRemaining: .70, isInterpolated: true, paceDelta: -.07,
+    severity: 1, paceStatus: 'fast', currentEstimatedCapacityEq: 15800000, currentEstimatedCapacityRaw: 12000000,
+    observedEqTokens: 3000000, localCoverageRatio: .85, confidence: 'medium', baselineCapacityEq: 17900000,
+    history: [{ windowEndMs: Date.now(), capacityEq: 17900000, maxUsedFraction: .84, confidence: 'low' }], capacityDeltaRatio: -.12 };
+}
+
+test('Home skips empty quota groups without losing later windows or building empty cards', () => {
+  const { makeNode } = createFusionDom();
+  const home = require('../src/frontend/home-studio-quotas.js');
+  const mk = (tag, className, text, attrs) => makeNode(tag, typeof text === 'object' ? { className, attrs: text } : { className, text, attrs });
+  const ap = (p, ...nodes) => { nodes.filter(Boolean).forEach(n => p.appendChild(n)); return p; };
+  const grid = groups => home.render({ mk, ap, lang: 'en', u: usageCore, groups })[0];
+  const empty = [{ id: 'missing' }, { id: 'disabled', windows: { '5h': { available: false }, weekly: { disabled: true, remaining: .3 } } }];
+  assert.equal(grid(empty).children.length, 0);
+  const mixed = grid([...empty, { id: 'claude', windows: { '5h': { remaining: .8 }, weekly: { remaining: .9 } } }]);
+  assert.equal(mixed.querySelectorAll('.ag-cs-quota-card').length, 1);
+  assert.deepEqual(mixed.querySelectorAll('.ag-cs-quota-win-val').map(n => n.textContent), ['80%', '90%']);
+  assert.equal(mixed.querySelector('.ag-cs-quota-cap'), null);
+  assert.match(mixed.textContent, /Estimating capacity/);
+});
+
+test('Home and Classic preserve official quota while showing estimated use, history and schedule targets', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc, makeNode } = createFusionDom();
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const home = require('../src/frontend/home-studio-quotas.js');
+  const mk = (tag, className, text, attrs) => makeNode(tag, typeof text === 'object' ? { className, attrs: text } : { className, text, attrs });
+  const ap = (p, ...nodes) => { nodes.filter(Boolean).forEach(n => p.appendChild(n)); return p; };
+  const group = { id: 'claude', windows: { weekly: { remaining: .8 } } };
+  const weekly = { ...interpolatedQuota(), usesScheduleWeighting: true, linearExpectedRemaining: .64 };
+  const intel = { pools: { claude: { windows: { weekly } } } };
+  const [grid] = home.render({ mk, ap, lang: 'en', u: usageCore, groups: [group], intel });
+  assert.match(grid.textContent, /80% ≈63%/);
+  assert.match(grid.textContent, /Your schedule: 70% · clock: 64%/);
+  assert.match(grid.textContent, /≈15.8M eq●●○−12%/);
+  assert.match(grid.querySelector('.ag-cs-qbar-solid').style.cssText, /width:63%/);
+  const outline = grid.querySelector('.ag-cs-quota-est');
+  assert.match(outline.style.cssText, /right:20%;width:80%/);
+  assert.equal(outline.nextSibling, grid.querySelector('.ag-cs-qbar-solid'));
+  const hist = grid.querySelector('.ag-cs-quota-hist');
+  assert.deepEqual(hist.children.map(c => c.getAttribute('tabindex')), ['-1', '0']);
+  assert.match(hist.children[0].getAttribute('aria-label'), /84% used/);
+  let focused = false;
+  hist.children[0].focus = () => { focused = true; };
+  hist.onkeydown({ key: 'ArrowLeft', target: hist.children[1] });
+  assert.ok(focused);
+
+  const renderHome = intel => home.render({ mk, ap, lang: 'en', u: usageCore, groups: [group], intel })[0];
+  const cold = renderHome(null);
+  assert.match(cold.textContent, /Estimating capacity/);
+  assert.equal(cold.querySelector('.ag-cs-qbar-mark'), null);
+  assert.equal(cold.querySelector('.ag-cs-quota-est'), null);
+  const first = renderHome({ pools: { claude: { windows: { weekly: { ...weekly, history: [], baselineCapacityEq: null } } } } });
+  assert.equal(first.querySelector('.ag-cs-quota-hist'), null);
+  assert.match(first.textContent, /Raw tokens ≈12M · logged ≈3M · this device 85%/);
+  const refs = { qrows: makeNode('div'), qpace: makeNode('span') };
+  const draw = () => view.renderQuotaRows(refs, group, intel, 'en', doc);
+  draw();
+  const row = refs.qrows.querySelector('.qrow');
+  assert.match(row.textContent, /80% ≈63%/);
+  assert.equal(row.querySelector('.qs').style.width, '63%');
+  assert.equal(row.querySelector('.qe').style.right, '20%');
+  assert.equal(row.querySelector('.qe').style.width, '80%');
+  assert.match(row.querySelector('.qt').style.left, /^clamp\(4px, 70%/);
+  assert.match(row.getAttribute('aria-label'), /17.9M.*Raw tokens.*Confidence: medium/);
+  const foot = refs.qrows.querySelector('.qfoot');
+  assert.match(foot.textContent, /Full window.*15.8M/);
+  const capacity = foot.textContent;
+  row.dispatchEvent({ type: 'mouseenter' });
+  t.mock.timers.tick(120);
+  const tip = doc.getElementById('ag-prism-quota-tip').shadowRoot.querySelector('.tip');
+  assert.equal(tip.hidden, false);
+  assert.match(tip.textContent, /Estimated left≈63%.*Not yet reported≈17%.*Pace70%.*by clock alone, 64%/);
+  assert.match(tip.textContent, /Full window≈15.8M eq. tokens.*−12%.*Medium · 85% from this device/);
+  assert.doesNotMatch(tip.textContent, /Raw tokens/);
+  weekly.expectedRemaining = .72;
+  draw();
+  assert.equal(refs.qrows.querySelector('.qrow'), row);
+  assert.equal(foot.textContent, capacity);
+  assert.match(tip.textContent, /Pace72%/);
+  row.dispatchEvent({ type: 'mouseleave' });
+  t.mock.timers.tick(80);
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.hasAttribute('data-open'), false);
+  t.mock.timers.tick(100);
+  assert.ok(tip.hidden);
+  assert.equal(foot.textContent, capacity);
+  row.dispatchEvent({ type: 'focus' });
+  t.mock.timers.tick(120);
+  assert.equal(tip.hidden, false);
+  assert.equal(foot.textContent, capacity);
+  row.dispatchEvent({ type: 'blur' });
+  t.mock.timers.tick(80);
+  t.mock.timers.tick(100);
+  assert.ok(tip.hidden);
+  view.renderQuotaRows(refs, group, null, 'en', doc);
+  assert.equal(foot.textContent, 'Estimating capacity');
+  assert.ok(row.querySelector('.qe').hidden && row.querySelector('.qt').hidden);
+});
+
+function nativeTipFixture(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc, body, makeNode } = createFusionDom();
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const win = doc.defaultView = makeNode('window');
+  const pop = body.appendChild(makeNode('div'));
+  const panel = pop.appendChild(makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } }));
+  panel.appendChild(makeNode('div'));
+  const group = panel.appendChild(makeNode('div')).appendChild(makeNode('div'));
+  group.appendChild(makeNode('div', { text: 'Gemini models' }));
+  const add = text => group.appendChild(makeNode('div')).appendChild(makeNode('span', { text })).parentNode;
+  const row = add('5h limit 100% left Resets in 4h 31m'), idle = add('Weekly limit 100% left');
+  const sync = () => view.syncNativeQuotaAlerts(pop, 'zh-CN', doc);
+  const hover = (target = row.firstChild) => panel.dispatchEvent({ type: 'pointerover', target });
+  const host = () => doc.getElementById('ag-prism-quota-tip');
+  const tip = () => host()?.shadowRoot.querySelector('.tip');
+  const clear = () => view.clearNativeQuotaAlerts(doc);
+  t.after(clear);
+  sync();
+  return { doc, win, pop, row, idle, sync, hover, host, tip, clear };
+}
+
+test('Native full quota with a running 5h reset shows a tick while an untouched window stays unmarked', t => {
+  const { row, idle } = nativeTipFixture(t);
+  assert.equal(row.hasAttribute('tabindex'), false);
+  const line = row.querySelector('[data-qp="line"]');
+  assert.equal(line.querySelector('.qt').hidden, false);
+  assert.equal(line.textContent, '应余 90%');
+  assert.ok(idle.querySelector('.qt').hidden);
+  assert.equal(idle.querySelector('[data-qp="line"]').textContent, '');
+});
+
+test('Native quota tooltip waits 120ms, explains the tick and refreshes without host writes', t => {
+  const { doc, hover, host, tip, sync, idle, row } = nativeTipFixture(t);
+  hover();
+  t.mock.timers.tick(119);
+  assert.ok(tip()?.hidden);
+  t.mock.timers.tick(1);
+  assert.equal(tip().hidden, false);
+  assert.match(tip().textContent, /充裕比应余多 10%，可以放心用.*应余90%匀速用到重置时，此刻该剩这么多/);
+  assert.doesNotMatch(tip().querySelector('.mt').textContent, / · /, 'Approximate reset must omit the wall clock');
+  const root = host();
+  assert.equal(root.getAttribute('aria-hidden'), 'true');
+  const writes = [];
+  for (const el of [doc.body, ...doc.body.querySelectorAll('*'), ...doc.head.children]) {
+    for (const name of ['setAttribute', 'removeAttribute', 'appendChild', 'remove']) {
+      writes.push(t.mock.method(el, name));
+    }
+  }
+  sync();
+  assert.ok(writes.every(fn => fn.mock.callCount() === 0));
+  assert.equal(host(), root);
+  row.firstChild.textContent = '5h limit 40% left Resets in 3h';
+  sync();
+  assert.match(tip().textContent, /过快比应余少 20%.*应余60%/);
+  hover(idle);
+  assert.match(tip().textContent, /还没开始用/);
+});
+
+test('Quota tooltip fades out, resumes mid-exit and leaves no pending timer', t => {
+  const { win, row, idle, hover, tip, clear, host } = nativeTipFixture(t);
+  const panel = row.parentNode.parentNode.parentNode;
+  const state = () => [tip().hasAttribute('data-open'), tip().hidden];
+  const leave = () => panel.dispatchEvent({ type: 'pointerleave' });
+  hover();
+  t.mock.timers.tick(120);
+  assert.deepEqual(state(), [true, false]);
+  assert.equal(tip().getAttribute('data-side'), 'right');
+  leave();
+  t.mock.timers.tick(80);
+  assert.deepEqual(state(), [false, false]);
+  leave();
+  t.mock.timers.tick(60);
+  hover();
+  assert.deepEqual(state(), [true, false], 'Returning during the exit reopens without the 120ms wait');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(state(), [true, false], 'The cancelled exit timer must not hide a reopened tooltip');
+  win.dispatchEvent({ type: 'keydown', target: win });
+  assert.equal(tip().hidden, false);
+  t.mock.timers.tick(100);
+  assert.ok(tip().hidden);
+  hover();
+  leave();
+  t.mock.timers.tick(1000);
+  assert.ok(tip().hidden, 'Leaving during the open delay must never show the tooltip');
+  hover(idle);
+  t.mock.timers.tick(120);
+  leave();
+  t.mock.timers.tick(80);
+  const box = tip();
+  clear();
+  assert.ok(box.hidden);
+  t.mock.timers.tick(1000);
+  assert.equal(host(), null);
+});
+
+test('Quota tooltip slides only between rows and stays still when motion is off', t => {
+  const { doc, win, pop, row, idle, sync, hover, tip } = nativeTipFixture(t);
+  Object.assign(win, { innerWidth: 900, innerHeight: 500, getComputedStyle: () => ({ translate: '0px -12px' }) });
+  pop.getBoundingClientRect = () => ({ right: 600 });
+  row.getBoundingClientRect = () => ({ left: 350, top: 100, width: 240, height: 40, bottom: 140 });
+  idle.getBoundingClientRect = () => ({ left: 350, top: 160, width: 240, height: 40, bottom: 200 });
+  hover();
+  const box = tip(), runs = [];
+  Object.assign(box, { offsetWidth: 252, offsetHeight: 140 });
+  box.animate = (frames, timing) => {
+    const run = { frames, timing, cancelled: false, cancel() { run.cancelled = true; } };
+    runs.push(run);
+    return run;
   };
+  t.mock.timers.tick(120);
+  assert.equal(runs.length, 0, 'The first open uses the CSS transition');
+  row.firstChild.textContent = '5h limit 40% left Resets in 3h';
+  sync();
+  assert.equal(runs.length, 0, 'A telemetry refresh must not animate');
+  hover(idle);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].frames[0].translate, '0px -72px', 'An interrupted slide starts from the visible position');
+  assert.ok(runs[0].timing.duration > 120 && runs[0].timing.duration <= 180);
+  hover();
+  assert.ok(runs[0].cancelled);
+  assert.equal(runs.length, 2);
+  doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
+  hover(idle);
+  assert.equal(runs.length, 2);
+  assert.ok(box.hasAttribute('data-still'));
+  win.dispatchEvent({ type: 'keydown', target: win });
+  assert.ok(box.hidden, 'Motion off closes in the same turn');
+  doc.documentElement.setAttribute('data-ag-cs-motion', 'ultra');
+  win.__agPrismReducedMotion = () => true;
+  hover();
+  t.mock.timers.tick(120);
+  assert.ok(box.hasAttribute('data-still'), 'System reduced motion goes through the shared guard');
+});
 
-  // 1) Cold-start weekly with 68% left / 5d left and calm 5h (92% left) must NOT scream exhaust
-  const w1 = makeWin();
-  const fcCold = fusion.computeForecast({ remaining: 0.68, resetAt: now + 5 * 86400e3 }, 'weekly', now, w1, { seriesKey: 'gemini:weekly', sibling5hRem: 0.92 });
-  assert.notEqual(fcCold.status, 'exhaust', `Cold 68% weekly with calm 5h must not falsely alarm exhaust, got ${fcCold.status}`);
+test('Quota tooltip distinguishes eight outcomes and provides all 26 entries in each locale', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc, makeNode } = createFusionDom();
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const refs = { qrows: makeNode('div'), qpace: makeNode('span') };
+  const now = Date.now();
+  for (const [remaining, left, say] of [
+    [1, .5, '比应余多 50%，可以放心用'], [.5, .5, '和应余差不多，照常用就好'],
+    [.4, .5, '比应余少 10%，可以稍微放慢'], [.25, .5, '比应余少 25%，建议放慢或换个模型'],
+    [.1, .15, '只剩 10%，留给要紧的任务'], [0, .5, '已用完，等重置后恢复'],
+    [1, null, '还没开始用，首次使用后计时'], [0, -.1, '已到重置时间，等官方更新'],
+    [1, .995, '刚开始计时，稍后给出应余'],
+  ]) {
+    const bucket = { remaining, resetAt: left == null ? null : now + left * 18e6 };
+    view.renderQuotaRows(refs, { windows: { '5h': bucket } }, null, 'zh-CN', doc);
+    refs.qrows.querySelector('.qrow').dispatchEvent({ type: 'mouseenter' });
+    t.mock.timers.tick(120);
+    assert.equal(doc.getElementById('ag-prism-quota-tip').shadowRoot.querySelector('.say').textContent, say);
+  }
+  view.clearNativeQuotaAlerts(doc);
+  const src = fs.readFileSync(path.join(ROOT, 'vendor/pulse-dashboard/quota-pace-view.js'), 'utf8');
+  const copy = src.match(/const TIP_COPY = `([^`]+)`/)[1].split('\n');
+  assert.deepEqual(copy.map(line => line.split('|').length), [26, 26, 26, 26]);
+  for (const line of [copy[1], copy[3]]) assert.doesNotMatch(line, /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+});
 
-  // 2) Active heavy recent consumption (78% -> 68% in last 6h = 1.67%/h) MUST detect exhaust with concrete ETA
-  const w2 = makeWin();
-  const resetAt = now + 5 * 86400e3;
-  w2.localStorage.setItem('ag_prism_quota_hist_v1', JSON.stringify({
-    'gemini:weekly': [{ t: now - 6 * 3600e3, r: 0.78, ra: resetAt }],
-  }));
-  const fcHeavy = fusion.computeForecast({ remaining: 0.68, resetAt }, 'weekly', now, w2, { seriesKey: 'gemini:weekly', sibling5hRem: 0.72 });
-  assert.equal(fcHeavy.status, 'exhaust', 'Heavy recent 10%/6h weekly burn must trigger exhaust');
-  assert.equal(fcHeavy.recentBased, true);
-  assert.ok(fcHeavy.exhaustInMs > 24 * 3600e3 && fcHeavy.exhaustInMs < 4 * 86400e3, `Expected ~1.7d-3d ETA, got ${fcHeavy.exhaustInMs}`);
+test('Native quota tooltip prefers right, then left, then above and keeps an 8px viewport inset', t => {
+  const { win, pop, row, hover, tip } = nativeTipFixture(t);
+  Object.assign(win, { innerWidth: 900, innerHeight: 500 });
+  hover();
+  Object.assign(tip(), { offsetWidth: 252, offsetHeight: 140 });
+  for (const [right, left, top, x, y] of [
+    [600, 350, 240, 608, 190], [880, 500, 240, 240, 190], [880, 100, 240, 100, 92],
+    [880, 0, 10, 8, 58], [600, 350, 0, 608, 8], [880, 500, 460, 240, 352],
+  ]) {
+    pop.getBoundingClientRect = () => ({ right });
+    row.getBoundingClientRect = () => ({ left, top, height: 40, bottom: top + 40 });
+    hover();
+    t.mock.timers.tick(120);
+    assert.deepEqual([tip().style.left, tip().style.top], [x + 'px', y + 'px']);
+  }
+});
 
-  // 3) Quiet after earlier burst (68% -> 68% over last 2h) MUST calm down to ok
-  const w3 = makeWin();
-  w3.localStorage.setItem('ag_prism_quota_hist_v1', JSON.stringify({
-    'gemini:weekly': [{ t: now - 2 * 3600e3, r: 0.68, ra: resetAt }],
-  }));
-  const fcQuiet = fusion.computeForecast({ remaining: 0.68, resetAt }, 'weekly', now, w3, { seriesKey: 'gemini:weekly', sibling5hRem: 0.95 });
-  assert.equal(fcQuiet.status, 'ok', `Zero recent consumption over 2h must calm down to ok, got ${fcQuiet.status}`);
-  assert.equal(fcQuiet.exhaustInMs, null);
+test('Native quota tooltip ignores unrelated scrolling, dismisses detached targets and unbinds on cleanup', t => {
+  const { win, pop, row, idle, hover, tip, host, clear } = nativeTipFixture(t);
+  hover();
+  t.mock.timers.tick(120);
+  win.dispatchEvent({ type: 'scroll', target: idle });
+  assert.equal(tip().hidden, false);
+  row.remove();
+  win.dispatchEvent({ type: 'pointerover', target: pop });
+  assert.ok(tip().hidden);
+  hover(idle);
+  t.mock.timers.tick(120);
+  assert.equal(tip().hidden, false);
+  win.dispatchEvent({ type: 'scroll', target: pop });
+  assert.ok(tip().hidden);
+  clear();
+  assert.equal(host(), null);
+  idle.setAttribute('data-ag-prism-qrow', '1');
+  hover(idle);
+  assert.equal(host(), null);
+});
 
-  // 4) Real fast-burning 5h window (14% left, 3h left) still triggers exhaust with short ETA
-  const w4 = makeWin();
-  const fc5h = fusion.computeForecast({ remaining: 0.14, resetAt: now + 3 * 3600e3 }, '5h', now, w4, { seriesKey: 'claude:5h' });
-  assert.equal(fc5h.status, 'exhaust');
-  assert.ok(fc5h.exhaustInMs > 0 && fc5h.exhaustInMs < 3600e3, `Expected <1h ETA, got ${fc5h.exhaustInMs}`);
+test('Quota and Classic controls avoid OS titles and share the tooltip only for truncated model text', t => {
+  for (const file of ['quota-pace-view', 'classic-card-style', 'telemetry-popover-fusion']) {
+    const src = fs.readFileSync(path.join(ROOT, 'vendor/pulse-dashboard', file + '.js'), 'utf8');
+    assert.doesNotMatch(src, /\.title\s*=|setAttribute\(['"]title['"]/, file);
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc, makeNode } = createFusionDom();
+  const card = require('../vendor/pulse-dashboard/telemetry-popover-fusion.js').createClassicCard({ doc, win: {} });
+  t.after(() => card.destroy());
+  card.open(makeNode('div'), { lang: 'en', snap: {
+    speed: { model: 'Claude', context: { usedTokens: 490000, maxTokens: 512000 } },
+    groups: [{ id: 'claude', windows: { '5h': { remaining: .7 } } }],
+  } });
+  const sr = card.getPortal().shadowRoot;
+  const show = el => {
+    el.dispatchEvent({ type: 'mouseenter' });
+    t.mock.timers.tick(120);
+    return doc.getElementById('ag-prism-quota-tip').shadowRoot.querySelector('.tip');
+  };
+  for (const cls of ['.rbtn', '.pv-cmp']) {
+    const btn = sr.querySelector(cls);
+    assert.ok(btn.getAttribute('aria-label'));
+    assert.equal(show(btn).textContent, btn.getAttribute('aria-label'));
+  }
+  const model = sr.querySelector('.mtxt');
+  model.clientWidth = model.scrollWidth = 50;
+  assert.ok(show(model).hidden);
+  model.scrollWidth = 100;
+  const tip = show(model);
+  assert.equal(tip.textContent, 'Claude');
+  card.close(true);
+  assert.ok(tip.hidden);
+});
+
+test('Native quota sync ignores injected text, trusts host percent, and performs no second writes', () => {
+  const { doc, body, makeNode } = createFusionDom();
+  const { syncNativeQuotaAlerts, clearNativeQuotaAlerts } = require('../vendor/pulse-dashboard/telemetry-popover-fusion.js');
+  const pop = body.appendChild(makeNode('div'));
+  const panel = pop.appendChild(makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } }));
+  panel.appendChild(makeNode('div'));
+  const group = panel.appendChild(makeNode('div')).appendChild(makeNode('div'));
+  const header = group.appendChild(makeNode('div'));
+  header.appendChild(makeNode('span', { text: 'Claude models' }));
+  const row = group.appendChild(makeNode('div'));
+  const official = row.appendChild(makeNode('span', { text: '5h limit 80% left Resets in 3h' }));
+  const idle = group.appendChild(makeNode('div'));
+  idle.appendChild(makeNode('span', { text: 'Weekly limit 100% left' }));
+  const w = interpolatedQuota();
+  const snap = { quotaIntelligence: { pools: { claude: { groupId: 'claude', windows: { '5h': w } } } } };
+  const sync = () => syncNativeQuotaAlerts(pop, 'zh-CN', doc, snap);
+  sync();
+  const line = row.children.at(-1);
+  assert.equal(line.getAttribute('data-qp'), 'line');
+  assert.equal(line.getAttribute('data-ag-prism-quota-badge'), '1');
+  assert.match(header.children.at(-1).textContent, /5h 偏快 −7%/);
+  assert.match(line.textContent, /应余 70%.*15.8M/);
+  const idleLine = idle.querySelector('[data-qp="line"]');
+  assert.ok(idleLine);
+  assert.equal(idleLine.querySelector('.qs').style.width, '100%');
+  assert.ok(idleLine.querySelector('.qt').hidden);
+  assert.equal(idleLine.querySelector('span'), null);
+  assert.match(doc.getElementById('ag-prism-native-qbadge-css').textContent, />span>\.rounded-full\{display:none!important\}/);
+  line.appendChild(makeNode('span', { text: '周 3%' }));
+  let writes = 0;
+  for (const el of [doc.head, ...doc.head.children, header, ...header.children, row, line, ...line.children, idle, idleLine, ...idleLine.children]) {
+    for (const key of ['setAttribute', 'removeAttribute', 'appendChild', 'remove']) {
+      const original = el[key];
+      el[key] = (...args) => { writes++; return original.apply(el, args); };
+    }
+    const desc = Object.getOwnPropertyDescriptor(el, 'textContent');
+    Object.defineProperty(el, 'textContent', { ...desc, set(v) { writes++; desc.set.call(el, v); } });
+  }
+  sync();
+  assert.equal(writes, 0);
+  assert.equal(row.children.at(-1), line);
+  official.textContent = '5h limit 79% left Resets in 3h';
+  sync();
+  assert.match(row.textContent, /15.8M/);
+  official.textContent = '5h limit 78% left Resets in 3h';
+  sync();
+  assert.match(row.textContent, /应余 60%/);
+  assert.doesNotMatch(row.textContent, /15.8M/);
+  idle.children[0].textContent = 'Weekly limit 97% left';
+  sync();
+  assert.equal(idleLine.querySelector('.qs').style.width, '97%');
+  clearNativeQuotaAlerts(doc);
+  assert.equal(idle.getAttribute('data-ag-prism-qrow'), null);
+  assert.equal(row.getAttribute('data-ag-prism-qrow'), null);
+  assert.deepEqual(row.children, [official]);
 });
 
 test('Home Studio quota regression: proto3 empty window="", space/limit labels, flat buckets & Orchestrator (Neon) fallback grouping', async () => {
@@ -3926,4 +4352,246 @@ test('persistent read failure bounds pending usage by scope and priority across 
   assert.equal(getUsageDiskCacheScope(tel, 'local').size, 4000);
   assert.equal(total(), 8000);
   assert.equal(tel._usageCacheDirty, false);
+});
+
+test('Home and Classic discard readings from a previous reset before evaluating the current window', () => {
+  const { doc, makeNode } = createFusionDom();
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const now = Date.now();
+  for (const [wk, span] of [['5h', 18e6], ['weekly', 6048e5]]) {
+    const resetAtMs = now + span / 2;
+    const bucket = { remaining: .8, resetAt: new Date(resetAtMs).toISOString() };
+    const group = { id: 'gemini', windows: { [wk]: bucket } };
+    for (const previous of [{ resetAtMs: resetAtMs - span }, { expired: true, resetAtMs: resetAtMs - span },
+      { resetAtMs: now + 60000 }]) {
+      const cached = { ...interpolatedQuota(), ...previous };
+      const current = usageCore.uniformPace(bucket, wk, now, cached);
+      assert.deepEqual([current.officialRemaining, current.expectedRemaining, current.resetAtMs, current.paceStatus],
+        [.8, .5, resetAtMs, 'slow']);
+      const refs = { qrows: makeNode('div'), qpace: makeNode('span') };
+      view.renderQuotaRows(refs, group, { pools: { gemini: { windows: { [wk]: cached } } } }, 'en', doc);
+      assert.equal(refs.qpace.textContent, 'Ample');
+      assert.match(refs.qrows.querySelector('.qrow').getAttribute('aria-label'), /80% · Even pace: 50% left/);
+    }
+    const matching = { ...interpolatedQuota(), resetAtMs };
+    assert.equal(usageCore.uniformPace(bucket, wk, now, matching), matching);
+  }
+});
+
+test('M5 Home and Classic ignore exhausted cached readings after explicit or clock expiry', () => {
+  const { doc, makeNode } = createFusionDom();
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const home = require('../src/frontend/home-studio-quotas.js');
+  const mk = (tag, className, text, attrs) => makeNode(tag, typeof text === 'object' ? { className, attrs: text } : { className, text, attrs });
+  const ap = (p, ...nodes) => { nodes.filter(Boolean).forEach(n => p.appendChild(n)); return p; };
+  for (const expired of [false, true]) {
+    const resetAtMs = Date.now() + (expired ? 60000 : -60000);
+    const group = { id: '3p', windows: { weekly: { remaining: 0, expired, resetAt: new Date(resetAtMs).toISOString() } } };
+    const weekly = { resetAtMs, officialRemaining: 0, severity: 2, paceDelta: -.9, paceStatus: 'critical' };
+    for (const intel of [null, { pools: { '3p': { windows: { weekly } } } }]) {
+      const [grid] = home.render({ mk, ap, lang: 'en', u: usageCore, groups: [group], intel });
+      const refs = { qrows: makeNode('div'), qpace: makeNode('span') };
+      view.renderQuotaRows(refs, group, intel, 'en', doc);
+      for (const text of [grid.textContent, refs.qpace.textContent + refs.qrows.textContent]) {
+        assert.match(text, /Standby/);
+        assert.match(text, /100%/);
+        assert.doesNotMatch(text, /Used up|\b0%/);
+      }
+    }
+  }
+});
+
+test('M7 Native recognizes 3p and opaque Claude/GPT pools after groups clear', () => {
+  const { doc, body, makeNode } = createFusionDom();
+  const { syncNativeQuotaAlerts } = require('../vendor/pulse-dashboard/telemetry-popover-fusion.js');
+  const panel = body.appendChild(makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } }));
+  panel.appendChild(makeNode('div'));
+  const group = panel.appendChild(makeNode('div')).appendChild(makeNode('div'));
+  group.appendChild(makeNode('div')).appendChild(makeNode('span', { text: 'Claude and GPT models' }));
+  const row = group.appendChild(makeNode('div'));
+  row.appendChild(makeNode('span', { text: '5h limit 80% left Resets in 3h' }));
+  for (const [id, meta] of [['3p', {}], ['custom-3p-v2', {}], ['opaque', { groupName: 'Claude and GPT models' }], ['pool', { poolKind: '3p' }]]) {
+    const pools = { [id]: { ...meta, windows: { '5h': interpolatedQuota() } } };
+    syncNativeQuotaAlerts(body, 'en', doc, { groups: [], quotaIntelligence: { pools } });
+    assert.match(row.textContent, /15.8M/, id);
+  }
+  row.children[0].textContent = '5h limit 0% left Resets in 3h';
+  const expired = { expired: true, officialRemaining: 1, severity: 0, paceStatus: 'idle' };
+  syncNativeQuotaAlerts(body, 'en', doc, { groups: [], quotaIntelligence: { pools: { '3p': { windows: { '5h': expired } } } } });
+  assert.match(group.children[0].textContent, /Standby/);
+  assert.doesNotMatch(group.children[0].textContent, /Used up/);
+});
+
+test('M8 Home light warning colors override the more specific Ch1 declarations', () => {
+  const { CSS } = require('../src/frontend/home-studio-quotas.js');
+  for (const [level, color] of [['tight', '#92400E'], ['low', '#B91C1C']]) {
+    const rule = CSS.split('}').find(s => s.includes('[data-ag-cs-theme="light"]') && s.includes('.ag-cs-quota-pace[data-pace="' + level + '"]'));
+    assert.ok(rule?.replace(/\s/g, '').includes('color:' + color + '!important'));
+  }
+});
+
+test('Native single-bucket weekly quota puts one badge in the header and the track on the grid', () => {
+  const { doc, body, makeNode } = createFusionDom();
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const panel = body.appendChild(makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } }));
+  panel.appendChild(makeNode('div'));
+  const row = panel.appendChild(makeNode('div')).appendChild(makeNode('div'));
+  const header = row.appendChild(makeNode('span'));
+  header.appendChild(makeNode('span', { text: 'Argon weekly' }));
+  const value = row.appendChild(makeNode('span'));
+  value.appendChild(makeNode('div', { className: 'rounded-full' }));
+  value.appendChild(makeNode('span', { text: '97%' }));
+  row.appendChild(makeNode('div', { className: 'col-span-2', text: 'Resets in 3h' }));
+  for (let i = 0; i < 2; i++) view.syncNativeQuotaAlerts(body, 'en', doc);
+  const line = row.querySelector('[data-qp="line"]');
+  assert.ok(line?.parentNode === row);
+  assert.match(line.getAttribute('aria-label'), /^Wk 97%/);
+  assert.equal(line.hasAttribute('title'), false);
+  assert.equal(header.querySelectorAll('[data-ag-prism-quota-badge]').length, 1);
+  assert.equal(value.querySelector('.qp-track'), null);
+  view.clearNativeQuotaAlerts(doc);
+  assert.equal(row.getAttribute('data-ag-prism-qrow'), null);
+  assert.ok(value.querySelector('.rounded-full'));
+});
+
+test('Quota bars share fixed dark and light severity colors across all three surfaces', () => {
+  for (const file of ['vendor/pulse-dashboard/quota-pace-view.js', 'vendor/pulse-dashboard/classic-card-style.js', 'src/frontend/home-studio-quotas.js']) {
+    const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    for (const color of ['#66B992', '#338A60', '#EDA93F', '#B36A10', '#E5605B', '#AE2527']) assert.ok(source.includes(color), file + color);
+    const bars = source.split('\n').filter(line => /\.(qs|ag-cs-qbar-solid)\{/.test(line));
+    assert.ok(bars.length >= 3);
+    for (const rule of bars) assert.doesNotMatch(rule, /--ag-cs-accent|--ac\b|linear-gradient/);
+  }
+});
+
+test('Permission labels allow vertical ink overflow even without a recognized preset', () => {
+  const { PERM_ICONS_CSS } = require('../src/runtime/permission-icons.js');
+  assert.ok(PERM_ICONS_CSS.includes('[data-testid="permissions-selector-trigger"]>span{overflow:clip visible!important}'));
+});
+
+test('Classic Host card retains the vial palette and synchronizes the legend, metrics and quota tabs', t => {
+  const { doc, html, makeNode } = createFusionDom();
+  html.setAttribute('data-ag-cs-palette', 'host');
+  const win = { innerHeight: 600, __agVialCore: { mountPhysicalWaterVial: (_, opts) => opts } };
+  const card = require('../vendor/pulse-dashboard/telemetry-popover-fusion.js').createClassicCard({ doc, win });
+  t.after(() => card.destroy());
+  const anchor = makeNode('div');
+  anchor.getBoundingClientRect = () => ({ top: 120, right: 640, width: 80, height: 20 });
+  const weekly = { ...interpolatedQuota(), resetAtMs: Date.now() + 86400e3 };
+  const groups = [{ id: 'claude', windows: { '5h': { remaining: .7 }, weekly: { remaining: .8 } } },
+    { id: 'gemini', windows: { weekly: { remaining: 1 } } }];
+  const payload = { lang: 'zh-CN', snap: { speed: { model: 'Claude', context: { usedTokens: 368000, maxTokens: 512000 } },
+    groups, quotaIntelligence: { pools: { claude: { windows: { weekly } } } } } };
+  card.open(anchor, payload);
+  const portal = card.getPortal(), sr = portal.shadowRoot, state = card.getVial().getState;
+  assert.equal(portal.getAttribute('data-pv-pal'), 'host');
+  assert.equal(state().palette, 'obsidian');
+  assert.equal(portal.style.bottom, '208px');
+  assert.equal(sr.querySelector('.pv-qtitle').textContent, '模型配额');
+  assert.equal(sr.querySelectorAll('.qrow').length, 2);
+  assert.equal(sr.querySelector('.pv-hd').textContent, 'CTX512K');
+  assert.equal(sr.querySelector('.tok').textContent, '368K / 512K');
+  assert.equal(sr.querySelector('.sub').textContent, '28% 剩余');
+  assert.equal(sr.querySelector('.mtxt').textContent, 'Claude');
+  const row = sr.querySelector('[data-window="weekly"]');
+  assert.match(row.querySelector('.qeta').textContent, /^↻ /);
+  assert.equal(row.querySelector('.qval').textContent, '80% ≈63%');
+  assert.equal(row.querySelector('.qe').style.right, '20%');
+  assert.equal(row.querySelector('.qe').style.width, '80%');
+  const legend = sr.querySelectorAll('.pv-lg'), seg = sr.querySelectorAll('.pv-seg')[1];
+  assert.deepEqual(legend.map(el => el.textContent), ['系统', '对话', '工具']);
+  for (const target of [seg, legend[1]]) {
+    target.dispatchEvent({ type: 'pointerenter' });
+    assert.equal(state().hoveredSlice, 1);
+    assert.equal(seg.getAttribute('data-hover'), '1');
+    assert.equal(legend[1].getAttribute('data-hover'), '1');
+    assert.match(sr.querySelector('.pv-tr').textContent, /^~.* · .*%$/);
+    target.dispatchEvent({ type: 'pointerleave' });
+    assert.equal(sr.querySelector('.pv-tr').textContent, '');
+  }
+  seg.dispatchEvent({ type: 'pointerenter' });
+  card.close(true);
+  card.open(anchor, payload);
+  assert.equal(seg.getAttribute('data-hover'), '0');
+  groups.pop();
+  card.update(payload);
+  assert.equal(sr.querySelector('.pv-qtitle').textContent, 'Claude / GPT');
+});
+
+test('User-status fallback keeps only matching unexpired weekly quota and respects fresh weekly data', async t => {
+  const configs = [{ label: 'Claude', quotaInfo: { remainingFraction: .61, window: '5h' } }];
+  const store = new MetricsStore({ call: async method => method === 'GetUserStatus'
+    ? { userStatus: { cascadeModelConfigData: { clientModelConfigs: configs } } } : { groups: [] } }, { background: null });
+  t.after(() => store.dispose());
+  const weekly = { available: true, remaining: .8, resetAt: new Date(Date.now() + 86400e3).toISOString() };
+  const cached = (id, w) => ({ id, windows: { weekly: w } });
+  store.quota = [cached('gemini', { ...weekly, remaining: .2 }), cached('3p', weekly)];
+  await store.refreshQuota(true);
+  assert.equal(store.quotaDegraded, true);
+  assert.equal(store.quota[0].windows['5h'].remaining, .61);
+  assert.deepEqual(store.quota[0].windows.weekly, weekly);
+  for (const patch of [{ expired: true }, { resetAt: new Date(Date.now() - 1000).toISOString() }, { disabled: true }]) {
+    store.quota = [cached('3p', { ...weekly, ...patch })];
+    await store.refreshQuota(true);
+    assert.equal(store.quota[0].windows.weekly.available, false);
+  }
+  store.quota = [cached('3p', weekly), cached('claude', { ...weekly, remaining: .53 })];
+  await store.refreshQuota(true);
+  assert.equal(store.quota[0].windows.weekly.remaining, .53);
+  store.quota = [cached('3p', weekly)];
+  configs.push({ label: 'Claude', quotaInfo: { remainingFraction: .45, window: 'weekly' } });
+  await store.refreshQuota(true);
+  assert.equal(store.quota[0].windows.weekly.remaining, .45);
+});
+
+test('Classic recovers a missing weekly row by pool family, preferring exact IDs and rejecting expired estimates', () => {
+  const { doc, makeNode } = createFusionDom();
+  const { renderQuotaRows } = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const refs = { qrows: makeNode('div'), qpace: makeNode('span') };
+  const group = { id: 'claude', windows: { '5h': { remaining: .6 }, weekly: { available: false } } };
+  const weekly = { ...interpolatedQuota(), resetAtMs: Date.now() + 86400e3 };
+  const pools = { gemini: { windows: { weekly: { ...weekly, officialRemaining: .21 } } }, opaque: { poolKind: '3p', windows: { weekly } } };
+  const draw = () => renderQuotaRows(refs, group, { pools }, 'en', doc);
+  draw();
+  assert.deepEqual(refs.qrows.querySelectorAll('.qrow').map(el => el.getAttribute('data-window')), ['5h', 'weekly']);
+  assert.match(refs.qrows.textContent, /80% ≈63%/);
+  delete group.windows.weekly;
+  pools.claude = { windows: { weekly: { ...weekly, officialRemaining: .92 } } };
+  draw();
+  assert.match(refs.qrows.textContent, /92%/);
+  delete pools.claude;
+  pools['3p'] = { windows: { weekly } };
+  pools.opaque.windows.weekly = { ...weekly, expired: true };
+  draw();
+  assert.match(refs.qrows.textContent, /80% ≈63%/);
+  delete pools['3p'];
+  for (const patch of [{ expired: true }, { resetAtMs: Date.now() - 1000 }, { officialRemaining: null }, { officialRemaining: 1.1 }]) {
+    pools.opaque.windows.weekly = { ...weekly, ...patch };
+    draw();
+    assert.equal(refs.qrows.querySelectorAll('.qrow').length, 1);
+  }
+});
+
+test('Opening Classic requests fresh quota on degraded or incomplete snapshots', async t => {
+  const { doc, body, makeNode } = createFusionDom(), calls = [];
+  const footer = body.appendChild(makeNode('div', { className: 'agy-composer-footer' }));
+  const windows = { '5h': { remaining: .6 }, weekly: { remaining: .7 } };
+  const snap = { groups: [{ id: 'claude', windows }], quotaDegraded: true };
+  const win = { __agPrismMetricsBridge: { getMetrics(input) { calls.push(input); return snap; } } };
+  const ctl = telemetryBar.createTelemetryController({ doc, win });
+  t.after(() => ctl.destroy());
+  await ctl.refresh(true);
+  const button = footer.querySelector('#ag-prism-pulse-bar').shadowRoot.querySelector('button.bar');
+  for (const expected of [true, false, true]) {
+    const before = calls.length;
+    button.click();
+    assert.equal(calls.length, before + 1);
+    assert.equal(calls.at(-1).force, true);
+    assert.equal(calls.at(-1).quotaRefresh, expected);
+    assert.equal(calls.at(-1).includeQuota, true);
+    assert.ok(!calls.at(-1).manualQuotaForceRefresh);
+    button.click();
+    if (snap.quotaDegraded) snap.quotaDegraded = false;
+    else windows.weekly = { available: false };
+  }
 });

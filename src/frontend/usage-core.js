@@ -12,7 +12,7 @@
     const lo = S(l || '').trim().toLowerCase();
     return !lo ? 'en' : /^(?:yue|zh)(?:$|[-_])/.test(lo) ? 'zh-CN' : lo.match(/^(en|ja|de)(?:$|[-_])/)?.[1] || 'en';
   };
-  const pick4 = (arr, l) => { const i = L4.indexOf(resolveLang(l)); return arr[i >= 0 ? i : 1] ?? arr[1]; };
+  const pick4 = (arr, l) => arr[L4.indexOf(resolveLang(l))] ?? arr[1];
   const HOME_RANGES = 'all|0|全部,All,全期間,Alle;30d|30|30 天,30d,30日間,30T;7d|7|7 天,7d,7日間,7T'.split(';').map((s) => {
     const [id, d, ls] = s.split('|'), a = ls.split(',');
     return { id, days: +d, labelZh: a[0], labelEn: a[1], labels: Object.fromEntries(L4.map((k, i) => [k, a[i]])) };
@@ -203,22 +203,12 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
   };
 
   const L4_T = `你的 Token 用量相当于 {c} {u}{t}。|You've used ~{c}× the tokens in {t}.|消費トークン数は{t} {c} {u}分に相当します。|Verbraucht: ~{c}× die Token von {t}.
-预计 {e}后耗尽|Est. empty in {e}|約{e}で枯渇予測|Leer in ~{e}
-{e}后重置 · 预计结余 {p}%|Resets in {e} · Est. {p}% left|{e}後に更新 · 予測残 {p}%|Reset in {e} · Ca. {p}%
 模型配额|Quota Pool|クォータ|Kontingent
-即将刷新|Refreshing|間もなく更新|Aktualisiert
-提前耗尽|Depleting early|早期枯渇予測|Bald erschöpft
-配速偏紧|Burning fast|消費やや速め|Hoher Verbrauch
-配额充裕|On track|ペース良好|Im Plan
-待命充裕|Standby|待機中|Bereit
-偏快|Fast|速め|Schnell
-正常|On pace|適正|Im Takt
-偏慢|Slow|緩やか|Langsam
-应余 {p}%|Exp {p}%|目安 {p}%|Soll {p}%`.split('\n').map((s) => s.split('|'));
+即将刷新|Refreshing|間もなく更新|Aktualisiert`.split('\n').map((s) => s.split('|'));
   const t4 = (i, l) => pick4(L4_T[i], l);
 
-  // ── v0.9.1 Quota Pools, Argon Weekly Allowance & Linear Depletion Forecast ──
-  const Q_AR = /argon|wtu/i, Q_CL = /claude|anthropic|gpt|openai/i, Q_GM = /gemini|google|neon|carbon|hydrogen|helium|(?:^|[^a-z0-9])m(?:427|535)(?![a-z0-9])|orchestrator/i;
+  // ── v0.9.1 Quota Pools, Argon Weekly Allowance ──
+  const Q_AR = /argon|wtu/i, Q_CL = /claude|anthropic|gpt|openai|(?:^|[-_\s])3p(?:$|[-_\s])/i, Q_GM = /gemini|google|neon|carbon|hydrogen|helium|(?:^|[^a-z0-9])m(?:427|535)(?![a-z0-9])|orchestrator/i;
   const qKindOf = (s, fb) => (!fb && Q_AR.test(s) ? 'gemini-argon' : Q_CL.test(s) ? 'claude' : Q_GM.test(s) ? 'gemini' : fb && Q_AR.test(s) ? 'gemini-argon' : '');
   const quotaGroupKind = (g) => (!isObj(g) ? 'other' : qKindOf([g.id, g.groupId, g.name, g.label, g.displayName, g.windows?.['5h']?.id || g.fiveHour?.id, g.windows?.weekly?.id || g.weekly?.id].join(' ')) || (g.description && qKindOf(g.description, 1)) || 'other');
   const Q_KIND_LBL = { 'gemini-argon': 'Gemini (Argon)', claude: 'Claude / GPT', gemini: 'Gemini' };
@@ -234,49 +224,27 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
     const d = fl(s / 86400), h = fl((s % 86400) / 3600), m = fl((s % 3600) / 60), u = pick4(ETA_U, l).split('|');
     return d > 0 ? `${d}${u[0]}${u[4]}${h}${u[1]}` : h > 0 ? `${h}${u[1]}${u[4]}${m}${u[2]}` : `${mx(1, m)}${u[3]}`;
   };
-  const shortEta = (ms, l) => { l = resolveLang(l); const v = numOr(ms); return v > 0 && fin(v) ? fmtEtaSec(mx(1, rd(v / 1000)), l) : t4(4, l); };
-  const paceOf = (r, e, d) => (r <= .01 && e > .02) || d <= -.05 ? 'fast' : d >= .05 ? 'slow' : 'on_track';
-  const quotaForecast = (bucket, windowKey, nowMs = Date.now()) => {
-    const rem = quotaRemaining(bucket);
+  const shortEta = (ms, l) => { l = resolveLang(l); const v = numOr(ms); return v > 0 && fin(v) ? fmtEtaSec(mx(1, rd(v / 1000)), l) : t4(2, l); };
+  const uniformPace = (bucket, wk, nowMs = Date.now(), cached) => {
+    let rem = quotaRemaining(bucket);
     if (rem === null) return null;
-    const now = numOr(nowMs), spanMs = windowKey === 'weekly' ? 6048e5 : 18e6, r0 = numOr(bucket?.resetAt ?? bucket?.resetTime);
-    const resetMs = isN(r0) ? (r0 > 1e11 ? r0 : r0 * 1000) : (tsToMs(r0) || NaN);
-    const leftMs = fin(resetMs) ? mx(0, mn(spanMs, resetMs - now)) : 0;
-    const expectedRemaining = leftMs && leftMs < spanMs && (rem < .995 || leftMs < spanMs * .98) ? +(leftMs / spanMs).toFixed(4) : null;
-    const paceDelta = expectedRemaining === null ? null : +(rem - expectedRemaining).toFixed(4);
-    const paceTrend = expectedRemaining === null ? 'idle' : paceOf(rem, expectedRemaining, paceDelta);
-    const mk = (endRemaining, forecastDrop, willExhaust, exhaustInMs, paceRatio, status) => ({
-      window: windowKey, remaining: rem, endRemaining, forecastDrop, willExhaust, exhaustInMs, paceRatio, status,
-      resetAtMs: fin(resetMs) ? resetMs : null, resetInMs: leftMs, expectedRemaining, paceDelta, paceTrend,
-    });
-    if (!leftMs) return mk(rem, 0, false, null, 0, rem < 1 ? 'ok' : 'idle');
-    const elapsedMs = spanMs - leftMs, used = 1 - rem;
-    if (used < 0.005 || elapsedMs < 18e4) return mk(rem, 0, rem <= 0.005, rem <= 0.005 ? 0 : null, 0, rem <= 0.005 ? 'exhaust' : 'idle');
-    const burn = used / mx(elapsedMs, windowKey === 'weekly' ? 72e5 : 9e5), endRem = mx(0, mn(rem, rem - burn * leftMs));
-    const pace = used / mx(.02, elapsedMs / spanMs), toZero = rem / burn;
-    const exh = rem <= 0.01 || (toZero < leftMs * 0.95 && used >= 0.06);
-    return mk(endRem, mx(0, rem - endRem), exh, fin(toZero) && exh ? mx(0, rd(toZero)) : null, +pace.toFixed(2), exh ? 'exhaust' : pace > 1.18 && used >= 0.05 ? 'tight' : used < 0.01 ? 'idle' : 'ok');
+    const end = cached?.resetAtMs, r0 = bucket.resetAtMs ?? bucket.resetAt ?? bucket.resetTime ?? end;
+    let resetAtMs = isN(r0) && r0 < 1e11 ? r0 * 1000 : tsToMs(r0), left = (resetAtMs - nowMs) / (wk === 'weekly' ? 6048e5 : 18e6);
+    if (end && end !== resetAtMs) cached = null;
+    if (bucket.expired || cached?.expired || (resetAtMs && left <= 0)) {
+      rem = 1;
+      if (left > 0) resetAtMs = left = 0;
+    } else if (cached) return cached;
+    const idle = !(left > 0 && left < .99), paceDelta = idle ? 0 : +(rem - left).toFixed(4);
+    const severity = idle ? 0 : rem <= .15 || paceDelta <= -.2 ? 2 : +(paceDelta < -.05);
+    return { officialRemaining: rem, expectedRemaining: idle ? null : left, paceDelta, severity, resetAtMs,
+      paceStatus: severity > 1 ? 'critical' : severity ? 'fast' : idle ? 'idle' : paceDelta > .05 ? 'slow' : 'on_pace' };
   };
-  const quotaPaceMeta = (fc, l) => {
-    if (!fin(fc?.expectedRemaining)) return null;
-    const rem = fc.remaining, exp = fc.expectedRemaining;
-    const delta = fc.paceDelta ?? +(rem - exp).toFixed(4), trend = paceOf(rem, exp, delta);
-    const sev = trend === 'fast' ? (rem <= 0.15 || delta <= -0.2 ? 2 : 1) : 0;
-    const label = t4(trend === 'fast' ? 9 : trend === 'slow' ? 11 : 10, l);
-    const remPct = rd(rem * 100), expPct = rd(exp * 100), signedDiff = remPct - expPct, diffPct = M.abs(signedDiff);
-    const expectedText = t4(12, l).replace('{p}', S(expPct));
-    const diffTag = signedDiff && trend !== 'on_track' ? ` (${signedDiff > 0 ? '+' : ''}${signedDiff}%)` : '';
-    const full = `${expectedText} · ${label}${diffTag}`;
-    return { expectedRemaining: exp, expectedPct: expPct, remainingPct: remPct, delta, signedDiff, diffPct, trend, sev, onFill: exp <= rem, label, expectedText, detail: expectedText, full };
-  };
-  const durSec = (d) => (!d ? 0 : isObj(d) ? toNum(d.seconds) + toNum(d.nanos) / 1e9 : toNum(d));
-  const tsSec = (ts) => (!ts ? 0 : isS(ts) ? (fin(Date.parse(ts)) ? Date.parse(ts) / 1000 : toNum(ts)) : durSec(ts));
-  const Q_IDX = { exhaust: 5, tight: 6, ok: 7, idle: 8 };
 
   return {
-    HOME_HEAT_WEEKS: 26, HOME_HEAT_RAMP: [8, 28, 52, 76, 100], HOME_HEAT_STEPS: 5, HOME_CHART_DAYS: 30, HOME_MODEL_ROWS: 6, HOME_RANGES, HOME_BOOKS,
-    resolveLang, homeBookTitle: hBkT, nextBookPick: (t, p, r = M.random()) => { let e = 0, n = HOME_BOOKS.length; while (e < n && HOME_BOOKS[e].tokens <= toNum(t)) e++; if (e < 2) return p; let c = mn(e - 1, mx(0, fl(toNum(p) * n))), x = fl(mx(0, mn(0.999999, r)) * (e - 1)); return ((x >= c ? x + 1 : x) + 0.5) / n; }, homeDayKey: hDayK, homeRangeStart: hRngS, formatHomeCount: fmtHC, formatHomeHour: fmtHH,
-    isSubagentSummary: isSub, extractWorkspaceId: extWs, homeHeatGrid: hGrid, quotaGroupKind, quotaRemaining, quotaWindows, shortEta, quotaForecast, quotaPaceMeta, durSec, tsSec,
+    HOME_MODEL_ROWS: 6, HOME_RANGES, HOME_BOOKS,
+    resolveLang, pick4, homeBookTitle: hBkT, nextBookPick: (t, p, r = M.random()) => { let e = 0, n = HOME_BOOKS.length; while (e < n && HOME_BOOKS[e].tokens <= toNum(t)) e++; if (e < 2) return p; let c = mn(e - 1, mx(0, fl(toNum(p) * n))), x = fl(mx(0, mn(0.999999, r)) * (e - 1)); return ((x >= c ? x + 1 : x) + 0.5) / n; }, homeDayKey: hDayK, homeRangeStart: hRngS, formatHomeCount: fmtHC, formatHomeHour: fmtHH,
+    isSubagentSummary: isSub, extractWorkspaceId: extWs, homeHeatGrid: hGrid, quotaGroupKind, quotaRemaining, quotaWindows, shortEta, uniformPace,
     analyzeTrajectoryForUsage: (t0, s0, cid) => {
       const t = t0?.response?.trajectory || t0?.trajectory || t0 || {}, st = isA(t.steps) ? t.steps : [], gmL = isA(t.generatorMetadata) ? t.generatorMetadata : [], sTm = new Map();
       for (let i = 0; i < st.length; i++) { const ms = tsToMs(st[i]?.metadata?.createdAt || st[i]?.createdAt); if (ms > 0) sTm.set(i, ms); }
@@ -414,21 +382,16 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
     formatCompactTokens: (c) => { const v = toNum(c); for (const [b, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']]) { const s = rd((v / b) * 10) / 10; if (s >= 1) return s + u; } return S(rd(v)); },
     homeShortDateFormat: (l) => new Intl.DateTimeFormat(pick4('zh-CN,en-US,ja-JP,de-DE'.split(','), l), { month: 'short', day: 'numeric' }),
     homeShortDate: (f, d) => { const p = S(d || '').split('-'); return p.length === 3 ? f.format(new Date(+p[0], +p[1] - 1, +p[2])) : S(d || ''); },
-    quotaGroupLabel: (g, l) => Q_KIND_LBL[quotaGroupKind(g)] || S(g?.name || g?.id || '').trim() || t4(3, l),
+    quotaGroupLabel: (g, l) => Q_KIND_LBL[quotaGroupKind(g)] || S(g?.name || g?.id || '').trim() || t4(1, l),
     chooseQuotaGroup: (groups, models, sid) => {
       const list = isA(groups) ? groups.filter(isObj) : [];
       if (!list.length) return null;
       if (sid) { const hit = list.find((g) => g.id === sid || g.name === sid); if (hit) return hit; }
-      const byK = (k) => list.find((g) => quotaGroupKind(g) === k), ms = (isA(models) ? models.join(' ') : S(models || '')).toLowerCase();
-      return (/argon/.test(ms) ? byK('gemini-argon') || byK('gemini') : /claude|anthropic|sonnet|opus|haiku|gpt|openai|o1|o3|o4/.test(ms) ? byK('claude') : /gemini|carbon|hydrogen|helium|(?:^|[^a-z0-9])m(?:427|535)(?![a-z0-9])|neon|orchestrator|pro|flash/.test(ms) ? byK('gemini') || byK('gemini-argon') : null) || list.find((g) => quotaWindows(g).length > 0) || list[0];
-    },
-    groupQuotaPace: (group, langOrZh, nowMs = Date.now()) => {
-      const l = resolveLang(langOrZh), forecasts = quotaWindows(group).map(([wk, b]) => quotaForecast(b, wk, nowMs)).filter(Boolean);
-      let primary = null;
-      for (const f of forecasts) if (!primary || Q_IDX[f.status] < Q_IDX[primary.status]) primary = f;
-      const status = primary ? primary.status : 'idle';
-      const det = !primary ? '' : primary.willExhaust && primary.exhaustInMs !== null ? t4(1, l).replace('{e}', shortEta(primary.exhaustInMs, l)) : primary.resetInMs > 0 ? t4(2, l).replace('{e}', shortEta(primary.resetInMs, l)).replace('{p}', S(rd(primary.endRemaining * 100))) : '';
-      return { status, label: t4(Q_IDX[status] ?? 8, l), detail: det, primary, forecasts };
+      const byK = (k) => list.find((g) => quotaGroupKind(g) === k), ms = isA(models) ? models.join(' ') : S(models || '');
+      const match = /argon/i.test(ms) ? byK('gemini-argon') || byK('gemini')
+        : Q_CL.test(ms) || /sonnet|opus|haiku|o[134]/i.test(ms) ? byK('claude')
+        : Q_GM.test(ms) || /pro|flash/i.test(ms) ? byK('gemini') || byK('gemini-argon') : null;
+      return match || list.find(g => quotaWindows(g).length) || list[0];
     },
     axisMax: (peak) => {
       const p = numOr(peak);
@@ -463,10 +426,6 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
         return out;
       };
     },
-    fmtK: (n) => { const v = toNum(n); return v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : S(rd(v)); },
-    fmtInt: (n) => toNum(n).toLocaleString(),
     fmtPct: (p, d = 1) => toNum(p).toFixed(d) + '%',
-    fmtSec: (s) => { const v = toNum(s); return v <= 0 ? '—' : v < 1 ? rd(v * 1000) + 'ms' : v.toFixed(1) + 's'; },
-    fmtResetTime: (ts, l, nowS) => { const n0 = numOr(nowS), sec = (isObj(ts) ? tsSec(ts) : toNum(ts)) - (isN(n0) ? n0 : Date.now() / 1000); return sec <= 0 ? t4(4, l) : fmtEtaSec(sec, resolveLang(l)); },
   };
 });

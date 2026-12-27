@@ -119,43 +119,22 @@ function makeNode(tag, attrs = {}) {
   return node;
 }
 
-test('usageCore.quotaForecast & quotaPaceMeta compute linear expectedRemaining and normalize trend to fast|on_track|slow', () => {
+test('usageCore.uniformPace compares both windows against time and rounds at the warning boundary', () => {
   const now = Date.parse('2026-12-22T12:00:00Z');
-  const fiveH = 5 * 3600 * 1000;
-
-  // Half window left (50% expectedRemaining)
-  const fastFc = usageCore.quotaForecast({ remaining: 0.25, resetAt: now + fiveH * 0.5 }, '5h', now);
-  assert.equal(fastFc.expectedRemaining, 0.5);
-  assert.equal(fastFc.paceDelta, -0.25);
-  assert.equal(fastFc.paceTrend, 'fast');
-
-  const onTrackFc = usageCore.quotaForecast({ remaining: 0.52, resetAt: now + fiveH * 0.5 }, '5h', now);
-  assert.equal(onTrackFc.paceTrend, 'on_track');
-
-  const slowFc = usageCore.quotaForecast({ remaining: 0.80, resetAt: now + fiveH * 0.5 }, '5h', now);
-  assert.equal(slowFc.paceTrend, 'slow');
-
-  // Untouched near-full fresh window -> idle/null expectedRemaining
-  const freshFc = usageCore.quotaForecast({ remaining: 1.0, resetAt: now + fiveH * 0.99 }, '5h', now);
-  assert.equal(freshFc.expectedRemaining, null);
-  assert.equal(freshFc.paceTrend, 'idle');
-
-  assert.match(usageCore.quotaPaceMeta(fastFc, 'ja').full, /目安 50%.*速め/);
-  assert.match(usageCore.quotaPaceMeta(slowFc, 'de').full, /Soll 50%.*Langsam/);
-  const fastMetaZh = usageCore.quotaPaceMeta(fastFc, 'zh-CN');
-  assert.equal(fastMetaZh.trend, 'fast');
-  assert.equal(fastMetaZh.expectedPct, 50);
-  assert.match(fastMetaZh.full, /应余 50%/);
-  assert.match(fastMetaZh.full, /偏快/);
-
-  // Legacy 'steady' input passed into quotaPaceMeta normalizes to 'on_track'
-  const normMeta = usageCore.quotaPaceMeta({ remaining: 0.5, expectedRemaining: 0.5, paceTrend: 'steady' }, 'en');
-  assert.equal(normMeta.trend, 'on_track');
-  assert.match(normMeta.full, /Exp 50%/);
-  assert.match(normMeta.full, /On pace/);
+  for (const [wk, span] of [['5h', 18e6], ['weekly', 6048e5]]) {
+    const pace = remaining => usageCore.uniformPace({ remaining, resetAt: now + span * .8 }, wk, now);
+    assert.equal(pace(.75).expectedRemaining, .8);
+    assert.equal(pace(.75).paceDelta, -.05);
+    assert.equal(pace(.75).paceStatus, 'on_pace');
+    assert.equal(pace(.74).paceStatus, 'fast');
+    assert.equal(pace(.6).paceStatus, 'critical');
+    assert.equal(pace(.86).paceStatus, 'slow');
+    assert.equal(pace(1).expectedRemaining, .8);
+    assert.equal(pace(1).paceStatus, 'slow');
+  }
 });
 
-test('home-studio-panel.js Quotas view renders .ag-cs-qbar-mark with style.left and data-pace-trend', async () => {
+test('home-studio-panel.js Quotas view places the two pace ticks at expectedRemaining', async () => {
   const head = makeNode('head');
   const body = makeNode('body');
   body.isConnected = true;
@@ -170,6 +149,7 @@ test('home-studio-panel.js Quotas view renders .ag-cs-qbar-mark with style.left 
   const origWin = globalThis.window;
   const now = Date.now();
   const wkMs = 7 * 24 * 3600 * 1000;
+  const requests = [];
   const doc = {
     head, body,
     documentElement: makeNode('html'),
@@ -184,18 +164,21 @@ test('home-studio-panel.js Quotas view renders .ag-cs-qbar-mark with style.left 
     document: doc,
     location: { href: 'http://localhost/' },
     __agPrismMetricsBridge: {
-      getMetrics: async () => ({
-        connection: 'live',
-        quotaContext: 'acct-pace',
-        groups: [{
-          id: 'gemini',
-          name: 'Gemini',
-          windows: {
-            '5h': { available: true, remaining: 0.51, resetAt: now + 5 * 3600 * 1000 * 0.5 },
-            weekly: { available: true, remaining: 0.85, resetAt: now + wkMs * 0.5 },
-          },
-        }],
-      }),
+      getMetrics: async request => {
+        requests.push(request);
+        return {
+          connection: 'live',
+          quotaContext: 'acct-pace',
+          groups: [{
+            id: 'gemini',
+            name: 'Gemini',
+            windows: {
+              '5h': { available: true, remaining: 0.51, resetAt: now + 5 * 3600 * 1000 * 0.5 },
+              weekly: { available: true, remaining: 0.85, resetAt: now + wkMs * 0.5 },
+            },
+          }],
+        };
+      },
     },
   };
   globalThis.document = doc;
@@ -213,19 +196,15 @@ test('home-studio-panel.js Quotas view renders .ag-cs-qbar-mark with style.left 
   });
   try {
     await ctl.refreshLiveTelemetrySnapshot(true);
+    assert.ok(requests[0]?.includeQuota && requests[0]?.includeUsage);
     ctl.renderHomePanel(true);
     const quotasBtn = body.querySelectorAll('button').find((b) => b.getAttribute('data-tab') === 'quotas');
     assert.ok(quotasBtn, 'Quotas tab button must exist');
     quotasBtn.click();
     const marks = body.querySelectorAll('.ag-cs-qbar-mark');
     assert.equal(marks.length, 2, 'Quotas view must render a pace tick for both 5h and weekly windows');
-    assert.equal(marks[0].getAttribute('data-pace-trend'), 'on_track');
-    assert.equal(marks[1].getAttribute('data-pace-trend'), 'slow');
-    for (const mark of marks) {
-      assert.ok(Math.abs(parseFloat(mark.style.left) - 50) < 0.1);
-      assert.equal(mark.getAttribute('data-expected-pct'), '50');
-      assert.match(mark.title || mark.getAttribute('title'), /Exp 50%/);
-    }
+    for (const mark of marks) assert.ok(Math.abs(parseFloat(mark.style.cssText.split(':')[1]) - 50) < 0.1);
+    for (const bar of body.querySelectorAll('.ag-cs-quota-bar')) assert.match(bar.getAttribute('aria-label'), /Even pace: 50% left/);
   } finally {
     ctl.dispose();
     globalThis.document = origDoc;

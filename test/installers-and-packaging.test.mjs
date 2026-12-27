@@ -2480,6 +2480,7 @@ test('upgrade links the baseline daemon at every publication and rollback', asyn
   }), /force full rollback/);
   assert.deepEqual(failures, []);
   const newModules = [
+    'src/daemon/quota-intelligence.mjs', 'src/frontend/home-studio-quotas.js', 'vendor/pulse-dashboard/quota-pace-view.js',
     'sidecars/daemon/response-limit.mjs', 'sidecars/daemon/proxy-cache-epoch.mjs',
     'src/daemon/repo-deployment.mjs', 'src/utils/pid-file.cjs',
     'sidecars/daemon/archive-win-tasklist.mjs', 'src/compiler/bundle-source-stats.cjs',

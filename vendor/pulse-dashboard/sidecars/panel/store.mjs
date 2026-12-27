@@ -9,7 +9,7 @@ import { extractModelRouting } from './renderer-rpc-normalizers.mjs';
 import { applyLiveExpiry, parseResetMs } from './usage-keys.mjs';
 import { QuotaForceRefreshGuard, quotaAccountHash, quotaContextKey, runWithQuotaAccountContext } from '../../../../src/daemon/quota-guard.mjs';
 import { AntigravityClient } from './client.mjs';
-import { collectQuotaAnchors, fallbackQuotaFromUserStatus } from './quota-fallback.mjs';
+import { canonicalQuotaPoolKey, collectQuotaAnchors, fallbackQuotaFromUserStatus } from './quota-fallback.mjs';
 export { fallbackQuotaFromUserStatus };
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
 import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './history.mjs';
@@ -135,6 +135,8 @@ export class MetricsStore {
   quotaPrimaryLastError = null;
   quotaPending = null;
   quotaBarrier = 0;
+  _barrierPrevIdentity = null;
+  _barrierPrevScope = null;
   identity = null;
   serverPid = null;
   summaries = [];
@@ -246,10 +248,21 @@ export class MetricsStore {
       this.quotaRetryAfter = 0;
       this.quotaLastError = null;
       const identity = quotaAccountHash(user.userStatus?.email);
+      const sameAccountAfterConvSwitch = Boolean(
+        this.quotaBarrier > 0 &&
+        identity &&
+        identity === this._barrierPrevIdentity &&
+        this.serverScope === this._barrierPrevScope
+      );
       if (identity !== this.identity) {
         this.resetScope(this.quotaPending);
         epoch = this.epoch;
       }
+      if (sameAccountAfterConvSwitch) {
+        this.quotaBarrier = 0;
+      }
+      this._barrierPrevIdentity = null;
+      this._barrierPrevScope = null;
       this.identity = identity;
       this.modelRouting = extractModelRouting(user);
       this.localApiKey = user.userStatus?.isUsingLocalGeminiApiKey === true;
@@ -288,6 +301,18 @@ export class MetricsStore {
         const fallbackQuota = fallbackQuotaFromUserStatus(user, now, collectQuotaAnchors(primaryQuota, this.quota));
         if (hasUsablePool(fallbackQuota)) {
           const ts = Date.now();
+          // GetUserStatus often returns only 5h, with a different ID for the same pool.
+          const liveWeekly = group => {
+            const w = group?.windows?.weekly;
+            return w && w.available !== false && !w.disabled && !w.expired && !(parseResetMs(w) <= ts);
+          };
+          const previous = this.quota?.filter(liveWeekly) || [];
+          for (const group of fallbackQuota) {
+            if (liveWeekly(group)) continue;
+            const key = canonicalQuotaPoolKey(group);
+            const cached = previous.find(g => g.id === group.id) || previous.find(g => canonicalQuotaPoolKey(g) === key);
+            if (cached) group.windows.weekly = cached.windows.weekly;
+          }
           this.quotaSource = 'user-status';
           this.quota = fallbackQuota;
           this.quotaAt = ts;
@@ -336,16 +361,21 @@ export class MetricsStore {
     return /^(?:ssh|remote|wsl|dev-container):/i.test(this.serverScope);
   }
 
-  resetScope(pending = null) {
-    this.clearScopeState(pending);
+  resetScope(pending = null, opts = null) {
+    this.clearScopeState(pending, opts);
     this.background?.reset();
     this.delegated.reset();
     this.client.resetTrajectories?.();
   }
 
-  clearScopeState(pending = null) {
+  clearScopeState(pending = null, opts = null) {
+    const preserveSameAccount = opts?.preserveSameAccount === true;
+    const prevIdentity = this.identity || (preserveSameAccount ? this._barrierPrevIdentity : null);
+    const prevScope = this.serverScope || (preserveSameAccount ? this._barrierPrevScope : null);
     this.epoch++;
     if (this.identity || this.quota) this.quotaBarrier = Date.now();
+    this._barrierPrevIdentity = preserveSameAccount ? prevIdentity : null;
+    this._barrierPrevScope = preserveSameAccount ? prevScope : null;
     this.identity = this.modelRouting = null;
     this.localApiKey = null;
     this.quotaPending = pending;
@@ -631,7 +661,7 @@ export class MetricsStore {
       if (conversationId) this.lastConversationId = conversationId;
       if ((changed || (!includeQuota && (freshContext || force))) && (this.identity || this.quota?.length || this.quotaPending)) {
         this.client.clearAccount?.();
-        this.resetScope();
+        this.resetScope(null, { preserveSameAccount: true });
       }
       const server = await this.client.discover();
       if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');

@@ -116,11 +116,12 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
       try { (window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.destroy?.(); } catch {}
       try { document.querySelectorAll?.('#ag-prism-pulse-bar,#ag-prism-pulse-card-portal,#ag-prism-tel-fusion-css,#ag-prism-native-qbadge-css,[data-ag-prism-pulse-bar],[data-ag-prism-classic-card="1"],[data-ag-prism-native-telemetry="1"],[data-ag-prism-fallback="1"],[data-ag-prism-ctx-acts="1"],[data-ag-prism-compact-btn="1"],[data-ag-prism-vial-rail="1"],[data-ag-prism-quota-badge="1"],[data-ag-prism-quota-strip="1"]')?.forEach?.((n) => n.remove()); } catch {}
+      try { document.querySelectorAll?.('[data-ag-prism-qrow="1"]')?.forEach?.(n => n.removeAttribute('data-ag-prism-qrow')); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-qhdr="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-qhdr')); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-ctx-host="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-ctx-host')); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-vial-on="1"]')?.forEach?.((n) => n.removeAttribute('data-ag-prism-vial-on')); } catch {}
-      try { delete window.__agPrismTelemetry; delete window.__agPrismTelFusion; delete window.__agPrismClassicCardStyle; delete window.__agVialCore; delete window.__agVial2d; delete window.__agVialShader; } catch {}
-      try { delete globalThis.__agPrismTelemetry; delete globalThis.__agPrismTelFusion; delete globalThis.__agPrismClassicCardStyle; delete globalThis.__agVialCore; delete globalThis.__agVial2d; delete globalThis.__agVialShader; } catch {}
+      try { delete window.__agPrismTelemetry; delete window.__agPrismTelFusion; delete window.__agPrismClassicCardStyle; delete window.__agPrismQuotaPaceView; delete window.__agVialCore; delete window.__agVial2d; delete window.__agVialShader; } catch {}
+      try { delete globalThis.__agPrismTelemetry; delete globalThis.__agPrismTelFusion; delete globalThis.__agPrismClassicCardStyle; delete globalThis.__agPrismQuotaPaceView; delete globalThis.__agVialCore; delete globalThis.__agVial2d; delete globalThis.__agVialShader; } catch {}
     };
     const getLiveCfg = () => {
       try {

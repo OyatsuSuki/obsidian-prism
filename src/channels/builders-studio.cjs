@@ -25,13 +25,13 @@ const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
 const HOME_UI_KEYS = [
-  'cacheRead', 'cacheShort', 'fiveHourLabel',
+  'cacheRead', 'cacheShort',
   'kpiCacheHit', 'kpiCalls', 'kpiDays', 'kpiFavModel', 'kpiSessions', 'kpiTokens',
   'noModelUsage',
-  'quotaEmptyHint', 'quotaJustNow', 'quotaLoading', 'quotaPoolsTitle', 'refreshBtnTitle', 'sessionsUnit',
+  'quotaEmptyHint', 'quotaLoading', 'quotaPoolsTitle', 'refreshBtnTitle', 'sessionsUnit',
   'showLess', 'subagentsUnit', 'swarmBadge',
   'tabModels', 'tabOverview', 'tabQuotas', 'thinkingEllipsis', 'tokenUnit', 'tokensInShort', 'tokensOutShort',
-  'weeklyLabel', 'workspaceAll', 'workspaceFilterAria',
+  'workspaceAll', 'workspaceFilterAria',
 ];
 
 function createStudioChannelBuilders({ rootDir, readConfig, bundleCache, loadLocalesModuleFresh }) {
@@ -217,10 +217,11 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   function readCompiledHomeStudioAssets(opts = null) {
     const localesPath = path.join(rootDir, 'src', 'frontend', 'i18n-locales.js');
+    const quotasPath = path.join(rootDir, 'src', 'frontend', 'home-studio-quotas.js');
     const studioPath = path.join(rootDir, 'src', 'frontend', 'home-studio-panel.js');
     const storagePath = path.join(rootDir, 'src', 'runtime', 'home-studio-storage.js');
     const usagePath = path.join(rootDir, 'src', 'frontend', 'usage-core.js');
-    if (!fs.existsSync(studioPath)) {
+    if (!fs.existsSync(studioPath) || !fs.existsSync(quotasPath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
     const hasUsage = fs.existsSync(usagePath);
@@ -239,6 +240,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       sigParts.push(getFileSig(localesPath));
       fileEntries.push({ rel: 'src/frontend/i18n-locales.js', fullPath: localesPath });
     }
+    sigParts.push(getFileSig(quotasPath));
+    fileEntries.push({ rel: 'src/frontend/home-studio-quotas.js', fullPath: quotasPath });
     sigParts.push(getFileSig(studioPath));
     fileEntries.push({ rel: 'src/frontend/home-studio-panel.js', fullPath: studioPath });
     const sig = sigParts.join('|');
@@ -271,11 +274,12 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           );
         }
         if (hasStorage) parts.push(stripNodeCjs(fs.readFileSync(storagePath, 'utf8')));
+        parts.push(stripNodeCjs(minifyEmbeddedCssTemplate(fs.readFileSync(quotasPath, 'utf8'))));
         parts.push(
           stripNodeCjs(minifyEmbeddedCssTemplate(fs.readFileSync(studioPath, 'utf8'))).replace(
             "const getStoreApi = () => G.__agPrismHomeStorage || (typeof require === 'function' ? (() => { try { return require('../runtime/home-studio-storage.js'); } catch { return null; } })() : null);",
             'const getStoreApi = () => G.__agPrismHomeStorage || null;'
-          )
+          ).replace("const getQuotasApi = () => G.__agPrismHomeQuotas || (typeof require === 'function' ? require('./home-studio-quotas.js') : null);", 'const getQuotasApi = () => G.__agPrismHomeQuotas;')
         );
         const locales = loadLocalesModuleFresh();
         if (locales) {
@@ -311,7 +315,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
             }
           }
         } catch {}
-        const wrapRaw = (body) => `'use strict';return(()=>{const R=(ok,status,x)=>({ok,status,...x}),W=window,G=globalThis,D=document,T=f=>{try{f()}catch{}},K='__agPrismHomeStudioPanel',L='__agHomeStudioPanel';let sf=1;try{sf=W.self!==W.top}catch{}if(sf)return R(!1,'skipped-subframe');if(/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/i.test(String(W.location?.href||'')))return R(!1,'skipped-non-host');const a=W.__agPrism||W.__agClaudeStyle,M=()=>G[K]||W[K]||G[L]||W[L],S=()=>T(()=>(a?.syncHomeStudio||a?.sync)?.call(a)),lc=a?.getState?.()?.cfg;if(lc&&typeof lc==='object'&&(lc.homeLayout||lc.homeMode||'studio')!=='studio'){T(()=>{const p='.ag-cs-home-';a?.detachHomeStudio?.();D.getElementById?.('ag-prism-studio-v101-css')?.remove?.();D.querySelectorAll?.(p+'panel-seat,'+p+'panel')?.forEach?.(n=>n.remove());D.documentElement?.removeAttribute?.('data-ag-prism-scope');for(const o of[W,G]){delete o[K];delete o[L];delete o.__agPrismHomeStorage}});return R(!0,'off',{skippedByLiveCfg:!0})}if(M()?.__prismCodeHash===targetHash){S();return{ok:!0,reused:!0,codeHash:targetHash}}T(()=>a?.detachHomeStudio?.());${body};T(()=>{const m=M();if(m&&typeof m==='object'){m.__prismCodeHash=targetHash;W[K]=G[K]=W[L]=G[L]=m}});S();return R(!0,'mounted',{codeHash:targetHash})})()`;
+        const wrapRaw = (body) => `'use strict';return(()=>{const R=(ok,status,x)=>({ok,status,...x}),W=window,G=globalThis,D=document,T=f=>{try{f()}catch{}},K='__agPrismHomeStudioPanel',L='__agHomeStudioPanel';let sf=1;try{sf=W.self!==W.top}catch{}if(sf)return R(!1,'skipped-subframe');if(/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/i.test(String(W.location?.href||'')))return R(!1,'skipped-non-host');const a=W.__agPrism||W.__agClaudeStyle,M=()=>G[K]||W[K]||G[L]||W[L],S=()=>T(()=>(a?.syncHomeStudio||a?.sync)?.call(a)),lc=a?.getState?.()?.cfg;if(lc&&typeof lc==='object'&&(lc.homeLayout||lc.homeMode||'studio')!=='studio'){T(()=>{const p='.ag-cs-home-';a?.detachHomeStudio?.();D.getElementById?.('ag-prism-studio-v101-css')?.remove?.();D.querySelectorAll?.(p+'panel-seat,'+p+'panel')?.forEach?.(n=>n.remove());D.documentElement?.removeAttribute?.('data-ag-prism-scope');for(const o of[W,G]){delete o[K];delete o[L];delete o.__agPrismHomeStorage;delete o.__agPrismHomeQuotas}});return R(!0,'off',{skippedByLiveCfg:!0})}if(M()?.__prismCodeHash===targetHash){S();return{ok:!0,reused:!0,codeHash:targetHash}}T(()=>a?.detachHomeStudio?.());${body};T(()=>{const m=M();if(m&&typeof m==='object'){m.__prismCodeHash=targetHash;W[K]=G[K]=W[L]=G[L]=m}});S();return R(!0,'mounted',{codeHash:targetHash})})()`;
         const baseline = minifySingleSource(wrapRaw(combinedParts));
         const pooledMin = packedParts ? minifyJs(wrapRaw(packedParts)) : '';
         const minRuntime = pooledMin && Buffer.byteLength(pooledMin, 'utf8') < Buffer.byteLength(baseline, 'utf8') ? pooledMin : baseline;
