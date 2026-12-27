@@ -248,6 +248,24 @@
     return closest && closest !== panel && closest !== doc.body && closest !== doc.documentElement ? closest : null;
   }
 
+  function syncPanelShell(doc, panel, previous) {
+    const shell = findPanelShell(doc, panel);
+    const shellAttr = 'data-ces-panel-shell', hostAttr = 'data-ces-panel-host';
+    if (previous && previous !== shell) {
+      previous.removeAttribute(shellAttr);
+      previous.removeAttribute(hostAttr);
+    }
+    if (!shell) return null;
+    if (getAttr(shell, shellAttr) !== '1') shell.setAttribute(shellAttr, '1');
+    // Only the primary overlay owns the Tailwind width, never a nested planner or a plain menu.
+    const host = shell.classList?.contains('agy-overlay') &&
+      !shell.matches?.('[data-nested],[data-testid="context-menu-submenu-popup"],[data-ag-cs-model-submenu="1"],[data-ag-cs-orch-l2="1"],[data-ag-cs-orch-l3="1"]');
+    if (host) {
+      if (getAttr(shell, hostAttr) !== '1') shell.setAttribute(hostAttr, '1');
+    } else if (shell.hasAttribute?.(hostAttr)) shell.removeAttribute(hostAttr);
+    return shell;
+  }
+
   function hasVisibleNestedSubmenu(doc, panel, activeShell, opts) {
     if (!doc?.querySelectorAll) return false;
     const attrHp = opts?.attrHp || 'data-ces-hide-panel';
@@ -712,6 +730,7 @@
     syncAllVisibleTriggers,
     observeMultiSeats,
     findPanelShell,
+    syncPanelShell,
     hasVisibleNestedSubmenu,
     releasePanelInertLock,
     closeSubmenuStore,
