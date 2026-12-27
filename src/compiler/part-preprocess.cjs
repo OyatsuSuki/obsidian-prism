@@ -36,6 +36,15 @@ const DEFERRED_ROOT_MODULES = [
   'context-menu-btw.js',
 ];
 
+// Keep the CSS cascade and cache fingerprints on the same ordered inputs.
+function getCh1CssFiles(rootDir) {
+  return [
+    { rel: 'src/theme/prism-theme-tokens.css', optional: true },
+    { rel: 'style.css', optional: false },
+    { rel: 'src/theme/step-expand.css', optional: false },
+  ].map(file => ({ ...file, fullPath: path.join(rootDir, file.rel) }));
+}
+
 const RUNTIME_PARTS = [
   'src/runtime/dom-bus.js',
   'src/runtime/reduced-motion-guard.js',
@@ -697,6 +706,7 @@ function foldStaticCssConstTokens(tokens) {
 
 module.exports = {
   DEFERRED_ROOT_MODULES,
+  getCh1CssFiles,
   RUNTIME_PARTS,
   SYNC_SUBDIRS,
   SYNC_ROOT_FILES,

@@ -692,3 +692,20 @@ test('Ch1 contiguous string pool keeps module bindings, standalone output and re
   fs.appendFileSync(path.join(rootDir, RUNTIME_PARTS.at(-1)), 'globalThis.changed = true;');
   assert.notEqual(compiler.compileUnifiedBundle().codeHash, bundle.codeHash);
 });
+
+test('installed step styles invalidate both the in-memory CSS and the on-disk Ch1 bundle', async t => {
+  const snap = await createIsolatedPluginSnapshot('prism-step-css-');
+  t.after(snap.cleanup);
+  const cdp = loadFreshCdp(snap.cdpPath);
+  const cssPath = path.join(snap.pluginDir, 'src/theme/step-expand.css');
+  const cachePath = path.join(snap.rootTmp, '.bundle-cache.json');
+  const sourceHash = () => JSON.parse(fs.readFileSync(cachePath, 'utf8')).sourceHash;
+  assert.equal(fs.readFileSync(cssPath, 'utf8'), fs.readFileSync(path.join(ROOT, 'src/theme/step-expand.css'), 'utf8'));
+  const before = cdp.buildInjectExpression(cdp.DEFAULT_CONFIG, { cachePath });
+  const hash = sourceHash();
+  const css = cdp.readCss();
+  fs.appendFileSync(cssPath, '\n.step-test{color:red}\n');
+  assert.notEqual(cdp.readCss(), css);
+  assert.notEqual(cdp.buildInjectExpression(cdp.DEFAULT_CONFIG, { cachePath }), before);
+  assert.notEqual(sourceHash(), hash);
+});

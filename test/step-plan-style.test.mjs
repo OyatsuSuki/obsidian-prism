@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { assertCssHygiene } from './helpers/mini-dom.mjs';
 
 const require = createRequire(import.meta.url);
 const cdp = require('../cdp.js');
@@ -1525,4 +1526,34 @@ test('voice recording button and voice-live-pill preserve red active surface and
     flat.includes('[data-testid="voice-live-pill"]:not(.bg-red-600,[data-recording="true"],[data-phase="recording"],[data-phase="paused"])>span:nth-child(2)'),
     'voice-live-pill 28px child lock must apply only when idle (not active recording/paused states)'
   );
+});
+
+test('only expanded step headers wrap plain and shimmer titles and hide a lone empty result', () => {
+  const { flattenNestedCss, minifyCss, splitTopLevelCssRules } = require('../src/compiler/css-pack.cjs');
+  const source = fs.readFileSync(path.join(ROOT, 'src/theme/step-expand.css'), 'utf8');
+  assertCssHygiene(source, 'step-expand.css');
+  assert.doesNotMatch(source, /\r|\*/);
+  assert.ok(cdp.readCss().includes(minifyCss(source)));
+
+  const scope = 'html[data-ag-cs-style] :is([data-testid="conversation-view"],[data-side-panel-body]) ' +
+    ':is([data-step-rows],[data-step-list],[data-testid="progress-updates-timeline"]) ' +
+    'div.group[role="button"][aria-expanded="true"]:not([aria-haspopup])';
+  const flat = minifyCss(flattenNestedCss(minifyCss(source)));
+  const declarations = new Map();
+  for (const rule of splitTopLevelCssRules(flat)) {
+    const [selectors, body] = rule.slice(0, -1).split('{');
+    // Ignore commas within :is() when checking every branch of a grouped rule.
+    for (const selector of selectors.split(/,(?![^()]*\))/)) {
+      assert.ok(selector.startsWith(scope), 'Unexpected scope: ' + selector);
+      declarations.set(selector.slice(scope.length), body);
+    }
+  }
+  for (const target of ['>div:first-child>span.truncate:not(.animate-shimmer-text)', ' .shimmer-text-content :is(.truncate,.whitespace-nowrap)']) {
+    const body = declarations.get(target);
+    for (const prop of ['white-space:normal', 'overflow:visible', 'text-overflow:clip', 'overflow-wrap:anywhere']) {
+      assert.ok(body?.includes(prop + '!important'), target + ' needs ' + prop);
+    }
+  }
+  assert.match(declarations.get(' .shimmer-text-content .whitespace-nowrap>.inline-flex'), /min-width:0!important/);
+  assert.equal(declarations.get(' + div .hidden-if-empty>div:only-child:empty'), 'display:none!important');
 });
