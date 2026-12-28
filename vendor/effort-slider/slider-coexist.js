@@ -97,7 +97,7 @@
       if (max > 0 && now >= 0 && now <= max) { index = now; count = max + 1; }
     }
     const accent = ga(doc.documentElement, 'data-ag-cs-accent');
-    return lib.valueColorFor(EFF_LABELS[effort], index, count, index === count - 1, false, /claude/i.test(base), accent) || '';
+    return lib.valueColorFor(EFF_LABELS[effort], index, count, index === count - 1, false, false, accent) || '';
   }
 
   function tintOrchL2(doc, lib, panel) {

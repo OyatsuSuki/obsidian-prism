@@ -3839,7 +3839,7 @@ describe("model-selector-resilience", () => {
       observer.trigger(mutation);
       assert.equal(text.nodeValue, 'Claude Sonnet');
       assert.equal(model.nextSibling.textContent, 'Medium');
-      assert.equal(model.nextSibling.style.color, upstreamLib.valueColorFor('Medium', 1, 4, false, false, true));
+      assert.equal(model.nextSibling.style.color, upstreamLib.valueColorFor('Medium', 1, 4, false, false, false));
       env.html.setAttribute('data-ag-cs-accent', 'mono');
       sync();
       assert.equal(model.nextSibling.style.color, '');
@@ -3926,7 +3926,7 @@ describe("model-selector-resilience", () => {
       assert.equal(neon.eff.style.opacity, '1');
       assert.equal(neon.eff.style.fontWeight, '600');
       assert.equal(claude.eff.getAttribute('data-ces-part'), 'orch-l2-effort');
-      assert.equal(claude.eff.style.color, upstreamLib.valueColorFor('High', 2, 4, false, false, true));
+      assert.equal(claude.eff.style.color, upstreamLib.valueColorFor('High', 2, 4, false, false, false));
 
       env.html.setAttribute('data-ag-cs-accent', 'mono');
       ctl.sync({ effortSliderModule: 'on' });

@@ -5,6 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.9] - 2026-12-28
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.9`** 统一模型选择器 Orchestrator 一级行与二级子菜单内 Claude 模型（如 `Claude Opus 5.5`）的推理强度字体配色，与主菜单行保持完全一致。
+
+### 模型选择器配色一致性修复
+- **统一 Claude 菜单行强度配色**：`vendor/effort-slider/slider-coexist.js` 在计算 Orchestrator L1/L2 菜单行推理强度颜色时统一传 `isClaude = false`（与主菜单 `upstream-client.js` 一致），修复 `Claude Opus 5.5 中` 在二级菜单中因落入 Claude 滑块灰蓝起点而偏灰的问题。
+
 ## [1.3.0-oyatsu.8] - 2026-12-28
 
 > **Oyatsu 精选维护版 `v1.3.0-oyatsu.8`** 补齐模型选择器 Orchestrator 二级子菜单（L2 规划模型列表）内各模型推理强度标签的分级着色，并精简配额悬停提示卡的冗余说明文案。
