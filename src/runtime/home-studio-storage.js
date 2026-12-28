@@ -156,7 +156,8 @@
   };
 
   const pH = (s) => s.split(' ').map((p) => p.split('/').map((x) => '#' + x));
-  const [P_GM, P_CL, P_GP, P_DS, P_OV] = '4F8BFF/2563EB 22D3EE/0891B2 818CF8/4F46E5 2DD4BF/0D9488 93C5FD/1E40AF|F59E0B/D97706 FB7185/E11D48 F97316/C2410C FBBF24/B45309 F43F5E/BE123C|34D399/059669 A3E635/65A30D 4ADE80/16A34A 5EEAD4/0F766E|A78BFA/7C3AED E879F9/C026D3 C084FC/9333EA F472B6/DB2777|38BDF8/0284C7 EC4899/BE185D 84CC16/4D7C0F FB923C/EA580C C4B5FD/6D28D9 FACC15/CA8A04 14B8A6/115E59 94A3B8/475569'.split('|').map(pH);
+  // Gemini 前 6 个与 Claude 前 4 个两两可辨（OKLab 色差：常规视觉 >=15，色弱 >=7）
+  const [P_GM, P_CL, P_GP, P_DS, P_OV] = '4E85E8/0642A5 59DB8D/0DAC60 D096FF/9051BE 8CD7FE/019FD5 AE59B4/6C0A73 0CA59A/00776F|E9A800/7E5900 E86868/810018 FEBFC3/C23B53 A07D00/B38C02|84CC16/4D7C0F A3E635/65A30D 4ADE80/16A34A 5EEAD4/0F766E|A78BFA/7C3AED E879F9/C026D3 C084FC/9333EA F472B6/DB2777|94A3B8/475569 C4B5FD/6D28D9 38BDF8/0284C7 EC4899/BE185D FB923C/EA580C FACC15/CA8A04 14B8A6/115E59 D1D5DB/6B7280'.split('|').map(pH);
   const MODEL_CAMP_PALETTES = { gemini: P_GM, claude: P_CL, gpt: P_GP, deepseek: P_DS }, MODEL_ALL_FALLBACKS = [...P_OV, ...P_GM, ...P_CL, ...P_GP, ...P_DS];
   const detectModelCamp = (id) => { const s = String(id || '').toLowerCase(); return /gemini|palm|bard/.test(s) ? 'gemini' : /claude|anthropic|opus|sonnet|haiku/.test(s) ? 'claude' : /gpt|openai|codex|chatgpt|\bo[134](?:-|\b)/.test(s) ? 'gpt' : /deepseek/.test(s) ? 'deepseek' : 'other'; };
   const hslToHex = (hDeg, sPct, lPct) => {
@@ -164,9 +165,8 @@
     const ch = (t) => { const k = t < 0 ? t + 1 : t > 1 ? t - 1 : t; return Math.round((k < 1 / 6 ? p + (q - p) * 6 * k : k < 0.5 ? q : k < 2 / 3 ? p + (q - p) * (2 / 3 - k) * 6 : p) * 255).toString(16).padStart(2, '0').toUpperCase(); };
     return '#' + ch(h + 1 / 3) + ch(h) + ch(h - 1 / 3);
   };
-  const resolveHomeModelColours = (ids, fbIdx) => {
-    const usedD = new Set(), usedL = new Set(), out = {};
-    let seq = 0;
+  const resolveHomeModelColours = (ids) => {
+    const usedD = new Set(), usedL = new Set(), out = O.create(null);
     for (const id of [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))].sort()) {
       const camp = detectModelCamp(id);
       let picked = [...(MODEL_CAMP_PALETTES[camp] || []), ...MODEL_ALL_FALLBACKS].find((p) => !usedD.has(p[0]) && !usedL.has(p[1])) || null;
@@ -179,78 +179,112 @@
         }
       }
       usedD.add(picked[0]); usedL.add(picked[1]);
-      out[id] = { idx: fbIdx && Number.isInteger(fbIdx[id]) ? fbIdx[id] : seq % 10, dark: picked[0], light: picked[1], camp };
-      seq += 1;
+      out[id] = { dark: picked[0], light: picked[1], camp };
     }
     return out;
   };
 
-  const bindModelHighlight = ({ chartEl, listEl, colMeta, rowItems, rowCls, segCls, getSelected, setSelected, setAttrIfChanged, runGuardedMut, fmtTok }) => {
-    let activeHl = '';
-    const setFlag = (el, attr, on) => {
-      if (!el) return;
-      if (on) setAttrIfChanged(el, attr, '1');
-      else if (el.hasAttribute?.(attr)) el.removeAttribute(attr);
+  // 「基座 (后缀)」拆成基座与子项，子项键为 `基座|后缀`；extra / extra high 并入 xhigh
+  const TIERS = 'thinking max xhigh high medium low minimal'.split(' ');
+  // 0-6 为已知档位，7 为其他后缀（如规划模型），8 为未标注
+  const tierRank = (t) => { const i = TIERS.indexOf(t.toLowerCase()); return i < 0 ? (t ? 7 : 8) : i; };
+  const groupOf = (key) => key.split('|')[0];
+  const groupHomeModels = (models, days) => {
+    const groups = new Map(), refs = new Map();
+    const refOf = (raw) => {
+      if (!refs.has(raw)) {
+        const m = /^(.+?) \(([^()]+)\)$/.exec(raw), id = m ? m[1] : raw, tier = m ? m[2].replace(/^extra( high)?$/i, 'XHigh') : '', key = id + '|' + tier;
+        const g = groups.get(id) || { id, tokens: 0, subs: [] };
+        let s = g.subs.find((x) => x.id === key);
+        if (!s) g.subs.push(s = { id: key, tier, tokens: 0 });
+        groups.set(id, g);
+        refs.set(raw, [g, s]);
+      }
+      return refs.get(raw);
     };
-    const applyHl = (id, forceHl) => {
-      const next = id || '';
-      if (!forceHl && next === activeHl) return;
-      activeHl = next;
-      const on = !!next, pinId = getSelected() || '';
+    for (const m of models) for (const o of refOf(m.id)) {
+      for (const k of ['tokens', 'input', 'output', 'cacheRead', 'cacheWrite', 'subagentTokens', 'sessions']) o[k] = tn(o[k]) + tn(m[k]);
+      o.inp = o.input + o.cacheRead + o.cacheWrite;
+    }
+    const cols = days.map(({ date, models }) => {
+      const by = new Map();
+      let total = 0;
+      for (const raw of O.keys(models || {})) {
+        const v = tn(models[raw]);
+        total += v;
+        for (const o of refOf(raw)) by.set(o.id, (by.get(o.id) || 0) + v);
+      }
+      return { date, total, by };
+    });
+    const list = [...groups.values()].sort((a, b) => b.tokens - a.tokens || a.id.localeCompare(b.id));
+    for (const g of list) {
+      const n = g.subs.length;
+      g.multi = n > 1;
+      g.subs.sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.tier.localeCompare(b.tier)).forEach((s, i) => { s.step = 1 - i / (n - 1 || 1); });
+    }
+    return { groups: list, cols };
+  };
+
+  // 选中态只有一个键：空 / 基座 / 基座|后缀。选中即展开，Escape 逐级退回
+  const bindModelHighlight = ({ chartEl, listEl, cols, rowItems, rowCls, segCls, getSelected, setSelected, setAttrIfChanged, runGuardedMut, fmtTok }) => {
+    let shown;
+    const setFlag = (el, attr, on) => {
+      if (on) setAttrIfChanged(el, attr, '1');
+      else if (el?.hasAttribute?.(attr)) el.removeAttribute(attr);
+    };
+    const under = (key, sel) => key === sel || groupOf(key) === sel;
+    const applyHl = (next) => {
+      if (next === shown) return;
+      shown = next;
+      const on = !!next, pin = getSelected(), open = groupOf(pin);
+      const subs = rowItems.filter(it => it.sub && groupOf(it.id) === next);
+      const label = next.includes('|') ? groupOf(next) + ' · ' + rowItems.find(it => it.id === next)?.name : next;
+      const mark = (el, hit) => { setFlag(el, 'data-hl', on && hit); setFlag(el, 'data-ag-dim', on && !hit); };
       runGuardedMut(() => {
-        setFlag(chartEl, 'data-ag-hl', on);
-        setFlag(listEl, 'data-ag-hl', on);
-        for (const c of colMeta) {
-          const mTok = on ? tn(c.models?.[next]) : 0;
-          setFlag(c.el, 'data-ag-dim', on && mTok <= 0);
-          c.el.title = on ? `${c.date} · ${next}: ${fmtTok(mTok)} / ${fmtTok(c.total)}` : `${c.date} · ${fmtTok(c.total)}`;
-          for (const [mId, seg] of c.segs) {
-            const hit = on && mId === next;
-            setFlag(seg, 'data-hl', hit);
-            setFlag(seg, 'data-ag-dim', on && !hit);
+        for (const el of [chartEl, listEl]) if (el) setFlag(el, 'data-ag-hl', on);
+        for (const c of cols) {
+          const tok = c.by.get(next) || 0, parts = subs.filter((it) => c.by.get(it.id)).map((it) => it.name + ' ' + fmtTok(c.by.get(it.id)));
+          setFlag(c.el, 'data-ag-dim', on && !tok);
+          c.el.title = `${c.label} · ${on ? `${label}: ${fmtTok(tok)} / ` : ''}${fmtTok(c.total)}${parts.length ? '\n' + parts.join(' · ') : ''}`;
+          for (const [key, seg, multi] of c.segs) {
+            mark(seg, under(key, next));
+            setFlag(seg, 'data-ag-ramp', multi && groupOf(key) === open);
           }
         }
-        for (const it of rowItems) {
-          const hit = on && it.id === next, pin = pinId === it.id;
-          setFlag(it.el, 'data-hl', hit);
-          setFlag(it.el, 'data-ag-dim', on && !hit);
-          setFlag(it.el, 'data-selected', pin);
-          setAttrIfChanged(it.el, 'aria-pressed', pin ? 'true' : 'false');
-          setFlag(it.sw, 'data-ag-dim', on && !hit);
+        for (const { id, el, sw, box } of rowItems) {
+          const hit = under(id, next) || id === groupOf(next);
+          mark(el, hit); mark(sw, hit);
+          setFlag(el, 'data-selected', id === pin);
+          setAttrIfChanged(el, box ? 'aria-expanded' : 'aria-pressed', String(id === (box ? open : pin)));
+          if (box) box.hidden = id !== open;
         }
       });
     };
-    const togglePin = (id) => {
-      const next = getSelected() === id ? '' : id;
-      setSelected(next);
-      applyHl(next, true);
+    const select = (next) => { setSelected(next); shown = null; applyHl(next); };
+    const pick = (key) => {
+      const cur = getSelected(), g = groupOf(key);
+      select(key === g ? (groupOf(cur) === g ? '' : g) : cur === key ? g : key);
     };
-    listEl.addEventListener('click', (ev) => {
-      const r = ev.target?.closest?.('.' + rowCls);
-      if (r) togglePin(r.getAttribute('data-model') || '');
-    });
+    const keyAt = (ev, cls) => ev.target?.closest?.('.' + cls)?.getAttribute('data-key');
+    listEl.addEventListener('click', (ev) => { const key = keyAt(ev, rowCls); if (key) pick(key); });
     listEl.addEventListener('keydown', (ev) => {
-      const r = ev.target?.closest?.('.' + rowCls);
-      if (ev.key === 'Escape' && getSelected()) { setSelected(''); applyHl('', true); }
-      else if (r && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); togglePin(r.getAttribute('data-model') || ''); }
+      const key = keyAt(ev, rowCls), cur = getSelected(), g = groupOf(cur);
+      if (ev.key === 'Escape' && cur) {
+        if (cur === g) rowItems.find((it) => it.id === g)?.el.focus?.();
+        select(cur === g ? '' : g);
+      } else if (key && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); pick(key); }
     });
     listEl.addEventListener('mouseover', (ev) => {
-      if (getSelected()) return;
-      const r = ev.target?.closest?.('.' + rowCls);
-      if (r) applyHl(r.getAttribute('data-model') || '');
+      const key = keyAt(ev, rowCls), cur = getSelected();
+      if (key) applyHl(!cur || groupOf(key) === cur ? key : cur);
     });
-    listEl.addEventListener('mouseleave', () => {
-      if (!getSelected()) applyHl('');
+    listEl.addEventListener('mouseleave', () => { applyHl(getSelected()); });
+    chartEl?.addEventListener('click', (ev) => {
+      const key = keyAt(ev, segCls);
+      if (key) pick(ev.target.hasAttribute('data-ag-ramp') ? key : groupOf(key));
+      else if (getSelected()) select('');
     });
-    if (chartEl) {
-      chartEl.addEventListener('click', (ev) => {
-        const seg = ev.target?.closest?.('.' + segCls);
-        if (seg) togglePin(seg.getAttribute('data-model') || '');
-        else if (getSelected()) { setSelected(''); applyHl('', true); }
-      });
-    }
-    if (getSelected()) applyHl(getSelected(), true);
-    return applyHl;
+    applyHl(getSelected());
   };
 
   const mergeSummaryMeta = (existing, incoming, extractMeta, sid) => {
@@ -267,7 +301,7 @@
     return merged;
   };
 
-  const pub = { isColdId, createScopeCacheStore, resolveHomeModelColours, bindModelHighlight, mergeSummaryMeta };
+  const pub = { isColdId, createScopeCacheStore, resolveHomeModelColours, groupHomeModels, tierRank, bindModelHighlight, mergeSummaryMeta };
   if (typeof module === 'object' && module.exports) module.exports = { ...pub, LS_CHAR_BUDGET, COLD_PREFIX, compactRecord, buildTieredLocalPayload, idbReadScope: (k) => idbOp(k), idbWriteScope: (k, full) => idbOp(k, full || []), resetIdbHandle: () => { dbP = null; } };
   G.__agPrismHomeStorage = pub;
 })(typeof globalThis < 'u' ? globalThis : window);

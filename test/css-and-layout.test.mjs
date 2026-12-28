@@ -23,6 +23,23 @@ describe("css-compositor-zero-has", () => {
   const { minifyCss, flattenNestedCss } = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
   const flatStyleCss = minifyCss(flattenNestedCss(minifyCss(styleCss)));
 
+  test('compact model selector keeps the slider hit area and shrinks badges first', () => {
+    assert.ok(upstreamSrc.includes('.ces-inline{width:100%;padding-top:3px}'));
+    assert.ok(upstreamSrc.includes('.ces-ag-effort-row{padding:3px 8px 6px;'));
+    assert.ok(upstreamSrc.includes('.ces-track{position:relative;width:100%;height:28px;'));
+    assert.ok(flatStyleCss.includes('[data-testid="model-selector-panel"] .agy-overlay-item{min-height:28px!important;padding-block:3px!important}'));
+    assert.ok(flatStyleCss.includes('[data-testid="model-selector-orchestrator"] .rounded-full{flex-shrink:99!important;min-width:26px}'));
+  });
+
+  test('Orchestrator keeps its canvas and CSS fill visible at every ambient level', () => {
+    for (const level of ['0', '0.35', '0.7']) {
+      const rules = flatStyleCss.split('}').filter(rule => rule.includes(`[data-ag-cs-ambient="${level}"]`));
+      assert.ok(rules.length && rules.every(rule => !rule.includes('.ag-cs-orch-canvas')));
+    }
+    assert.ok(flatStyleCss.includes('.ces-ag-effort-row[data-ag-orch-p] .ces-fill{background:linear-gradient('));
+    assert.ok(!flatStyleCss.includes('--knob-px'));
+  });
+
   test('expanded tool steps wrap headers and hide empty search results', () => {
     const scope = ':is([data-testid="conversation-view"],[data-side-panel-body]) :is([data-step-rows],[data-step-list],[data-testid="progress-updates-timeline"]) div.group[role="button"]';
     const expanded = scope + '[aria-expanded="true"]:not([aria-haspopup])';
@@ -3557,10 +3574,11 @@ describe("model-selector-resilience", () => {
       constructor(cb) {
         this.cb = cb;
         this.records = [];
+        this.targets = new Map();
         observers.push(this);
       }
-      observe() {}
-      disconnect() { this.records = []; }
+      observe(target, options) { this.targets.set(target, options); }
+      disconnect() { this.records = []; this.targets.clear(); }
       takeRecords() { const r = this.records.slice(); this.records = []; return r; }
       trigger(recs) { this.cb(recs, this); }
     }
@@ -3782,6 +3800,100 @@ describe("model-selector-resilience", () => {
     agObs.rescan();
     assert.equal(env.html.hasAttribute('data-ces-slider-ready'), false);
     agObs.stop();
+  });
+
+  test('Orchestrator keeps the React text node and localized effort across scans, updates and teardown', () => {
+    const env = createSimEnv();
+    const { panel, listWrap } = env.makePanel();
+    const row = env.makeEl('div', { attrs: { 'data-testid': 'model-selector-orchestrator' } });
+    const model = env.makeEl('span', { attrs: { 'data-testid': 'model-selector-orchestrator-model' }, className: 'opacity-70 text-sm' });
+    const text = env.makeText('Gemini Neon 极高');
+    model.appendChild(text);
+    row.appendChild(env.makeEl('span', { text: 'Orchestrator' }));
+    row.appendChild(model);
+    row.appendChild(env.makeEl('svg'));
+    listWrap.appendChild(row);
+    env.body.appendChild(panel);
+    const ctl = sliderCoexist.createEffortSliderController({ window: env.win, document: env.doc });
+    const sync = () => ctl.sync({ effortSliderModule: 'on' });
+    const parts = () => row.querySelectorAll('[data-ces-part="orch-effort"]');
+    try {
+      sync();
+      const badge = model.nextSibling;
+      assert.equal(model.firstChild, text);
+      assert.equal(text.nodeValue, 'Gemini Neon');
+      assert.equal(badge.getAttribute('data-ag-owned'), '1');
+      assert.equal(badge.getAttribute('translate'), 'no');
+      assert.equal(badge.style.color, '#8b5cf6');
+      assert.equal(badge.style.fontWeight, '600');
+      assert.equal(badge.style.opacity, '1');
+      assert.equal(row.childNodes.map(n => n.textContent).join(' ').trim(), 'Orchestrator Gemini Neon 极高');
+      sync();
+      assert.equal(parts().length, 1);
+      assert.equal(model.nextSibling, badge);
+      const observer = env.observers.find(o => o.targets.get(model)?.characterData);
+      const mutation = [{ type: 'characterData', target: text }];
+      observer.trigger(mutation);
+      assert.equal(ctl.getState().perfStats.executedScans, 0, 'own text edit must not rescan the panel');
+      text.nodeValue = 'Claude Sonnet Medium';
+      observer.trigger(mutation);
+      assert.equal(text.nodeValue, 'Claude Sonnet');
+      assert.equal(model.nextSibling.textContent, 'Medium');
+      assert.equal(model.nextSibling.style.color, upstreamLib.valueColorFor('Medium', 1, 4, false, false, true));
+      env.html.setAttribute('data-ag-cs-accent', 'mono');
+      sync();
+      assert.equal(model.nextSibling.style.color, '');
+      text.nodeValue = 'Gemini Neon';
+      sync();
+      assert.equal(parts().length, 0);
+      text.nodeValue = 'Gemini Neon Extra High';
+      env.html.setAttribute('data-ag-cs-accent', 'cobalt');
+      sync();
+      assert.equal(model.nextSibling.textContent, 'Extra High');
+      assert.equal(model.nextSibling.style.color, '#38bdf8');
+      ctl.sync({ effortSliderModule: 'off' });
+      assert.equal(parts().length, 0);
+      assert.equal(text.nodeValue, 'Gemini Neon Extra High');
+      env.observers.find(o => o.targets.has(env.body)).trigger([{ type: 'childList', target: model }]);
+      assert.equal(parts().length, 0, 'memory guard must not restore tint while the slider is off');
+      sync();
+      text.nodeValue = 'Gemini Neon 低';
+      ctl.destroy();
+      assert.equal(text.nodeValue, 'Gemini Neon 低', 'cleanup must preserve newer host text');
+      assert.equal(parts().length, 0);
+    } finally { ctl.destroy(); }
+  });
+
+  test('Orchestrator row supplies the selected planner and uses its real three-level scale', () => {
+    const env = createSimEnv();
+    const { panel, listWrap } = env.makePanel();
+    const row = env.makeEl('div', { attrs: { 'data-testid': 'model-selector-orchestrator' } });
+    const model = env.makeEl('span', { attrs: { 'data-testid': 'model-selector-orchestrator-model' } });
+    model.appendChild(env.makeText('Gemini Neon 高'));
+    row.appendChild(env.makeEl('span', { text: 'Orchestrator' }));
+    row.appendChild(model);
+    listWrap.appendChild(row);
+    env.body.appendChild(env.makeTrigger('Orchestrator'));
+    env.body.appendChild(panel);
+    const planners = ['Low', 'Medium', 'High'].map((level, i) => ({ label: 'Gemini Neon (' + level + ')', value: i + 1 }));
+    const selectedModel = { label: 'Orchestrator (Neon)', modelId: 'gemini-pro-orchestrator-neon', value: 4 };
+    const selectorCtx = {
+      selectedModel, modelOptions: [...planners, selectedModel], effortIndex: new Map(),
+      orchestratorPlanners: planners, orchestratorDefaultPlanner: planners[0], orchestratorPick: { select() {} },
+    };
+    env.attachFiberChain(panel, { selectorCtx });
+    const ctl = sliderCoexist.createEffortSliderController({ window: env.win, document: env.doc });
+    try {
+      ctl.sync({ effortSliderModule: 'on' });
+      ctl.sync({ effortSliderModule: 'on' });
+      assert.equal(panel.querySelector('.ces-root').getAttribute('aria-valuenow'), '2');
+      assert.equal(model.nextSibling.style.color, '#8b5cf6');
+      model.firstChild.nodeValue = 'Gemini Neon 中';
+      ctl.sync({ effortSliderModule: 'on' });
+      assert.equal(panel.querySelector('.ces-root').getAttribute('aria-valuenow'), '1');
+      assert.equal(model.nextSibling.style.color, upstreamLib.valueColorFor('Medium', 1, 3, false, false, false));
+    } finally { ctl.destroy(); }
+    assert.equal(model.textContent, 'Gemini Neon 中');
   });
 
   test('Scenario 2 (Ultra 20x + v2.34.0): slug effortIndex + 无 eKa.Provider + 可调 Orchestrator 全链路正常', () => {
@@ -5098,7 +5210,7 @@ describe("model-selector-resilience", () => {
     const css = env.doc.getElementById('ag-codex-effort-slider-styles').textContent;
     assert.equal(/:has\(/.test(css), false, 'SLIDER_CSS must remain free of :has()');
     assert.ok(
-      css.includes("@layer utilities{html[data-ces-slider-ready='1'] [data-ces-panel-host='1']{width:min(410px,var(--available-width,calc(100vw - 16px)))!important}}"),
+      css.includes("@layer utilities{html[data-ces-slider-ready='1'] [data-ces-panel-host='1']{width:min(348px,var(--available-width,calc(100vw - 16px)))!important}}"),
       'SLIDER_CSS must override Tailwind v4 @layer utilities !w-max on the model-selector host overlay while respecting host max-w-* and --available-width'
     );
     assert.equal(panelOverlay.getAttribute('data-ces-panel-host'), '1', 'Model-selector .agy-overlay must receive data-ces-panel-host=1');

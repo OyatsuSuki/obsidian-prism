@@ -2940,6 +2940,166 @@ test('Home and Classic show official quota and update the weekly tick and toolti
   assert.equal(refs.qpace.textContent, 'Standby');
 });
 
+function modelQuotaFixture(t, useBus = true) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc, body, html, makeNode } = createFusionDom({ lang: 'zh-CN' });
+  const win = doc.defaultView = makeNode('window');
+  const observers = new Map(), subscriptions = new Map();
+  win.MutationObserver = class {
+    constructor(cb) { this.fire = cb; this.drains = 0; }
+    observe(target, opts) { this.target = target; this.opts = opts; observers.set(target, this); }
+    takeRecords() { this.drains++; return []; }
+    disconnect() { observers.delete(this.target); }
+  };
+  if (useBus) win.__agPrismDomBus = { subscribe(id, cb, opts) {
+    subscriptions.set(id, { cb, opts });
+    return () => subscriptions.delete(id);
+  } };
+  const overlay = body.appendChild(makeNode('div', { className: 'agy-overlay' }));
+  const model = overlay.appendChild(makeNode('div', { attrs: { 'data-testid': 'model-selector-panel' } }));
+  const pop = makeNode('div', { className: 'agy-overlay' });
+  const panel = pop.appendChild(makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } }));
+  panel.appendChild(makeNode('div', { text: 'Usage' }));
+  panel.appendChild(makeNode('div', { text: 'Overages enabled' }));
+  const group = panel.appendChild(makeNode('div')).appendChild(makeNode('div', { attrs: { role: 'group' } }));
+  const header = group.appendChild(makeNode('div', { text: 'Gemini' }));
+  const row = group.appendChild(makeNode('div'));
+  const percent = row.appendChild(makeNode('span', { text: '5h limit 80% left' }));
+  row.appendChild(makeNode('span', { className: 'col-span-2', text: 'Resets in 3h' }));
+  const hover = () => panel.dispatchEvent({ type: 'pointerover', target: percent });
+  const tip = () => doc.getElementById('ag-prism-quota-tip')?.shadowRoot.querySelector('.tip');
+  const mount = () => {
+    html.setAttribute('data-ag-cs-model-menu', '1');
+    model.appendChild(pop);
+  };
+  return { doc, body, win, makeNode, observers, subscriptions, overlay, pop, panel, header, row, percent, hover, tip, mount };
+}
+
+for (const mode of ['native', 'classic']) test('Model quota follows host text through repeated ' + mode + ' refreshes and cleans up on off', async t => {
+  const { doc, win, makeNode, observers, subscriptions, pop, panel, header, row, percent, hover, tip, mount } = modelQuotaFixture(t);
+  win.location = { href: '/c/' + CID_1 };
+  win.__agPrismMetricsBridge = { getMetrics: () => ({ speed: { latestTps: 30 } }) };
+  const ctl = telemetryBar.createTelemetryController({ doc, win });
+  t.after(() => ctl.destroy());
+  ctl.sync({ telemetryPopoverStyle: mode });
+  const { cb, opts } = subscriptions.get('quota-pace-view');
+  assert.equal(opts.priority, undefined);
+  assert.equal(opts.throttleMs, undefined);
+  const record = { type: 'childList', addedNodes: [pop] };
+  assert.equal(opts.filter(record), false, 'closed menu skips unrelated streaming mutations');
+  mount();
+  assert.equal(opts.filter({ addedNodes: [makeNode('div')] }), false);
+  assert.equal(opts.filter(record), true);
+  cb([record]);
+  assert.equal(opts.filter(record), false, 'connected panel owns its own mutations');
+  assert.equal(pop.getAttribute('data-ag-prism-quota-pop'), '1');
+  assert.equal(row.getAttribute('data-ag-prism-qrow'), '1');
+  assert.ok(header.querySelector('[data-ag-prism-quota-badge]'));
+  assert.equal(row.querySelector('.qt').hidden, false);
+  assert.equal(row.querySelector('[data-qp="line"]').textContent, '应余 60%');
+  const sheet = doc.getElementById('ag-prism-native-qbadge-css');
+  assert.match(sheet.textContent, /max-height:min\(440px,/);
+  assert.match(sheet.textContent, /overscroll-behavior:contain/);
+  const inner = observers.get(panel);
+  assert.deepEqual(inner.opts, { childList: true, subtree: true, characterData: true });
+  assert.equal(inner.drains, 1);
+  hover();
+  t.mock.timers.tick(120);
+  const box = tip();
+  assert.ok(box.hasAttribute('data-open'));
+  percent.textContent = '5h limit 40% left';
+  const textChange = [{ type: 'characterData', target: { nodeType: 3, parentNode: percent } }];
+  inner.fire(textChange);
+  assert.equal(inner.drains, 2);
+  assert.equal(row.querySelector('.qs').style.width, '40%');
+  assert.match(box.textContent, /过快/);
+  const writes = [];
+  for (const el of [pop, ...pop.querySelectorAll('*'), sheet, box]) {
+    for (const key of ['setAttribute', 'removeAttribute', 'appendChild', 'remove']) writes.push(t.mock.method(el, key));
+  }
+  inner.fire(textChange);
+  assert.ok(writes.every(fn => fn.mock.callCount() === 0), 'unchanged sync writes nothing');
+  for (let i = 0; i < 3; i++) {
+    await ctl.refresh();
+    t.mock.timers.tick(16);
+    assert.equal(tip(), box);
+    assert.ok(box.hasAttribute('data-open'));
+    assert.equal(doc.getElementById(sheet.id), sheet);
+    assert.equal(row.querySelector('.qs').style.width, '40%');
+  }
+  panel.remove();
+  assert.equal(opts.filter({ removedNodes: [panel] }), true);
+  cb();
+  assert.equal(observers.size, 0);
+  assert.ok(box.hidden);
+  assert.ok(!tip());
+  assert.ok(!doc.getElementById(sheet.id));
+  assert.equal(pop.hasAttribute('data-ag-prism-quota-pop'), false);
+  pop.appendChild(panel);
+  assert.equal(opts.filter({ addedNodes: [panel] }), true);
+  cb();
+  assert.ok(observers.has(panel));
+  ctl.sync({ telemetryModule: 'off' });
+  assert.equal(subscriptions.size, 0);
+  assert.equal(observers.size, 0);
+  assert.equal(pop.querySelector('[data-ag-prism-quota-badge]'), null);
+  assert.equal(row.hasAttribute('data-ag-prism-qrow'), false);
+  assert.equal(pop.hasAttribute('data-ag-prism-quota-pop'), false);
+  assert.ok(!tip());
+  assert.ok(!doc.getElementById(sheet.id));
+});
+
+test('Model quota watcher handles an open panel without DomBus and ignores context usage', t => {
+  const { doc, body, win, makeNode, observers, pop, panel, row, mount } = modelQuotaFixture(t, false);
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  const context = body.appendChild(makeNode('div', { attrs: { role: 'dialog' } }));
+  context.appendChild(makeNode('div', { attrs: { 'data-testid': 'context-usage-panel' } }));
+  context.appendChild(makeNode('div', { attrs: { 'data-testid': 'model-quota-panel' } }));
+  const stop = view.watchModelQuota(doc, win);
+  assert.equal(context.hasAttribute('data-ag-prism-quota-pop'), false);
+  mount();
+  observers.get(body).fire([{ addedNodes: [pop] }]);
+  assert.ok(observers.has(panel));
+  assert.ok(row.querySelector('.qt'));
+  stop();
+  assert.equal(observers.size, 0);
+  assert.equal(row.hasAttribute('data-ag-prism-qrow'), false);
+  assert.equal(pop.hasAttribute('data-ag-prism-quota-pop'), false);
+  assert.ok(!doc.getElementById('ag-prism-native-qbadge-css'));
+  const again = view.watchModelQuota(doc, win);
+  assert.ok(row.querySelector('.qt'), 'initial sync must not wait for a mutation');
+  again();
+  delete win.MutationObserver;
+  view.watchModelQuota(doc, win)();
+  assert.equal(observers.size, 0);
+});
+
+test('Model quota tooltip avoids the model list on all four sides', t => {
+  const { doc, win, overlay, pop, row, hover, tip, mount } = modelQuotaFixture(t);
+  const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
+  mount();
+  t.after(view.watchModelQuota(doc, win));
+  win.innerHeight = 800;
+  for (const [side, vw, listLeft, left, top, expectedX, expectedY] of [
+    ['right', 1450, 350, 706, 250, 1034, 250],
+    ['left', 1100, 680, 352, 250, 104, 250],
+    ['above', 1100, 350, 706, 250, 774, 102],
+    ['below', 1100, 350, 706, 60, 774, 343],
+  ]) {
+    win.innerWidth = vw;
+    overlay.getBoundingClientRect = () => ({ left: listLeft, right: listLeft + 348, top: 30, bottom: 650 });
+    pop.getBoundingClientRect = () => ({ left, right: left + 320, top, bottom: top + 275 });
+    row.getBoundingClientRect = () => ({ left: left + 12, width: 296, top: top + 50, height: 40, bottom: top + 90 });
+    hover();
+    const box = tip();
+    Object.assign(box, { offsetWidth: 252, offsetHeight: 140 });
+    t.mock.timers.tick(120);
+    assert.equal(box.getAttribute('data-side'), side);
+    assert.deepEqual([box.style.left, box.style.top], [expectedX + 'px', expectedY + 'px']);
+    assert.ok(expectedX + 252 <= listLeft || expectedX >= listLeft + 348);
+  }
+});
+
 function nativeTipFixture(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { doc, body, makeNode } = createFusionDom();
@@ -3464,6 +3624,205 @@ test('Home Studio quota regression: proto3 empty window="", space/limit labels, 
   ], 'Orchestrator (Neon)')?.id, 'gemini');
 });
 
+test('Home tiers merge aliases, rank suffixes, preserve planner names and handle prototype keys', () => {
+  const ids = ['Gemini Neon', 'Gemini Neon (Low)', 'Gemini Neon (Extra High)', 'Gemini Neon (High)',
+    'Gemini Neon (XHigh)', 'Gemini Neon (Extra)', 'Orchestrator (Neon)', 'Orchestrator (Carbon)',
+    'GPT-OSS 120B (Medium)', '__proto__'];
+  const { groups, cols } = homeStorage.groupHomeModels(ids.map(id => ({ id, tokens: 1 })), [
+    { date: '2026-12-01', models: { ['__proto__']: 1 } },
+  ]);
+  assert.deepEqual(groups.slice(0, 2).map(g => g.id), ['Gemini Neon', 'Orchestrator']);
+  assert.equal(groups.find(g => g.id === '__proto__').tokens, 1);
+  assert.deepEqual(groups[0].subs.map(s => [s.tier, s.tokens]), [['XHigh', 3], ['High', 1], ['Low', 1], ['', 1]]);
+  assert.equal(groups[0].subs[0].step, 1);
+  assert.equal(groups[0].subs.at(-1).step, 0);
+  assert.equal(groups[1].multi, true);
+  assert.deepEqual(groups[1].subs.map(s => s.tier), ['Carbon', 'Neon']);
+  assert.equal(groups.find(g => g.id === 'GPT-OSS 120B').multi, false);
+  assert.equal(cols[0].by.get('__proto__'), 1);
+  assert.ok(Object.hasOwn(homeStorage.resolveHomeModelColours(ids), '__proto__'));
+});
+
+test('Home tiers conserve daily and model totals and sum cache, input, output and subagent usage', () => {
+  const { groups, cols } = homeStorage.groupHomeModels([
+    { id: 'A (Extra)', tokens: 9, input: 5, cacheWrite: 2, output: 2 },
+    { id: 'A (XHigh)', tokens: 3, cacheRead: 3 },
+    { id: 'A (Low)', tokens: 8, cacheRead: 5, output: 3, subagentTokens: 8 },
+    { id: 'B', tokens: 12 },
+  ], [
+    { date: '2026-12-01', models: { 'A (Extra)': 9, 'A (XHigh)': 3, B: 1 } },
+    { date: '2026-12-02', models: { 'A (Low)': 8, B: 11 } },
+  ]);
+  const [a] = groups;
+  assert.deepEqual([a.tokens, a.inp, a.cacheRead, a.output, a.subagentTokens], [20, 15, 8, 5, 8]);
+  assert.deepEqual(cols.map(c => c.total), [13, 19]);
+  for (const { by, total } of cols) {
+    for (const g of groups) assert.equal(g.subs.reduce((n, s) => n + (by.get(s.id) || 0), 0), by.get(g.id));
+    assert.equal(groups.reduce((n, g) => n + by.get(g.id), 0), total);
+  }
+});
+
+function withHomeTiers(check, lang = 'en', extra = {}) {
+  const { doc, home } = createStudioDom();
+  const day = amounts => {
+    const models = Object.fromEntries(Object.entries(amounts).map(([name, total]) =>
+      [name, { total, calls: 1, input: total / 2, output: total / 4, cacheRead: total / 4 }]));
+    const total = Object.values(amounts).reduce((a, b) => a + b);
+    return { models, total, calls: Object.keys(models).length, input: total / 2, output: total / 4, cacheRead: total / 4 };
+  };
+  const now = new Date(), yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const days = {
+    [usageCore.homeDayKey(yesterday)]: day({ 'Gemini Neon (High)': 100, 'Claude Opus 4.6': 700 }),
+    [usageCore.homeDayKey(now)]: day({ 'Gemini Neon (High)': 500, 'Gemini Neon (Low)': 400, 'Claude Opus 4.6': 100, ...extra }),
+  };
+  const record = { cascadeId: CID_1, lastModifiedSec: Math.floor(now.getTime() / 1000), days };
+  const globals = { document: doc, window: { document: doc }, localStorage: createMemoryStorage({ tiers: JSON.stringify({ [CID_1]: record }) }) };
+  const previous = Object.fromEntries(Object.keys(globals).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  let ctl;
+  try {
+    Object.assign(globalThis, globals);
+    ctl = homeStudioPanel.createHomeStudioPanelController({
+      usageCore, storageUsageCacheKey: 'tiers', isDestroyed: () => false, getHomeLayout: () => 'studio',
+      getLang: () => lang, uiText: l => i18nLocales.getUiStrings(l), getDisplayName: () => '',
+      ensureHooks: () => null, canMountRealCanvas: () => false,
+      setAttrIfChanged: (el, key, value) => el.setAttribute(key, value), runGuardedMut: fn => fn(),
+    });
+    ctl.renderHomePanel(true);
+    const byKey = (cls, key) => home.querySelectorAll('.ag-cs-home-' + cls).find(el => el.getAttribute('data-key') === key);
+    const fire = (target, type = 'click', key) => {
+      assert.ok(target, 'expected a rendered event target');
+      for (let el = target; el; el = el.parentElement) el.dispatchEvent({ type, target, key });
+    };
+    check({ doc, home, fire, row: key => byKey('model', key), seg: key => byKey('chart-seg', key) });
+  } finally {
+    ctl?.dispose();
+    for (const k of Object.keys(globals)) {
+      if (previous[k]) Object.defineProperty(globalThis, k, previous[k]);
+      else delete globalThis[k];
+    }
+  }
+}
+
+test('Home tiers preview without splitting, then show only the selected ramp without rebuilding columns', () => {
+  withHomeTiers(({ home, row, fire }) => {
+    home.querySelector('[data-tab="models"]').click();
+    const model = row('Gemini Neon'), box = model.nextSibling;
+    const cols = home.querySelectorAll('.ag-cs-home-chart-col');
+    const stacks = cols.map(c => c.children.map(s => s.getAttribute('data-key')));
+    assert.deepEqual(stacks, [['Claude Opus 4.6|', 'Gemini Neon|High'], ['Claude Opus 4.6|', 'Gemini Neon|High', 'Gemini Neon|Low']]);
+    assert.equal(box.getAttribute('role'), 'group');
+    assert.equal(box.hidden, true);
+    assert.doesNotMatch(model.title, /sessions/i);
+    assert.match(model.querySelector('.ag-cs-home-model-split').textContent, /33%/);
+    fire(model, 'mouseover');
+    assert.equal(home.querySelector('.ag-cs-home-chart-seg[data-ag-ramp]'), null);
+    assert.match(cols[1].title, /Gemini Neon: 900 \/ 1k\nHigh 500 · Low 400/i);
+    fire(model);
+    assert.equal(box.hidden, false);
+    assert.equal(model.getAttribute('aria-expanded'), 'true');
+    assert.equal(home.querySelector('.ag-cs-home-chart-col'), cols[0]);
+    for (const seg of home.querySelectorAll('.ag-cs-home-chart-seg')) {
+      const selected = seg.getAttribute('data-model') === 'Gemini Neon';
+      assert.equal(seg.hasAttribute('data-ag-ramp'), selected);
+      assert.equal(seg.hasAttribute('data-ag-dim'), !selected);
+    }
+    const high = row('Gemini Neon|High');
+    assert.equal(high.querySelector('.ag-cs-home-model-swatch').style.width, '60%');
+    assert.equal(high.querySelector('.ag-cs-home-model-share').textContent, '33.3%');
+    assert.match(high.title, /1 sessions/i);
+  });
+});
+
+test('Home tiers chart clicks open a model, toggle a tier and clear on empty space', () => {
+  withHomeTiers(({ home, row, seg, fire }) => {
+    home.querySelector('[data-tab="models"]').click();
+    const low = seg('Gemini Neon|Low'), model = row('Gemini Neon');
+    fire(low);
+    assert.equal(model.getAttribute('aria-expanded'), 'true');
+    assert.equal(model.getAttribute('data-selected'), '1');
+    fire(low);
+    assert.equal(row('Gemini Neon|Low').getAttribute('aria-pressed'), 'true');
+    assert.equal(seg('Gemini Neon|High').getAttribute('data-ag-dim'), '1');
+    fire(low);
+    assert.equal(model.getAttribute('data-selected'), '1');
+    fire(home.querySelector('.ag-cs-home-chart'));
+    assert.equal(model.getAttribute('aria-expanded'), 'false');
+  });
+});
+
+test('Home tiers collapse in one parent click or two Escape steps with focus restored', () => {
+  withHomeTiers(({ home, doc, row, fire }) => {
+    home.querySelector('[data-tab="models"]').click();
+    const model = row('Gemini Neon'), high = row('Gemini Neon|High');
+    fire(model);
+    fire(high);
+    fire(model);
+    assert.equal(model.nextSibling.hidden, true);
+    fire(model, 'keydown', 'Enter');
+    high.focus();
+    fire(high, 'keydown', ' ');
+    assert.equal(high.getAttribute('aria-pressed'), 'true');
+    fire(high, 'keydown', 'Escape');
+    assert.equal(high.getAttribute('aria-pressed'), 'false');
+    assert.equal(model.getAttribute('aria-expanded'), 'true');
+    fire(high, 'keydown', 'Escape');
+    assert.equal(doc.activeElement, model);
+    assert.equal(model.nextSibling.hidden, true);
+    fire(model);
+    home.querySelector('[data-range="7d"]').click();
+    assert.equal(row('Gemini Neon').getAttribute('aria-expanded'), 'true');
+  });
+});
+
+test('Home tiers automatically reveal and expand a seventh model clicked in the chart', () => {
+  withHomeTiers(({ home, row, seg, fire }) => {
+    home.querySelector('[data-tab="models"]').click();
+    assert.equal(row('Orchestrator'), undefined);
+    assert.equal(home.querySelectorAll('.ag-cs-home-model').filter(el => !el.classList.contains('ag-cs-home-model-sub')).length, 6);
+    const carbon = seg('Orchestrator|Carbon');
+    fire(carbon);
+    assert.ok(seg('Orchestrator|Carbon') === carbon, 'revealing hidden models must not restart chart animations');
+    assert.match(carbon.parentElement.title, /Carbon 8 · Neon 4/);
+    assert.equal(row('Orchestrator').getAttribute('aria-expanded'), 'true');
+    assert.equal(row('Orchestrator').nextSibling.hidden, false);
+    assert.equal(row('Orchestrator|Carbon').querySelector('.ag-cs-home-model-name').textContent, 'Carbon');
+    assert.equal(carbon.hasAttribute('data-cut'), false, 'tiny segments should not lose a pixel to a border');
+    home.querySelector('.ag-cs-home-models-more').click();
+    assert.equal(row('Orchestrator'), undefined);
+    assert.equal(home.querySelector('.ag-cs-home-chart').hasAttribute('data-ag-hl'), false);
+    assert.equal(row('GPT-OSS 120B').querySelector('.ag-cs-home-model-name').textContent, 'GPT-OSS 120B · Medium');
+    assert.equal(row('GPT-OSS 120B').hasAttribute('aria-expanded'), false);
+  }, 'en', { A: 80, B: 60, C: 40, 'GPT-OSS 120B (Medium)': 20, 'Orchestrator (Carbon)': 8, 'Orchestrator (Neon)': 4 });
+});
+
+test('Home tiers render all localized labels including unspecified in four languages', () => {
+  for (const [lang, labels] of Object.entries({
+    'zh-CN': '思考|最高|极高|高|中|低|极低|未标注', en: 'Thinking|Max|XHigh|High|Medium|Low|Minimal|Unspecified',
+    ja: '思考|最大|極高|高|中|低|最小|未指定', de: 'Denken|Max|Sehr hoch|Hoch|Mittel|Niedrig|Minimal|Ohne Angabe',
+  })) withHomeTiers(({ home, row, fire }) => {
+    home.querySelector('[data-tab="models"]').click();
+    const low = row('Gemini Neon|Low');
+    fire(row('Gemini Neon'));
+    fire(low);
+    assert.ok(home.querySelectorAll('.ag-cs-home-chart-col').at(-1).title.includes('Gemini Neon · ' + labels.split('|')[5]));
+    const names = row('Gemini Neon').nextSibling.querySelectorAll('.ag-cs-home-model-name').map(el => el.textContent);
+    assert.deepEqual(names, labels.split('|'));
+    if (lang === 'en' || lang === 'de') assert.doesNotMatch(names.join(''), /\p{Script=Han}/u);
+  }, lang, { 'Gemini Neon (Thinking)': 4, 'Gemini Neon (Max)': 4, 'Gemini Neon (XHigh)': 4,
+    'Gemini Neon (Medium)': 4, 'Gemini Neon (Minimal)': 4, 'Gemini Neon': 4 });
+});
+
+test('Home tiers overview renders a merged winner and leading tier from stored session records', () => {
+  withHomeTiers(({ home }) => {
+    // Claude wins individually (800 > 600), Gemini wins after grouping (600 + 400).
+    const cell = home.querySelector('[data-stat="model"]');
+    assert.ok(cell && !cell.hasAttribute('data-skeleton'));
+    assert.equal(cell.querySelector('.ag-cs-home-stat-value').textContent, 'Gemini Neon');
+    assert.equal(cell.querySelector('.ag-cs-home-stat-sub').textContent, '高 60%');
+  }, 'zh-CN');
+});
+
 test('Home Studio Models tab: hover preview, click-to-pin, chart segment click, Escape & gray-out dimming of other models', () => {
   const dom = createStudioDom();
   const prevWin = globalThis.window;
@@ -3619,13 +3978,20 @@ test('Pulse drains native popover mutations, replaces rows once per change and u
   const pop = makeNode('div', { id: 'native' });
   body.appendChild(trigger);
   body.appendChild(pop);
-  let onDom, tps = 45, draws = 0, latestBreak = false;
+  let onDom, onQuota, tps = 45, draws = 0, latestBreak = false;
   const frames = new Map();
   const win = {
     location: { href: '/c/' + CID_1 },
+    addEventListener() {}, removeEventListener() {},
+    MutationObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame(fn) { frames.set(fn, fn); return fn; },
     cancelAnimationFrame(fn) { frames.delete(fn); },
     __agPrismDomBus: { subscribe(id, fn, opts) {
+      if (id === 'quota-pace-view') {
+        assert.equal(typeof opts.filter, 'function');
+        onQuota = fn;
+        return () => { onQuota = null; };
+      }
       assert.equal(id, 'telemetry-bar');
       assert.equal(opts.priority, 'low');
       assert.equal(opts.throttleMs, 250);
@@ -3688,10 +4054,12 @@ test('Pulse drains native popover mutations, replaces rows once per change and u
   trigger.click();
   ctl.sync({ telemetryModule: 'off' });
   assert.equal(onDom, null);
+  assert.equal(onQuota, null);
   assert.equal(frames.size, 0);
   assert.equal(docListeners.get('visibilitychange').size, 0);
   ctl.sync({ telemetryModule: 'auto' });
   assert.equal(typeof onDom, 'function');
+  assert.equal(typeof onQuota, 'function');
 });
 
 test('Pulse mounts once on the registered test-ID footer, including when both primary anchors match', () => {

@@ -2742,6 +2742,41 @@ describe("crystal-prism-core", () => {
   const require = createRequire(import.meta.url);
   const crystalCore = require('../src/frontend/crystal-prism-core.js');
 
+  test('Loom splits continuously at each tick and stays within four lanes', () => {
+    const { laneCountAt, laneOffsetAt } = crystalCore;
+    const w = 317;
+    for (const levels of [2, 3, 4, 6]) {
+      for (let i = 0; i < levels; i++) {
+        const n = laneCountAt(14 + (w - 28) * i / (levels - 1), w, levels);
+        if (levels <= 4) assert.equal(n, i + 1);
+        if (i === levels - 1) assert.equal(n, Math.min(levels, 4));
+      }
+      for (let x = 0; x < w; x += 0.5) {
+        assert.ok(Math.abs(laneCountAt(x, w, levels) - laneCountAt(x + 0.5, w, levels)) < 0.025);
+        for (let i = 0; i < 4; i++) {
+          for (const auto of [true, false]) {
+            const y = laneOffsetAt(i, x, w, w - 25, auto, levels);
+            assert.ok(Math.abs(y) <= 6.300001);
+            assert.ok(Math.abs(y - laneOffsetAt(i, x + 0.5, w, w - 25, auto, levels)) < 0.4);
+          }
+        }
+      }
+    }
+    assert.equal(laneCountAt(w - 14, w), 4);
+  });
+
+  test('Auto lanes stay separated on narrow tracks and converge smoothly before the lock', () => {
+    for (const w of [48, 9 / 0.17, 96, 128, 147, 25 / (1 - 0.83), 148, 220]) {
+      const endX = w - 25;
+      const offsets = x => [0, 1, 2, 3].map(i => crystalCore.laneOffsetAt(i, x, w, endX, true));
+      const middle = offsets((10 + endX) / 2);
+      assert.ok(Math.max(...middle) - Math.min(...middle) > 4, 'lanes collapsed at width ' + w);
+      assert.ok(offsets(9).every(Number.isFinite));
+      assert.ok(offsets(endX).every(y => Math.abs(y) < 1e-6));
+      assert.ok(offsets(endX - 0.5).every(y => Math.abs(y) < 0.4), 'abrupt convergence at width ' + w);
+    }
+  });
+
   test('crystal-prism-core computeProximityFactor enforces small 105px reaction radius and smooth falloff', () => {
     assert.equal(crystalCore.PROXIMITY_RADIUS_PX, 105);
     assert.ok(crystalCore.PROXIMITY_RADIUS_PX < 220, 'Crystal prism radius must be much smaller than input box 220px');
@@ -2779,22 +2814,8 @@ describe("crystal-prism-core", () => {
     assert.ok(activeSlotsPeak >= 1, 'Expected at least 1 pinpoint crystal glint over 15s window');
   });
 
-  test('crystal-prism-core mountCrystalPrismBar renders zero-copy single WebGL2 pass with shader-etched lock and skips idle frames', () => {
-    const prevDoc = globalThis.document;
-    let extraCanvasesCreated = 0;
-    let glDraws = 0;
-    let twoDContextCalls = 0;
-    const shaderSources = [];
-    const uniforms = new Map();
-
-    globalThis.document = {
-      createElement() {
-        extraCanvasesCreated++;
-        throw new Error('Must not allocate offscreen glCanvas for cross-context blit');
-      },
-    };
-
-    const mockGl = {
+  function mockCrystalGL(uniforms, shaderSources = [], drawArrays = () => {}) {
+    return {
       VERTEX_SHADER: 0x8b31,
       FRAGMENT_SHADER: 0x8b30,
       COMPILE_STATUS: 0x8b81,
@@ -2829,10 +2850,81 @@ describe("crystal-prism-core", () => {
       useProgram() {},
       uniform1f(loc, v) { if (loc) uniforms.set(loc.name, v); },
       uniform2f(loc, x, y) { if (loc) uniforms.set(loc.name, [x, y]); },
+      uniform3f(loc, ...rgb) { uniforms.set(loc.name, rgb); },
       uniform4f(loc, a, b, c, d) { if (loc) uniforms.set(loc.name, [a, b, c, d]); },
-      drawArrays() { glDraws++; },
+      drawArrays,
       getExtension() { return { loseContext() {} }; },
     };
+  }
+
+  function mockCrystal2D(overrides) {
+    return {
+      save() {},
+      restore() {},
+      beginPath() {},
+      roundRect() {},
+      clip() {},
+      createLinearGradient() { return { addColorStop() {} }; },
+      createRadialGradient() { return { addColorStop() {} }; },
+      fillRect() {},
+      moveTo() {},
+      lineTo() {},
+      closePath() {},
+      fill() {},
+      stroke() {},
+      arc() {},
+      setTransform() {},
+      clearRect() {},
+      ...overrides,
+    };
+  }
+
+  test('Auto joints in WebGL and 2D stay within half a pixel of the loom at narrow and normal widths', () => {
+    const h = 28;
+    for (const w of [100, 150, 317]) {
+      const uniforms = new Map(), dots = [];
+      const gl = mockCrystalGL(uniforms);
+      const ctx = mockCrystal2D({ arc(x, y, r) { if (r === 1.7) dots.push([x, y]); } });
+      for (const force2D of [false, true]) {
+        const canvas = {
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }),
+          getContext: type => type === 'webgl2' ? gl : ctx,
+        };
+        const bar = crystalCore.mountCrystalPrismBar(canvas, { force2D, reduceMotion: true });
+        try {
+          assert.equal(bar.step(0.016), true);
+          assert.equal(bar.getDebugState().rendererMode, force2D ? '2d' : 'webgl2');
+        } finally { bar.dispose(); }
+      }
+      const joints = uniforms.get('u_glintU').map((u, i) => [u * w, uniforms.get('u_glintV')[i] * h]);
+      for (const [renderer, points] of [['WebGL', joints], ['2D', dots]]) {
+        assert.equal(points.length, 4);
+        points.forEach(([x, y], i) => {
+          const gap = Math.min(...[0, 1, 2, 3].map(lane =>
+            Math.abs(h / 2 - y - crystalCore.laneOffsetAt(lane, x, w, w - 25, true))));
+          assert.ok(gap <= 0.5, renderer + ' width ' + w + ' joint ' + (i + 1) + ' gap ' + gap);
+        });
+      }
+      for (let i = 0; i < 4; i++) assert.ok(Math.abs(joints[i][0] - dots[i][0]) < 0.001);
+    }
+  });
+
+  test('crystal-prism-core mountCrystalPrismBar renders zero-copy single WebGL2 pass with shader-etched lock and skips idle frames', () => {
+    const prevDoc = globalThis.document;
+    let extraCanvasesCreated = 0;
+    let glDraws = 0;
+    let twoDContextCalls = 0;
+    const shaderSources = [];
+    const uniforms = new Map();
+
+    globalThis.document = {
+      createElement() {
+        extraCanvasesCreated++;
+        throw new Error('Must not allocate offscreen glCanvas for cross-context blit');
+      },
+    };
+
+    const mockGl = mockCrystalGL(uniforms, shaderSources, () => { glDraws++; });
 
     const canvas = {
       width: 0,
@@ -2853,9 +2945,10 @@ describe("crystal-prism-core", () => {
     };
 
     try {
+      const state = { isDark: true, prismStrength: 1, ambientIntensity: 0, flowGain: 1 };
       const bar = crystalCore.mountCrystalPrismBar(canvas, {
         reduceMotion: false,
-        getState: () => ({ isDark: true, prismStrength: 1 }),
+        getState: () => state,
       });
       assert.ok(bar);
       assert.equal(extraCanvasesCreated, 0, 'Zero offscreen canvases should be created');
@@ -2868,7 +2961,7 @@ describe("crystal-prism-core", () => {
       assert.equal(bar.step(0.016), true);
       assert.equal(glDraws, 1);
 
-      // Advance across 300 steps at 300Hz (1.0s) with pointer far away -> skips >85% of GPU draws via empty-glint & ~30fps glint cap
+      // Advance across 300 steps at 300Hz (1.0s) with pointer far away -> skips >85% of GPU draws via the 36 ms flow interval
       for (let i = 0; i < 300; i++) {
         bar.step(1 / 300);
       }
@@ -2876,6 +2969,17 @@ describe("crystal-prism-core", () => {
       assert.equal(dbgIdle.rendererMode, 'webgl2');
       assert.equal(dbgIdle.zeroCopy, true);
       assert.ok(dbgIdle.skippedCount >= 260, `Expected >=260 skipped frames out of 300 on 300Hz idle bar, got ${dbgIdle.skippedCount}`);
+
+      assert.ok(glDraws >= 26 && glDraws <= 29);
+      assert.equal(bar.isMotionHot(), false);
+      assert.equal(bar.isIdle(), false);
+      assert.deepEqual(uniforms.get('u_flow'), [4, 0, 1]);
+      assert.equal(uniforms.get('u_ambient'), 0);
+      globalThis.document.documentElement = { dataset: { agCsPerfMode: 'performance' } };
+      const beforePerf = glDraws;
+      for (let i = 0; i < 300; i++) bar.step(1 / 300);
+      assert.ok(Math.abs(glDraws - beforePerf - 20) <= 1, 'performance mode draws at 50 ms intervals');
+      delete globalThis.document.documentElement;
 
       // Moving pointer near capsule wakes dispersion draws immediately
       const drawsBeforeHover = glDraws;
@@ -2892,7 +2996,33 @@ describe("crystal-prism-core", () => {
       const drawsBeforeWakeStep = glDraws;
       assert.equal(bar.step(0.05), true);
       assert.equal(glDraws, drawsBeforeWakeStep + 1);
+      assert.ok(uniforms.get('u_wake')[1] > 0);
 
+      Object.assign(state, { hideLock: true, fillRatio: 0.5, levels: 3, flowGain: 0.75 });
+      bar.step(0.016);
+      const phase = uniforms.get('u_time');
+      state.fillRatio = 1 - 14 / 248;
+      bar.step(0.016);
+      assert.ok(Math.abs(uniforms.get('u_time') - phase - 0.016 * 0.75 * 1.2) < 1e-6);
+      assert.equal(uniforms.get('u_flow')[0], 3);
+      assert.ok(uniforms.get('u_flow')[1] > 0);
+      state.flowGain = 0;
+      for (let i = 0; i < 20; i++) bar.step(0.016);
+      assert.equal(bar.isIdle(), true);
+      assert.deepEqual(uniforms.get('u_flow'), [3, 0, 0]);
+
+      const lum = rgb => rgb.map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+      for (state.isDark of [true, false]) for (state.accentTone of ['follow', 'warm', 'cobalt', 'iris', 'amber', 'mono']) {
+        for (state.fillRatio of [14 / 248, 0.5, 1 - 14 / 248]) {
+          bar.step(0.016);
+          for (const stop of ['u_bd0', 'u_bd1']) for (let lane = 0; lane < 4; lane++) {
+            const body = lum(uniforms.get(stop)), ink = lum(uniforms.get('u_sp' + lane));
+            const contrast = state.isDark ? (ink + 0.05) / (body + 0.05) : (body + 0.05) / (ink + 0.05);
+            assert.ok(contrast >= 3.5, `${state.accentTone} ${stop} lane ${lane} contrast ${contrast}`);
+          }
+        }
+      }
       bar.dispose();
     } finally {
       globalThis.document = prevDoc;
@@ -2901,24 +3031,7 @@ describe("crystal-prism-core", () => {
 
   test('crystal-prism-core 2D fallback with reduceMotion draws once and skips 100% of subsequent static frames', () => {
     let clears = 0;
-    const ctx2d = {
-      save() {},
-      restore() {},
-      beginPath() {},
-      roundRect() {},
-      clip() {},
-      createLinearGradient() { return { addColorStop() {} }; },
-      createRadialGradient() { return { addColorStop() {} }; },
-      fillRect() {},
-      moveTo() {},
-      lineTo() {},
-      closePath() {},
-      fill() {},
-      stroke() {},
-      arc() {},
-      setTransform() {},
-      clearRect() { clears++; },
-    };
+    const ctx2d = mockCrystal2D({ clearRect() { clears++; } });
     const canvas = {
       width: 0,
       height: 0,
@@ -2943,7 +3056,7 @@ describe("crystal-prism-core", () => {
     bar.dispose();
   });
 
-  test('crystal-prism-core & model-glyph-crystal honor accentTone (mono/cobalt/iris/amber/warm), ambientIntensity=0 0fps sleep, and dynamic motionLevel', () => {
+  test('crystal-prism-core & model-glyph-crystal honor accentTone (mono/cobalt/iris/amber/warm), motionLevel controls flow independently of ambientIntensity', () => {
     const modelGlyphMod = require('../src/frontend/model-glyph-crystal.js');
     assert.equal(crystalCore.resolveCrystalAccentCode('mono'), 5);
     assert.equal(crystalCore.resolveCrystalAccentCode('amber'), 4);
@@ -2953,7 +3066,8 @@ describe("crystal-prism-core", () => {
     assert.equal(crystalCore.resolveCrystalAccentCode('follow'), 0);
 
     let accent = 'mono';
-    let ambient = 1;
+    let ambient = 1, flowGain = 1;
+    const pulses = [];
     const fillStyles = [];
     const ctx2d = {
       globalAlpha: 1,
@@ -2974,7 +3088,7 @@ describe("crystal-prism-core", () => {
       closePath() {},
       fill() {},
       stroke() {},
-      arc() {},
+      arc(x, y, r) { if (r === 1.9) pulses.push(x); },
       setTransform() {},
       clearRect() {},
     };
@@ -2988,7 +3102,7 @@ describe("crystal-prism-core", () => {
     const bar = crystalCore.mountCrystalPrismBar(canvas, {
       reduceMotion: false,
       force2D: true,
-      getState: () => ({ isDark: true, prismStrength: 1, accentTone: accent, ambientIntensity: ambient }),
+      getState: () => ({ isDark: true, prismStrength: 1, accentTone: accent, ambientIntensity: ambient, flowGain }),
     });
     bar.setPointerClient(110, 14);
     assert.equal(bar.step(0.05), true);
@@ -2996,16 +3110,25 @@ describe("crystal-prism-core", () => {
     assert.equal(bar.getDebugState().dispersionActive, false, 'mono accent must disable 4-color dispersion');
     assert.ok(!fillStyles.includes('#ea4335') && !fillStyles.includes('#d96570'), 'mono fallback must not paint coral/red spectrum');
 
-    // Switch ambientIntensity -> 0: immediately converges to 0fps idle and suppresses subsequent draws
     ambient = 0;
-    assert.equal(bar.step(0.016), true, 'Transition to ambient=0 redraws clean static crystal');
-    assert.equal(bar.isIdle(), true, 'ambient=0 must report idle immediately');
-    for (let i = 0; i < 15; i++) {
-      assert.equal(bar.step(0.016), false, 'ambient=0 must skip 100% of subsequent animation steps');
-    }
+    pulses.length = 0;
+    assert.equal(bar.step(0.016), true);
+    assert.ok(bar.getDebugState().proximityFactor > 0);
+    bar.setPointerClient(-9999, -9999);
+    for (let i = 0; i < 40; i++) bar.step(0.05);
+    assert.equal(bar.isIdle(), false);
+    assert.equal(pulses.length, 41 * 4);
+    assert.notEqual(pulses[0], pulses[4], '2D pulses move with ambient light disabled');
 
-    // Dynamic setReduceMotion toggle
-    ambient = 1;
+    flowGain = 0;
+    pulses.length = 0;
+    assert.equal(bar.step(0.001), true, 'remove pulses immediately when switching to subtle');
+    assert.equal(pulses.length, 0);
+    assert.equal(bar.isIdle(), true);
+    for (let i = 0; i < 15; i++) assert.equal(bar.step(0.016), false);
+    flowGain = 1;
+    assert.equal(bar.step(0.001), true);
+    assert.equal(bar.isIdle(), false);
     accent = 'iris';
     bar.setReduceMotion(true);
     assert.equal(bar.step(0.016), true);
@@ -3175,6 +3298,7 @@ describe("crystal-prism-core", () => {
       }
       if (sel === '.ces-ag-section') return el.classList.contains('ces-ag-section');
       if (sel === '.ces-track') return el.classList.contains('ces-track');
+      if (sel === '.ces-tick') return el.classList.contains('ces-tick');
       if (sel === '.ces-knob') return el.classList.contains('ces-knob');
       if (sel === '.agy-overlay') return el.classList.contains('agy-overlay');
       if (sel === '.ag-cs-orch-track') return el.classList.contains('ag-cs-orch-track');
@@ -3215,6 +3339,27 @@ describe("crystal-prism-core", () => {
     const track = makeFakeEl('div', {}, ['ces-track']);
     const knob = makeFakeEl('div', {}, ['ces-knob']);
     track.appendChild(knob);
+    for (let i = 0; i < 3; i++) track.appendChild(makeFakeEl('div', {}, ['ces-tick']));
+    let fill = '14px', observer, resize, bar, state;
+    track.clientWidth = 220;
+    track.style.getPropertyValue = k => k === '--ces-fill' ? fill : '';
+    const prevMO = globalThis.MutationObserver, prevRO = globalThis.ResizeObserver;
+    globalThis.MutationObserver = class {
+      constructor(fn) { this.fire = fn; }
+      observe(node, options) { observer = this; this.node = node; this.options = options; }
+      disconnect() { this.node = null; }
+    };
+    globalThis.ResizeObserver = class {
+      constructor(fn) { resize = fn; }
+      observe() {}
+      disconnect() {}
+    };
+    htmlAttrs.set('data-ag-cs-ambient', '0');
+    const ctx = {
+      save() {}, restore() {}, beginPath() {}, roundRect() {}, clip() {}, fillRect() {}, moveTo() {}, lineTo() {},
+      stroke() {}, fill() {}, arc() {}, setTransform() {}, clearRect() {},
+      createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }),
+    };
     effortRow.appendChild(track);
     section.appendChild(effortRow);
     panel.appendChild(orchRow);
@@ -3234,14 +3379,22 @@ describe("crystal-prism-core", () => {
       let composerRestyle = true;
       const ctl = modelGlyphMod.createModelGlyphCrystalController({
         animatedIcons: null,
-        crystalPrismCore: crystalCore,
+        crystalPrismCore: {
+          mountCrystalPrismBar(canvas, options) {
+            state = options.getState;
+            canvas.getContext = () => ctx;
+            canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 212, height: 27 });
+            bar = crystalCore.mountCrystalPrismBar(canvas, { ...options, force2D: true });
+            return bar;
+          },
+        },
         isDestroyed: () => false,
         isComposerRestyleEnabled: () => composerRestyle,
         isZh: () => true,
         isDarkTheme: () => true,
-        motionReduced: () => false,
+        motionReduced: () => htmlAttrs.get('data-ag-cs-motion') === 'off',
         getMinFrameGapMs: () => 0,
-        canMountRealCanvas: () => false,
+        canMountRealCanvas: () => true,
         getLastPointerPos: () => ({ x: -9999, y: -9999 }),
         setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
       });
@@ -3250,6 +3403,40 @@ describe("crystal-prism-core", () => {
       ctl.syncModelSelectorPanel({ isOrchestrator: true, tier: 'high' });
       assert.ok(orchRow.querySelector('.ag-cs-panel-row-glyph'), 'Row glyph mounts when composerRestyle is true');
       assert.equal(effortRow.getAttribute('data-ag-orch-p'), '1');
+
+      assert.equal(observer.node, track);
+      assert.deepEqual(observer.options, { attributes: true, attributeFilter: ['style'] });
+      assert.equal(state().levels, 3);
+      for (const [mode, gain] of [['standard', 0.75], ['subtle', 0], ['ultra', 1]]) {
+        htmlAttrs.set('data-ag-cs-motion', mode);
+        assert.equal(state().flowGain, gain);
+      }
+      assert.equal(bar.getDebugState().waking, true);
+      assert.equal(bar.isIdle(), false);
+      htmlAttrs.set('data-ag-cs-motion', 'subtle');
+      bar.step(0.016);
+      assert.equal(bar.isIdle(), true);
+      resize([{ target: track.querySelector('canvas[data-orch-crystal-canvas="true"]'), contentRect: { width: 220, height: 28 } }]);
+      assert.equal(bar.getDebugState().width, 220);
+      const drawn = bar.getDebugState().drawCount;
+      observer.fire();
+      assert.equal(bar.getDebugState().drawCount, drawn, 'unrelated style writes do nothing');
+      fill = 'calc(14px + (100% - 28px) * 0.5)';
+      observer.fire();
+      assert.equal(state().fillRatio, 0.5);
+      assert.equal(bar.getDebugState().drawCount, drawn + 1, 'ambient=0 redraws synchronously on fill change');
+      assert.equal(bar.isIdle(), false);
+      for (let i = 0; i < 15; i++) bar.step(0.016);
+      assert.equal(bar.isIdle(), true);
+      assert.equal(bar.step(0.016), false);
+
+      htmlAttrs.set('data-ag-cs-motion', 'off');
+      const beforeOff = bar.getDebugState().drawCount;
+      fill = '14px';
+      observer.fire();
+      assert.equal(bar.getDebugState().drawCount, beforeOff + 1);
+      assert.equal(bar.isIdle(), true);
+      assert.equal(bar.step(0.016), false);
 
       // Disabling composerRestyle clears row glyphs while keeping the Orchestrator crystal bar mounted
       composerRestyle = false;
@@ -3263,6 +3450,7 @@ describe("crystal-prism-core", () => {
       // Turning effortSliderModule off tears down the crystal overlay cleanly
       htmlAttrs.set('data-ag-cs-effort-slider', 'off');
       ctl.syncModelSelectorPanel({ isOrchestrator: true, tier: 'high' });
+      assert.equal(observer.node, null);
       assert.equal(effortRow.hasAttribute('data-ag-orch-p'), false);
       assert.equal(track.classList.contains('ag-cs-orch-track'), false);
       assert.equal(track.querySelector('canvas[data-orch-crystal-canvas="true"]'), null);
@@ -3277,6 +3465,7 @@ describe("crystal-prism-core", () => {
       assert.equal(ctl.getActiveCrystalTrack(), track);
 
       ctl.teardownCrystalMount();
+      assert.equal(observer.node, null);
       assert.equal(effortRow.hasAttribute('data-ag-orch-p'), false);
       assert.equal(track.classList.contains('ag-cs-orch-track'), false);
       assert.equal(track.querySelector('canvas[data-orch-crystal-canvas="true"]'), null);
@@ -3286,6 +3475,8 @@ describe("crystal-prism-core", () => {
       assert.equal(ctl.getActiveCrystalTrack(), null);
     } finally {
       globalThis.document = prevDoc;
+      globalThis.MutationObserver = prevMO;
+      globalThis.ResizeObserver = prevRO;
     }
   });
 });
@@ -4415,7 +4606,8 @@ describe("hardware-tier-and-gradient-cache", () => {
     let linearCreated = 0;
     let radialCreated = 0;
     let isDark = true;
-    let height = 28;
+    let width = 220, height = 28;
+    const bodyGradients = [];
     const ctx2d = {
       globalAlpha: 1,
       fillStyle: '',
@@ -4436,13 +4628,18 @@ describe("hardware-tier-and-gradient-cache", () => {
       arc() {},
       setTransform() {},
       clearRect() {},
-      createLinearGradient() { linearCreated += 1; return { id: `lg-${linearCreated}`, addColorStop() {} }; },
+      createLinearGradient(x, y, endX, endY) {
+        linearCreated++;
+        const stops = [];
+        if (x === 0 && endY === 0) bodyGradients.push({ endX, stops });
+        return { addColorStop(offset, color) { stops.push([offset, color]); } };
+      },
       createRadialGradient() { radialCreated += 1; return { id: `rg-${radialCreated}`, addColorStop() {} }; },
     };
     const canvas = {
       width: 0,
       height: 0,
-      getBoundingClientRect: () => ({ left: 0, top: 0, width: 220, height }),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width, height }),
       getContext: (type) => (type === '2d' ? ctx2d : null),
     };
 
@@ -4481,6 +4678,13 @@ describe("hardware-tier-and-gradient-cache", () => {
     assert.equal(bar.step(0.05), true);
     assert.equal(linearCreated, 10, '尺寸变化后再次重绘继续命中缓存');
 
+    const beforeResize = bodyGradients.at(-1);
+    width = 136;
+    assert.equal(bar.step(0.05), true);
+    assert.equal(bar.step(0.05), true);
+    assert.equal(linearCreated, 11, '只改变宽度时应仅重建一次横向渐变');
+    assert.equal(beforeResize.endX, 220);
+    assert.deepEqual(bodyGradients.at(-1), { endX: 136, stops: beforeResize.stops });
     bar.dispose();
   });
 

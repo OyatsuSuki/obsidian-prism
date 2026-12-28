@@ -5,6 +5,26 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.7] - 2026-12-28
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.7`** 同步模型选择器「查看用量」二级浮层的匀速配额视图，收紧模型选择器尺寸并补齐 Orchestrator 行推理强度分级着色，推出全新动态「织流（Loom）」Orchestrator 推理强度滑块，同时将首页模型用量柱形图升级为按模型合并、点击展开同色系明度阶梯视图。
+
+### 模型选择器「查看用量」卡片同步
+- **全模式实时同步**：`vendor/pulse-dashboard/quota-pace-view.js` 新增 `watchModelQuota`（接入 `telemetry-popover-fusion.js` 生命周期，`telemetry-bar.js` 零改动），在 `native` 与 `classic` 两种遥测弹窗模式下均自动为模型选择器内的 `[data-testid="model-quota-panel"]` 注入匀速参考线、进度条、状态徽章与悬停提示卡；classic 定时刷新不再误清该浮层。
+- **卡内排版与四向避让提示卡**：浮层 `max-height` 提至 `440px`、倒计时单行省略、兼容超额用量提示条结构；提示卡新增 `avoid` 避让与稳态边界计算，避免在入场缩放期压住用量卡右缘或遮挡模型列表。同步在 `src/compat/host-selectors.cjs` 登记 `modelQuotaPanel` 可选锚点。
+
+### 模型选择器尺寸收紧与 Orchestrator 强度着色
+- **防抖紧凑宽度与垂直节奏**：`vendor/effort-slider/upstream-client.js` 与 `src/frontend/style.css` 将外层稳态宽度由 `384px` 收紧至 `348px`（保持固定宽度消除 `!w-max` 拖拽抖动，窄屏下优先压缩 Orchestrator 行徽章），菜单行高由 `30px` 降至 `28px`、滑块区由 `75px` 收紧至 `67px`。
+- **Orchestrator 行推理强度分级着色**：`vendor/effort-slider/slider-coexist.js` 在 React 托管节点外侧安全拆分并着色 `[data-testid="model-selector-orchestrator-model"]` 内的推理强度词（`极高`/`高`/`中`/`低` 及英文等效词），与常规模型行及底部触发器视觉一致，卸载时对称还原。
+
+### Orchestrator「织流（Loom）」推理强度滑块重设计
+- **全新织流视觉与动态脉冲**：`src/frontend/crystal-prism-core.js` 重写 WebGL2 片段着色器与 2D 降级绘制，以 1–4 条等亮度分叉织线直观映射推理档位（Auto 锁定态为四线道岔式两次上下穿插汇入右端蚀刻锁，窄轨道下四关节与织线统一横坐标精确对齐），搭配 26px 四点白色旋钮与按压缩放，与 Codex 星尘、Claude 像素滑块形成统一家族语言。
+- **独立于氛围光的常驻动效与拖拽跟手**：移除 `src/frontend/style.css` 在关闭氛围光时对 `.ag-cs-orch-canvas` 的隐藏规则，将织流脉冲、唤醒扫光与指针近场动效解耦至 `motionLevel` 驱动（`ambient=0` 时保持清晰可见且丝滑流动，与 Codex/Claude 滑块一致），并在 `src/frontend/model-glyph-crystal.js` 监听 `--ces-fill` 变化即时重绘，同时补齐 CSS 保底填充。
+
+### 首页模型用量柱形图按模型合并与展开
+- **按模型聚合与点击展开**：`src/runtime/home-studio-storage.js` 与 `src/frontend/home-studio-panel.js` 将同一模型的不同推理强度变体合并为统一模型条目与固定基线堆叠顺序；点击模型行或柱图分段即可原地展开该模型（不重播柱图生长动画，其他模型柔和退灰，当前模型落底对齐基线），以行内比例条展示各强度占比，支持再点细分单档、点击空白收起及 `Escape` 逐级返回。
+- **同色系 OKLCH 明度阶梯与重选基色**：展开后按推理强度高低以 OKLCH 相对颜色生成等间距同色相明度阶梯（深色越强越亮、浅色越强越深），并按 OKLab 色差重选 Gemini/Claude 组基色、将静止柱图不透明度由 `.74` 调至 `.92`，兼顾收起辨识度与展开可读性；同步将概览页「最常用模型」卡片对齐为合并模型名与主力档位副标题，并清理 `usage-core.js` / `style.css` 冗余配色死代码。
+
 ## [1.3.0-oyatsu.6] - 2026-12-27
 
 > **Oyatsu 精选维护版 `v1.3.0-oyatsu.6`** 移除整窗容量推算、未计入用量插值与“按平时作息推算”，三处配额界面统一回归与 BakaCode 一致的纯时间匀速进度，同时修复 Linux 热更新校验旧守护进程失败与覆盖源码路径的问题。

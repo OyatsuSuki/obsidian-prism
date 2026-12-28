@@ -25,6 +25,7 @@ const REQUIRED_CONTRACT_IDS = [
   'modelSelectorTrigger',
   'modelSelectorIcon',
   'modelSelectorPanel',
+  'modelQuotaPanel',
   'composerFooter',
   'contextUsageIndicator',
   'composerEditor',
@@ -64,7 +65,7 @@ function buildFullPrimarySnapshotHtml() {
   </div>
   <div data-hover-card-popup></div>
   <div data-radix-popper-content-wrapper>
-    <div data-testid="model-selector-panel"></div>
+    <div data-testid="model-selector-panel"><div data-testid="model-quota-panel"></div></div>
   </div>
 </body>
 </html>`;
@@ -218,9 +219,10 @@ test('v2.42 hover popup, menu trigger and plan chip resolve independently of thi
 });
 
 test('missing major in active conversation degrades both reports, closed overlays do not', () => {
-  const html = buildFullPrimarySnapshotHtml().replace('data-testid="model-selector-panel"', '');
+  const html = buildFullPrimarySnapshotHtml().replace('data-testid="model-selector-panel"', '').replace('data-testid="model-quota-panel"', '');
   const closed = probeBoth(html);
   assert.equal(row(closed, 'modelSelectorPanel').status, 'DEFERRED_DYNAMIC');
+  assert.equal(row(closed, 'modelQuotaPanel').status, 'DEFERRED_DYNAMIC');
   assert.equal(closed.overallStatus, 'OK');
   const missing = probeBoth(html.replace('data-testid="autoscroll-viewport"', ''));
   assert.equal(missing.overallStatus, 'DEGRADED');

@@ -54,6 +54,13 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
     ['[data-radix-popper-content-wrapper] [role="menu"]', 'Radix 弹出菜单结构兜底']
   ),
   mkContract(
+    'modelQuotaPanel', 'optional', 'overlay', '2.43.1',
+    ['vendor/pulse-dashboard/quota-pace-view.js', 'vendor/pulse-dashboard/telemetry-bar.js'],
+    ['[data-testid="model-quota-panel"]', '模型用量面板'],
+    ['[data-testid="model-selector-panel"] .agy-overlay [role="group"]', '模型选择器内的配额分组'],
+    ['[data-testid="model-selector-panel"] .agy-overlay .col-span-2', '用量浮层中的重置倒计时']
+  ),
+  mkContract(
     'composerFooter', 'major', 'conversation', '2.38.0',
     ['src/frontend/style.css', 'src/frontend/ui-runtime.js', 'vendor/pulse-dashboard/telemetry-bar.js', 'vendor/effort-slider/slider-coexist.js'],
     ['.agy-composer-footer', '输入编排器底部操作栏稳定锚点'],

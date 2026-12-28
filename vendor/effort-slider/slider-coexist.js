@@ -63,7 +63,60 @@
     const eff = m ? normalizeEffortToken(m[2]) : '';
     if (!m || !eff || (!pm && eff === 'thinking')) return { base: s, rawBase: s, effort: '', effortLabel: '', canonicalLabel: s, isThinking: false };
     const rawBase = m[1].trim(), isThinking = eff === 'thinking', effortLabel = EFF_LABELS[eff] || m[2].trim();
-    return { base: isThinking ? `${rawBase} (Thinking)` : rawBase, rawBase, effort: eff, effortLabel, canonicalLabel: `${rawBase} (${effortLabel})`, isThinking };
+    return { base: isThinking ? `${rawBase} (Thinking)` : rawBase, rawBase, effort: eff, rawEffort: m[2].trim(), effortLabel, canonicalLabel: `${rawBase} (${effortLabel})`, isThinking };
+  }
+
+  const ORCH_MODEL = '[data-testid="model-selector-orchestrator-model"]';
+  const ORCH_EFFORT = '[data-ces-part="orch-effort"]';
+  const orchTints = new WeakMap();
+  const FALLBACK_INDEX = { off: 0, minimal: 0, low: 0, medium: 1, high: 2, xhigh: 3, max: 3 };
+
+  function clearOrchTint(doc) {
+    const prev = orchTints.get(doc);
+    if (!prev) return;
+    // 只还原自己截短的文本，保留 React 刚写入的新值。
+    if (prev.text.nodeValue === prev.base) prev.text.nodeValue = prev.full;
+    prev.badge.remove();
+    orchTints.delete(doc);
+  }
+
+  function orchColor(lib, doc, panel, base, effort) {
+    let index = FALLBACK_INDEX[effort], count = 4;
+    const slider = ga(panel, 'data-ces-orch-tunable') === 'true' && qs(panel, '.ces-root');
+    if (slider && normalizeEffortToken(ga(slider, 'aria-valuetext')) === effort) {
+      const now = Number(ga(slider, 'aria-valuenow')), max = Number(ga(slider, 'aria-valuemax'));
+      if (max > 0 && now >= 0 && now <= max) { index = now; count = max + 1; }
+    }
+    const accent = ga(doc.documentElement, 'data-ag-cs-accent');
+    return lib.valueColorFor(EFF_LABELS[effort], index, count, index === count - 1, false, /claude/i.test(base), accent) || '';
+  }
+
+  function tintOrch(doc, lib) {
+    const panel = qs(doc, '[data-testid="model-selector-panel"]'), model = qs(panel, ORCH_MODEL);
+    const text = model?.childNodes?.length === 1 && model.firstChild;
+    let tint = orchTints.get(doc);
+    if (tint && (tint.text !== text || text.nodeValue !== tint.base)) { clearOrchTint(doc); tint = null; }
+    if (text?.nodeType !== 3 || !lib?.valueColorFor) return;
+    if (!tint) {
+      const full = text.nodeValue, parsed = parseLocalizedModelLabel(full);
+      if (!parsed?.base || FALLBACK_INDEX[parsed.effort] === undefined) return;
+      const { base, effort } = parsed;
+      const badge = doc.createElement('span');
+      badge.className = 'shrink-0 text-sm';
+      sa(badge, 'data-ces-part', 'orch-effort');
+      sa(badge, 'data-ag-owned', '1');
+      lib.markNoTranslate?.(badge);
+      badge.textContent = parsed.rawEffort;
+      badge.style.opacity = '1';
+      badge.style.fontWeight = '600';
+      tint = { model, text, full, base, effort, badge };
+      orchTints.set(doc, tint);
+      text.nodeValue = base;
+    }
+    // 上游按空格拼接行内各节点，档位必须紧跟模型名。
+    if (model.nextSibling !== tint.badge) model.parentNode.insertBefore(tint.badge, model.nextSibling);
+    const color = orchColor(lib, doc, panel, tint.base, tint.effort);
+    if (color !== tint.color) tint.badge.style.color = tint.color = color;
   }
 
   function markOwnedNoTr(doc) {
@@ -76,6 +129,12 @@
   }
 
   function syncBilingualDom(doc) {
+    // 宿主改写标签后，先移除旧档位，避免上游把新旧档位拼在一起。
+    const prev = orchTints.get(doc);
+    if (prev && (prev.text.nodeValue !== prev.base || prev.model.firstChild !== prev.text ||
+        prev.model.childNodes.length !== 1 || prev.model.nextSibling !== prev.badge || prev.model.isConnected === false)) {
+      clearOrchTint(doc);
+    }
     const p = qs(doc, '[data-testid="model-selector-panel"]');
     if (!p) return;
     for (const g of qa(p, '[data-testid="model-selector-effort-group"]')) {
@@ -144,17 +203,20 @@
   }
 
   let tmoSeq = 0;
-  function mkThrottledMO(BaseMO, doc, stats) {
+  function mkThrottledMO(BaseMO, doc, stats, sliderLib) {
     if (typeof BaseMO !== 'function') return null;
     return function TMO(cb) {
       const subId = 'effort-slider-' + ++tmoSeq;
-      let tm = null, closeTm = null, lastAt = 0, q = [], disc = false, wasOpen = false, curTrig = null, unBus = null;
+      let tm = null, closeTm = null, lastAt = 0, q = [], disc = false, wasOpen = false, curTrig = null, curOrch = null, unBus = null;
       const syncTrig = () => {
         if (disc) return;
         const tr = qs(doc, TR_SEL);
-        if (tr === curTrig) return;
+        const orch = sliderLib && qs(qs(doc, '[data-testid="model-selector-panel"]'), ORCH_MODEL);
+        if (tr === curTrig && orch === curOrch) return;
         triggerObserver.disconnect();
         curTrig = tr;
+        curOrch = orch;
+        if (orch) triggerObserver.observe(orch, { characterData: true, subtree: true });
         if (tr) triggerObserver.observe(tr, { characterData: true, subtree: true });
       };
       const flush = () => {
@@ -168,6 +230,7 @@
         stats.executedScans += 1;
         syncBilingualDom(doc);
         cb(batch, wrap);
+        if (sliderLib) tintOrch(doc, sliderLib);
         markOwnedNoTr(doc);
         syncTrig();
         if (closed) {
@@ -179,6 +242,9 @@
       const onRecords = (recs) => {
         if (disc) return;
         stats.rawMutations += 1;
+        const tint = orchTints.get(doc);
+        if (tint && tint.text.nodeValue === tint.base && recs?.length &&
+            recs.every(r => r.type === 'characterData' && r.target === tint.text)) return;
         if (!touchesModel(recs, new Map())) { stats.skippedIrrelevant += 1; return; }
         const open = isMenu(doc), closed = wasOpen && !open;
         if (Array.isArray(recs)) for (let i = 0; i < recs.length && q.length < 48; i++) q.push(recs[i]);
@@ -236,7 +302,7 @@
           if (closeTm !== null) { clearTimeout(closeTm); closeTm = null; }
           if (unBus) { try { unBus(); } catch {} unBus = null; }
           triggerObserver.disconnect();
-          curTrig = null;
+          curTrig = curOrch = null;
           q = [];
           return inner.disconnect();
         },
@@ -267,6 +333,8 @@
 
     function clrTint(doc) {
       if (!doc) return;
+      clearOrchTint(doc);
+      for (const badge of qa(doc, ORCH_EFFORT)) badge.remove();
       for (const sp of qa(doc, '[data-ces-part="trigger-effort"], [data-testid="model-selector-trigger"] span[style]')) {
         if (sp.style) sp.style.color = sp.style.opacity = sp.style.fontWeight = '';
         ra(sp, 'data-ces-part');
@@ -334,7 +402,7 @@
       const next = lib.installCodexEffortSlider({
         document: d,
         window: w,
-        MutationObserver: mkThrottledMO(getMO(w), d, perfStats) || undefined,
+        MutationObserver: mkThrottledMO(getMO(w), d, perfStats, lib) || undefined,
         skipGenericMenuObserver: true,
         rememberEffort,
       });
@@ -385,6 +453,7 @@
         try { inst.setRememberEffort?.(rememberEffort); } catch {}
         try { inst.rescan?.(); } catch {}
       }
+      if (inst) tintOrch(gD(), resLib(gW()));
       markOwnedNoTr(gD());
       return getState();
     }

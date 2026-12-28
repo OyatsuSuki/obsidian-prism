@@ -6,7 +6,7 @@
  const S = (typeof module === 'object' && module.exports) ? require('./classic-card-style.js') : (G.__agPrismClassicCardStyle || (typeof window !== 'undefined' ? window.__agPrismClassicCardStyle : null));
  const Q = typeof module === 'object' && module.exports ? require('./quota-pace-view.js') : G.__agPrismQuotaPaceView;
  if (!S || !Q) return;
- const { syncNativeQuotaAlerts, clearNativeQuotaAlerts } = Q;
+ const { syncNativeQuotaAlerts, clearNativeQuotaAlerts, watchModelQuota } = Q;
  const {
   PORTAL_ID, CARD_ATTR, COMPACT_ATTR, CARD_CSS,
   getT, markNoTr, mk, setTx, readHostVisuals, getPalCols,
@@ -22,7 +22,9 @@
  const resetButtons = ['holiday-hat-button', 'holiday-hat-celebrate-button', 'banked-reset-confirm-button', 'banked-resets-use-button']
   .map(id => `[data-testid="${id}"]`).join(',');
  function watchQuotaClicks(doc, refresh, win = doc?.defaultView || doc) {
-  if (!doc || !win?.addEventListener || quotaClicks.has(doc)) return;
+  if (!doc || !win?.addEventListener) return;
+  if (quotaClicks.has(doc)) return quotaClicks.get(doc);
+  const stop = watchModelQuota(doc, win);
   let timers = [];
   const cancel = () => { timers.forEach(clearTimeout); timers = []; };
   const onClick = (ev) => {
@@ -34,11 +36,15 @@
    }, ms));
   };
   win.addEventListener('click', onClick, true);
-  quotaClicks.set(doc, () => {
+  const dispose = () => {
+   if (quotaClicks.get(doc) !== dispose) return;
+   stop();
    cancel();
    win.removeEventListener?.('click', onClick, true);
    quotaClicks.delete(doc);
-  });
+  };
+  quotaClicks.set(doc, dispose);
+  return dispose;
  }
 
  const CARD_STATES = Object.freeze({
@@ -650,7 +656,8 @@
 
  const api = {
   PORTAL_ID, CARD_ATTR, CARD_CSS, CARD_STATES, CARD_TRANSITIONS,
-  createClassicCard, missingWeekly, chooseQuotaGroup, computeLayerRatios, triggerCompactInsert, syncNativeQuotaAlerts, clearNativeQuotaAlerts, watchQuotaClicks, cleanup,
+  createClassicCard, missingWeekly, chooseQuotaGroup, computeLayerRatios, triggerCompactInsert, syncNativeQuotaAlerts, watchQuotaClicks, cleanup,
+  clearNativeQuotaAlerts: doc => clearNativeQuotaAlerts(doc, true),
  };
  if (typeof module === 'object' && module.exports) { module.exports = api; return; }
  G.__agPrismTelFusion = api;

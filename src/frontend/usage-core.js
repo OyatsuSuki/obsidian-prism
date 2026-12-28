@@ -409,22 +409,6 @@ mega2|*56000|马克思恩格斯全集（MEGA²）|マルクス＝エンゲルス
       for (let i = boxes.length - 1; i >= 0; i--) if (!kept[0] || boxes[i].left + widths[boxes[i].index] + gap <= kept[0].left) kept.unshift(boxes[i]);
       return kept;
     },
-    createHomeModelColours: () => {
-      const assigned = new Map();
-      return (ids) => {
-        const out = {};
-        for (const id of [...new Set(ids)].sort()) {
-          if (assigned.has(id)) { out[id] = assigned.get(id); continue; }
-          const used = new Set(assigned.values());
-          let h = 2166136261;
-          for (let i = 0; i < id.length; i++) h = M.imul(h ^ id.charCodeAt(i), 16777619);
-          let c = (h >>> 0) % 10;
-          while (used.size < 10 && used.has(c)) c = (c + 1) % 10;
-          assigned.set(id, c); out[id] = c;
-        }
-        return out;
-      };
-    },
     fmtPct: (p, d = 1) => toNum(p).toFixed(d) + '%',
   };
 });

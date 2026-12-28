@@ -152,8 +152,25 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll 
    const a = anchor.getBoundingClientRect(), w = box.offsetWidth || 0, h = box.offsetHeight || 0, gap = 8;
    const vw = Number(win.innerWidth) || 1280, vh = Number(win.innerHeight) || 800;
    const beside = opts.beside?.getBoundingClientRect(), card = opts.within?.getBoundingClientRect();
+   const bRight = Number.isFinite(beside?.left) && opts.beside?.offsetWidth > 0
+    ? Math.max(beside.right, beside.left + opts.beside.offsetWidth) : beside?.right ?? 0;
+   const bBottom = Number.isFinite(beside?.top) && opts.beside?.offsetHeight > 0
+    ? Math.max(beside.bottom, beside.top + opts.beside.offsetHeight) : beside?.bottom ?? 0;
+   const avoid = opts.avoid?.getBoundingClientRect?.();
    let side = 'above', x = text ? a.left + (a.width - w) / 2 : a.left, y = a.top - gap - h;
-   if (beside && beside.right + gap + w <= vw - gap) { side = 'right'; x = beside.right + gap; }
+   if (beside && avoid) {
+    const rowY = Math.max(gap, Math.min(a.top + (a.height - h) / 2, vh - h - gap));
+    const edgeX = Math.max(gap, Math.min(bRight - w, vw - w - gap));
+    // Keep vertical placements anchored to the card when moving between rows.
+    const candidates = [
+     ['right', bRight + gap, rowY], ['left', a.left - gap - w, rowY],
+     ['above', edgeX, beside.top - gap - h], ['below', edgeX, bBottom + gap],
+    ];
+    const fit = candidates.find(([, l, t]) => l >= gap && t >= gap && l + w <= vw - gap && t + h <= vh - gap &&
+     (l + w <= avoid.left || l >= avoid.right || t + h <= avoid.top || t >= avoid.bottom));
+    if (fit) [side, x, y] = fit;
+    else if (y < gap) { side = 'below'; y = a.bottom + gap; }
+   } else if (beside && bRight + gap + w <= vw - gap) { side = 'right'; x = bRight + gap; }
    else if (beside && a.left - gap - w >= gap) { side = 'left'; x = a.left - gap - w; }
    else {
     if (card) x = Math.min(x, card.right - 12 - w);
@@ -164,10 +181,11 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll 
    y = Math.round(Math.max(gap, Math.min(y, vh - h - gap)));
    const cx = a.left + a.width / 2 - x, cy = a.top + a.height / 2 - y;
    const origin = { right: [0, cy], left: [w, cy], above: [cx, h], below: [cx, 0] }[side];
-   box.style.left = x + 'px';
-   box.style.top = y + 'px';
-   box.style.transformOrigin = origin.map(v => v + 'px').join(' ');
-   box.setAttribute('data-side', side);
+   const transformOrigin = origin.map(v => v + 'px').join(' ');
+   if (box.style.left !== x + 'px') box.style.left = x + 'px';
+   if (box.style.top !== y + 'px') box.style.top = y + 'px';
+   if (box.style.transformOrigin !== transformOrigin) box.style.transformOrigin = transformOrigin;
+   if (box.getAttribute('data-side') !== side) box.setAttribute('data-side', side);
    return { x, y, w, h, side, text };
   }
   // Where the box is on screen now, including a slide that has not finished.
@@ -354,14 +372,18 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll 
   if (wins.length) chip(refs.qpace, t, lead(wins));
  }
 
+ const PANEL = '[data-testid="model-quota-panel"]', MODEL = '[data-testid="model-selector-panel"]';
+ const popAttr = 'data-ag-prism-quota-pop', modelPanels = new WeakMap();
+ const popOf = panel => panel?.closest?.('.agy-overlay,[role="menu"],[role="dialog"]');
  const badgeAttr = 'data-ag-prism-quota-badge', headerAttr = 'data-ag-prism-qhdr', rowAttr = 'data-ag-prism-qrow';
  const tipData = new WeakMap(), bound = new WeakMap(), ROW = `[${rowAttr}="1"]`;
  function bindNativeTips(panel, pop, doc) {
   if (bound.has(panel)) return;
   const over = ev => {
    const row = ev.target?.closest?.(ROW), read = row && tipData.get(row);
-   if (read) tipFor(doc).open(row, () => tipData.get(row)?.(), { beside: pop });
-   else tips.get(doc)?.leave();
+   if (!read) return tips.get(doc)?.leave();
+   const model = modelPanels.get(doc) === panel && (panel.closest?.(MODEL) || doc.querySelector(MODEL));
+   tipFor(doc).open(row, () => tipData.get(row)?.(), { beside: pop, avoid: model?.closest?.('.agy-overlay') });
   };
   const out = () => tips.get(doc)?.leave();
   panel.addEventListener('pointerover', over);
@@ -393,6 +415,13 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
 [data-qp="line"][data-sev="1"] .qp-track .qs{background:var(--q1)}
 [data-qp="line"][data-sev="2"] .qp-track .qs{background:var(--q2)}
 [data-qp="line"] .qp-track .qt{z-index:2;inset:-3px auto;width:2px;margin-left:-1px;background:var(--foreground,currentColor);box-shadow:0 0 0 1px var(--card,#141418)}
+[data-ag-prism-quota-pop="1"]{max-height:min(440px,var(--available-height,calc(100dvh - 16px)))!important;overscroll-behavior:contain;animation:none!important;transform:none!important}
+[data-ag-prism-quota-pop="1"] [data-testid="model-quota-panel"]>div{overscroll-behavior:contain}
+[data-ag-prism-quota-pop="1"] [role="group"]~[role="group"]{margin-top:4px!important}
+[data-ag-prism-quota-pop="1"] [data-ag-prism-qrow="1"]{padding-block:4px!important;line-height:16px;row-gap:0!important}
+[data-ag-prism-quota-pop="1"] [data-qp="line"]>.qp-track{margin:4px 0 3px}
+[data-ag-prism-quota-pop="1"] [data-ag-prism-qrow="1"]>.col-span-2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap!important}
+[data-ag-prism-quota-pop="1"] [data-ag-prism-quota-badge="1"]:not([data-qp]){line-height:14px}
 `;
  const parseResetMsFromText = text => {
   const raw = text.replace(/5\s*(?:h\b|hours?|小时|時間|Std\.?)(?=[^%]*\d+\s*%)/i, ' ');
@@ -432,10 +461,10 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
   if (child.parentNode !== parent || child.nextSibling) parent.appendChild(child);
  }
  function syncNativeQuotaAlerts(pop, lang, doc) {
-  const panel = pop?.querySelector?.('[data-testid="model-quota-panel"]');
+  const panel = pop?.querySelector?.(PANEL);
   if (!panel || !doc) return;
   const vis = readHostVisuals(doc), locale = resolveLang(lang, doc), t = COPY[LOCALES.indexOf(locale)];
-  const now = Date.now(), list = panel.children[1] || panel;
+  const now = Date.now(), list = panel.querySelector('[role="group"]')?.parentElement || panel.children[1] || panel;
   let any = false;
   for (const group of list.children) {
    const header = group.children[0];
@@ -487,18 +516,86 @@ span[data-ag-prism-qhdr="1"]{justify-content:flex-start!important}
    } else setTx(sheet, CSS);
   }
  }
- function clearNativeQuotaAlerts(doc) {
-  doc?.querySelectorAll?.('[data-testid="model-quota-panel"]')?.forEach(panel => bound.get(panel)?.());
-  closeTip(doc, true);
+ function clearMarks(root, keep) {
+  const outside = el => !keep?.contains(el);
+  root?.querySelectorAll?.(`[${badgeAttr}="1"]`)?.forEach(el => { if (outside(el)) el.remove(); });
+  for (const key of [headerAttr, rowAttr, 'data-ag-prism-qkey']) {
+   root?.querySelectorAll?.(`[${key}]`)?.forEach(el => { if (outside(el)) el.removeAttribute(key); });
+  }
+ }
+ function removeSharedUi(doc) {
   tips.get(doc)?.host.remove();
   tips.delete(doc);
   doc?.getElementById?.(styleId)?.remove();
-  doc?.querySelectorAll?.(`[${badgeAttr}="1"]`)?.forEach(el => el.remove());
-  for (const key of [headerAttr, rowAttr, 'data-ag-prism-qkey']) {
-   doc?.querySelectorAll?.(`[${key}]`)?.forEach(el => el.removeAttribute(key));
-  }
  }
- const api = { renderQuotaRows, syncNativeQuotaAlerts, clearNativeQuotaAlerts, uniformPace, badgeText, COPY, attachTip, closeTip };
+ function clearNativeQuotaAlerts(doc, keepModel = false) {
+  const keep = keepModel ? modelPanels.get(doc) : null;
+  doc?.querySelectorAll?.(PANEL)?.forEach(panel => { if (panel !== keep) bound.get(panel)?.(); });
+  clearMarks(doc, keep);
+  if (keep) return;
+  doc?.querySelectorAll?.(`[${popAttr}]`)?.forEach(pop => pop.removeAttribute(popAttr));
+  closeTip(doc, true);
+  removeSharedUi(doc);
+ }
+
+ // Discover only on mount/unmount. React updates countdowns in place, so observe text
+ // inside the quota panel without subscribing to character data across the document.
+ function watchModelQuota(doc, win = doc?.defaultView || G) {
+  const MO = win?.MutationObserver || G.MutationObserver;
+  if (!doc?.body || typeof MO !== 'function') return () => {};
+  const bus = win?.__agPrismDomBus || G.__agPrismDomBus;
+  let panel, pop, inner, unsubscribe;
+  const release = () => {
+   if (!panel) return;
+   inner.disconnect();
+   bound.get(panel)?.();
+   closeTip(doc, true);
+   clearMarks(panel);
+   pop.removeAttribute(popAttr);
+   if (!doc.querySelector(ROW)) removeSharedUi(doc);
+   modelPanels.delete(doc);
+   panel = pop = inner = null;
+  };
+  const draw = () => {
+   if (!panel || !panel.isConnected) return;
+   try { syncNativeQuotaAlerts(pop, '', doc); }
+   finally { inner.takeRecords?.(); }
+  };
+  const discover = () => {
+   if (panel?.isConnected) return;
+   release();
+   for (const candidate of doc.querySelectorAll(PANEL)) {
+    const overlay = popOf(candidate);
+    if (!overlay || overlay.querySelector('[data-testid="context-usage-panel"]')) continue;
+    panel = candidate;
+    pop = overlay;
+    modelPanels.set(doc, panel);
+    pop.setAttribute(popAttr, '1');
+    inner = new MO(draw);
+    inner.observe(panel, { childList: true, subtree: true, characterData: true });
+    draw();
+    break;
+   }
+  };
+  const filter = record => {
+   if (panel) return !panel.isConnected;
+   if (!doc.documentElement.hasAttribute('data-ag-cs-model-menu')) return false;
+   for (const node of record.addedNodes || []) {
+    if (node.matches?.(PANEL) || node.querySelector?.(PANEL)) return true;
+   }
+   return false;
+  };
+  const observeOptions = { childList: true, subtree: true };
+  if (bus?.subscribe) unsubscribe = bus.subscribe('quota-pace-view', discover, { filter, observeOptions });
+  else {
+   const outer = new MO(records => { if (records.some(filter)) discover(); });
+   outer.observe(doc.body, observeOptions);
+   unsubscribe = () => outer.disconnect();
+  }
+  discover();
+  return () => { unsubscribe?.(); release(); };
+ }
+ const api = { renderQuotaRows, syncNativeQuotaAlerts, clearNativeQuotaAlerts, watchModelQuota, uniformPace, badgeText, COPY, attachTip, closeTip };
  G.__agPrismQuotaPaceView = api;
  if (typeof window !== 'undefined') window.__agPrismQuotaPaceView = api;
  if (typeof module === 'object' && module.exports) module.exports = api;
