@@ -767,3 +767,99 @@ test('I#571 same-class regression: upstream-client _syncAgDom fallback without _
   inst.destroy?.();
   env.bus.dispose(env.doc, env.win);
 });
+
+test('Orchestrator L1 row and L2 submenu tint localized effort labels and restore cleanly on teardown', () => {
+  const env = createV238Env();
+  const neonLevels = ['Low', 'Medium', 'High', 'Extra High'].map((l, i) => ({ label: `Gemini Neon (${l})`, value: 100 + i }));
+  const claudeLevels = ['Low', 'Medium', 'High'].map((l, i) => ({ label: `Claude Opus 5.5 (${l})`, value: 200 + i }));
+  const orchOpt = { label: 'Orchestrator (Neon)', modelId: 'gemini-pro-orchestrator-neon', value: 999 };
+  const scVal = {
+    selectedModel: orchOpt,
+    modelOptions: [...neonLevels, ...claudeLevels, orchOpt],
+    effortIndex: new Map([
+      ['Gemini Neon', new Map([['low', neonLevels[0]], ['medium', neonLevels[1]], ['high', neonLevels[2]], ['xhigh', neonLevels[3]]])],
+      ['Claude Opus 5.5', new Map([['low', claudeLevels[0]], ['medium', claudeLevels[1]], ['high', claudeLevels[2]]])],
+    ]),
+    orchestratorPlanners: [...neonLevels, ...claudeLevels],
+    orchestratorDefaultPlanner: neonLevels[3],
+    orchestratorPick: { select() {} },
+    isOpen: true,
+    setSelectedModel() {},
+  };
+  const fiber = { memoizedProps: { value: scVal }, return: { memoizedProps: { conversationId: 'conv-orch-tint' }, return: null } };
+
+  const panel = env.makeEl('div', { attrs: { 'data-testid': 'model-selector-panel', role: 'menu' } });
+  panel.__reactFiber$t = fiber;
+  const l1Row = env.makeEl('div', { attrs: { role: 'menuitem', 'data-testid': 'model-selector-orchestrator' } });
+  const l1Model = env.makeEl('span', { attrs: { 'data-testid': 'model-selector-orchestrator-model' } });
+  const l1Text = env.makeText('Gemini Neon 极高');
+  l1Model.appendChild(l1Text);
+  l1Row.appendChild(env.makeEl('span', { text: 'Orchestrator' }));
+  l1Row.appendChild(l1Model);
+  panel.appendChild(l1Row);
+
+  const l2Menu = env.makeEl('div', { attrs: { role: 'menu', 'data-ag-cs-orch-l2': '1' } });
+  const mkL2 = (base, effText) => {
+    const row = env.makeEl('div', { attrs: { role: 'menuitem', 'data-testid': 'orchestrator-picker-row', 'data-model-base': base, 'data-ces-orch-row': '1' } });
+    const wrap = env.makeEl('span');
+    wrap.appendChild(env.makeEl('img', { attrs: { 'data-testid': 'model-selector-icon' } }));
+    wrap.appendChild(env.makeEl('span', { text: base }));
+    const eff = env.makeEl('span', { className: 'shrink-0 opacity-70', text: effText });
+    wrap.appendChild(eff);
+    const chevron = env.makeEl('span', { attrs: { 'data-ces-has-icon': '1' } });
+    chevron.appendChild(env.makeEl('svg'));
+    row.appendChild(wrap);
+    row.appendChild(chevron);
+    l2Menu.appendChild(row);
+    return { row, eff };
+  };
+  const neon = mkL2('Gemini Neon', '中');
+  const claude = mkL2('Claude Opus 5.5', 'High');
+
+  env.body.appendChild(panel);
+  env.body.appendChild(l2Menu);
+
+  const ctl = sliderCoexist.createEffortSliderController({ window: env.win, document: env.doc });
+  try {
+    ctl.sync({ effortSliderModule: 'on' });
+    const badge = l1Model.nextSibling;
+    assert.equal(l1Model.firstChild, l1Text, 'React-owned text node must stay attached');
+    assert.equal(l1Text.nodeValue, 'Gemini Neon');
+    assert.equal(badge?.getAttribute?.('data-ces-part'), 'orch-effort');
+    assert.equal(badge?.getAttribute?.('data-ag-owned'), '1');
+    assert.equal(badge?.textContent, '极高');
+    assert.equal(badge?.style.color, '#8b5cf6');
+    assert.equal(badge?.style.fontWeight, '600');
+    assert.equal(badge?.style.opacity, '1');
+
+    assert.equal(neon.eff.getAttribute('data-ces-part'), 'orch-l2-effort');
+    assert.equal(neon.eff.style.color, upstreamLib.valueColorFor('Medium', 1, 4, false, false, false));
+    assert.equal(neon.eff.style.opacity, '1');
+    assert.equal(neon.eff.style.fontWeight, '600');
+    assert.equal(claude.eff.getAttribute('data-ces-part'), 'orch-l2-effort');
+    assert.equal(claude.eff.style.color, upstreamLib.valueColorFor('High', 2, 3, true, false, false));
+
+    env.doc.documentElement.setAttribute('data-ag-cs-accent', 'mono');
+    ctl.sync({ effortSliderModule: 'on' });
+    assert.equal(badge.style.color, '');
+    assert.equal(neon.eff.style.color, '');
+
+    env.doc.documentElement.setAttribute('data-ag-cs-accent', 'follow');
+    l1Text.nodeValue = 'Gemini Neon Extra High';
+    neon.eff.textContent = '极高';
+    ctl.sync({ effortSliderModule: 'on' });
+    assert.equal(l1Model.nextSibling.textContent, 'Extra High');
+    assert.equal(l1Model.nextSibling.style.color, '#8b5cf6');
+    assert.equal(neon.eff.style.color, '#8b5cf6');
+
+    ctl.sync({ effortSliderModule: 'off' });
+    assert.equal(l1Text.nodeValue, 'Gemini Neon Extra High', 'teardown must restore full host text');
+    assert.equal(l1Row.querySelectorAll('[data-ces-part="orch-effort"]').length, 0);
+    assert.equal(neon.eff.hasAttribute('data-ces-part'), false);
+    assert.equal(neon.eff.style.color, '');
+    assert.equal(claude.eff.style.color, '');
+  } finally {
+    ctl.destroy();
+    env.bus.dispose(env.doc, env.win);
+  }
+});

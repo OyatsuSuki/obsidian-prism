@@ -35,18 +35,10 @@
     return null;
   }
 
-  const isOpenPanel = (el) => {
-    if (!el || el.isConnected === false || el.hidden === true) return false;
-    if (el.hasAttribute?.('hidden') || el.hasAttribute?.('inert')) return false;
-    if (ga(el, 'aria-hidden') === 'true' || ga(el, 'data-state') === 'closed') return false;
-    if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
-    return true;
-  };
   const findOpenPanel = (doc) => {
+    resLib(globalRoot);
     const ms = globalRoot?.__agPrismModelSync;
-    if (ms?.findOpenPanel) return ms.findOpenPanel(doc, '[data-testid="model-selector-panel"]');
-    for (const el of qa(doc, '[data-testid="model-selector-panel"]')) if (isOpenPanel(el)) return el;
-    return null;
+    return ms?.findOpenPanel ? ms.findOpenPanel(doc, '[data-testid="model-selector-panel"]') : qs(doc, '[data-testid="model-selector-panel"]');
   };
   const isMenu = (doc) => Boolean(findOpenPanel(doc) || qs(doc, '.ces-menu-section, [data-ces-effort-row="true"], [role="dialog"] [data-ces-settings]'));
 
@@ -55,27 +47,19 @@
   const IGNORED_CHAT_SEL =
     '[data-testid="autoscroll-viewport"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-markdown-root],[data-testid="user-message-bubble"],' + SB_SEL + ',[data-op-thought="1"],.ag-prism-thought-overlay,.ag-cs-crab,.ag-cs-conv-aura-host,#ag-pulse-status-bar,#ag-prism-pulse-bar,[data-ag-prism-pulse-bar="true"],.ag-cs-panel-row-glyph,.ces-ag-section,.ces-set,[data-ag-owned="1"],[data-testid="orchestrator-effort-bar"],.ag-cs-smooth-caret,.ag-anim-icon,[data-agy-hans-ui],#agy-theme-switcher,#agy-theme-menu,#antigravity-quota-widget,#antigravity-translation-audit,#ag-usage-monitor-capsule,#ag-usage-monitor-portal';
 
-  const EFF_MAP = Object.create(null);
-  for (const g of 'ultra:ultra|极致|極致;xhigh:xhigh|extra|extra high|超高|极高|極高|特高|很高;high:high|高;medium:medium|med|中|中等;low:low|低;minimal:minimal|极低|極低|最小|最低|极简|極簡;max:max|最高|最大|极限|極限;off:off|关闭|關閉|关|關|无|無|不推理|none|disabled;auto:auto|自动|自動;adaptive:adaptive|自适应|自適應;thinking:thinking|深度思考|思考中|思考'.split(';')) {
-    const [k, vs] = g.split(':');
-    for (const v of vs.split('|')) EFF_MAP[v] = k;
-  }
   const EFF_LABELS = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra', ultra: 'Ultra', max: 'Max', auto: 'Auto', adaptive: 'Adaptive', thinking: 'Thinking' };
 
   function normalizeEffortToken(raw) {
-    const s = String(raw || '').trim().replace(/^[(\uff08]+|[)\uff09]+$/g, '').trim().replace(/\s+thinking$/i, '').toLowerCase();
-    return EFF_MAP[s] || EFF_MAP[s.replace(/(.+?)(?:思考|推理|强度|強度)$/, '$1')] || '';
+    const k = resLib(globalRoot)?.normalizeEffortToken?.(raw) || '';
+    return k === 'fixed' ? '' : k;
   }
 
-  const BARE_LOC_RE = /^(.*?)\s+((?:extra\s+high|xhigh|extra|ultra|max|high|medium|med|low|minimal|off)(?:\s+thinking)?|(?:超高|极高|極高|极致|極致|特高|很高|中等|高|中|低|极低|極低|最小|最低|极简|極簡|最高|最大|极限|極限|关闭|關閉|不推理)(?:思考|推理|强度|強度)?)$/i;
-  const PURE_BRAND_RE = /^(?:(?:google|gemini|v?\d+(?:\.\d+)*)(?:[\s-]+|$))+$/i;
   function parseLocalizedModelLabel(raw) {
-    const s = String(raw || '').trim().replace(/^(?:(?:select\s+model|选择模型|選擇模型)\s*[,，]\s*(?:current|当前|目前)\s*[:：]|(?:select\s+model|current|选择模型|選擇模型|当前|目前)\s*[:：])\s*/i, '').replace(/\s*[.。·•]\s*(?:applies\s+to|适用于|適用於).*$/i, '').trim();
+    const rx = resLib(globalRoot)?._labelRx;
+    const s = rx ? rx.strip(raw) : String(raw || '').trim();
     if (!s) return null;
-    const pm = /^(.*?)\s*[\(\uff08]([^()\uff08\uff09]+)[\)\uff09]\s*$/.exec(s);
-    const m = pm || BARE_LOC_RE.exec(s);
-    const eff = m ? normalizeEffortToken(m[2]) : '';
-    if (!m || !eff || (!pm && (eff === 'thinking' || (eff === 'ultra' && PURE_BRAND_RE.test(m[1].trim()))))) return { base: s, rawBase: s, effort: '', effortLabel: '', canonicalLabel: s, isThinking: false };
+    const pm = rx?.pm.exec(s), m = pm || rx?.bare.exec(s), eff = m ? normalizeEffortToken(m[2]) : '';
+    if (!m || !eff || (!pm && (eff === 'thinking' || (eff === 'ultra' && rx?.brand.test(m[1].trim()))))) return { base: s, rawBase: s, effort: '', effortLabel: '', canonicalLabel: s, isThinking: false };
     const rawBase = m[1].trim(), isThinking = eff === 'thinking', effortLabel = EFF_LABELS[eff] || m[2].trim();
     return { base: isThinking ? `${rawBase} (Thinking)` : rawBase, rawBase, effort: eff, effortLabel, canonicalLabel: `${rawBase} (${effortLabel})`, isThinking };
   }
@@ -287,7 +271,7 @@
     const HIDE_CSS_TEXT =
       '.ces-ag-section,.ces-menu-section,[data-ces-effort-row="true"],.ces-set,.ces-settings-panel{display:none!important}' +
       '[data-testid="orchestrator-effort-bar"]{display:none!important}' +
-      '[data-ces-part="trigger-effort"]{color:inherit!important;opacity:.7!important;font-weight:inherit!important}';
+      '[data-ces-part="trigger-effort"],[data-ces-part="orch-l2-effort"]{color:inherit!important;opacity:.7!important;font-weight:inherit!important}';
 
     function clrTint(doc) {
       if (!doc) return;

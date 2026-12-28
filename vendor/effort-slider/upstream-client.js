@@ -994,6 +994,7 @@ for (var g of r?.querySelectorAll?.(_S_EG) || []) if (g?.nextElementSibling) del
 }
 function _clrAgDom(doc) {
 if (!doc?.querySelectorAll) return;
+_MS?.clearOrchTint?.(doc);
 for (var sp of doc.querySelectorAll('[data-ces-part="trigger-effort"], [data-testid="model-selector-trigger"] span[style]')) {
 if (sp.style) sp.style.color = sp.style.opacity = sp.style.fontWeight = "";
 sp.removeAttribute?.("data-ces-part");
@@ -1645,6 +1646,19 @@ c.orchRowOpt = _parseOrchText(_orchTxt(p?.querySelector?.(_S_MO)), oi);
 return c;
 }
 var _resP = (c, m, p) => resolveModelEffortProfile(c, m, _curEffMap(), p, doc, win);
+function _orchTintHelper(c, prof) {
+return {
+order: AG_EFFORT_ORDER,
+norm: _normEffTxt,
+markNoTr: markNoTranslate,
+parse: (s) => AG_MODEL_LABEL_RE.exec(s) || _AG_BARE_EFF_RE.exec(s),
+color: (base, eff, useP) => {
+var oi = AG_EFFORT_ORDER.indexOf(eff), rp = (useP && prof?.isOrchestrator ? prof : null) || (c && base ? _resP(c, base) : null), idx = Math.max(0, Math.min(3, oi - 2)), cnt = 4;
+if (rp?.levels?.length > 1) { var ri = rp.levels.findIndex((x) => _normEffTxt(x.effort || x.label) === eff); if (ri >= 0) { idx = ri; cnt = rp.levels.length; } }
+return valueColorFor(AG_EFFORT_LABELS[eff] || eff, idx, cnt, cnt > 1 && idx === cnt - 1, false, false, resolvePrismAccentTone(doc, win)) || "";
+},
+};
+}
 function getActiveProfile(ctx) {
 return ctx ? _resP(ctx, _actOptOvr || activeBaseOverride || ctx.selectedModel, _orchPlanOvr) : null;
 }
@@ -1679,6 +1693,7 @@ for (var oRow of panel.querySelectorAll(_S_MO)) {
 var oM = oRow.closest?.('[role^="menuitem"]') || oRow;
 _mkSel(oM, Boolean(profile.isOrchestrator));
 if (oM !== oRow) _sa(oRow, _A_SEL, String(Boolean(profile.isOrchestrator)));
+_MS?.tintOrchL1?.(doc, oRow, _orchTintHelper(ctx, profile));
 }
 for (var gSpan of panel.querySelectorAll(_S_EG)) {
 var gMenuItem = gSpan.closest?.('[role="menuitem"]');
@@ -1863,6 +1878,7 @@ lch = lc.children || [];
 ok = lch.length === 1 && /^svg$/i.test(lch[0].tagName) && !lch[0].classList?.contains("lucide-check");
 ok ? _sa(lc, _A_HI, "1") : _ra(lc, _A_HI);
 }
+_MS?.tintOrchL2?.(its[i], h.base, _orchTintHelper(c, p));
 }
 }
 function _bdSub(m) {
@@ -1909,6 +1925,7 @@ try {
 m.removeAttribute(_A_SUB); m.removeAttribute(_A_L2);
 for (var w of ovs) if (w && w !== m) w.removeAttribute(_A_SUB);
 for (var r of m.querySelectorAll?.("[" + _A_OR + "]") || []) { r.removeAttribute(_A_OR); r.removeAttribute(_A_SEL); }
+_MS?.clearOrchTint?.(m);
 for (var hi of m.querySelectorAll?.("[" + _A_HI + "]") || []) hi.removeAttribute(_A_HI);
 } catch (e) {}
 delete m.__cesSubUb; delete m.__cesSubBd;
@@ -2282,5 +2299,5 @@ if(typeof window!=="undefined"&&typeof document!=="undefined"&&!window.__agCodex
 var boot=()=>{if(document.body)installCodexEffortSlider({document:document,window:window});};
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot,{once:true});else boot();
 }
-return{mountCodexEffortSlider,installMenuObserver,installAntigravityObserver,installEffortMemoryGuard,installCodexEffortSlider,findAntigravityTrigger,findAntigravityPanel,resolveModelEffortProfile,normalizeEffortIndex,motionMode,openSettingsPanel,fillColorFor,fillBackgroundFor,valueColorFor,paintDither,surfaceIsDark,markNoTranslate};
+return{mountCodexEffortSlider,installMenuObserver,installAntigravityObserver,installEffortMemoryGuard,installCodexEffortSlider,findAntigravityTrigger,findAntigravityPanel,resolveModelEffortProfile,normalizeEffortIndex,normalizeEffortToken:_normEffTxt,_labelRx:{strip:_stripModelChrome,pm:AG_MODEL_LABEL_RE,bare:_AG_BARE_EFF_RE,brand:_AG_PURE_BRAND_RE},motionMode,openSettingsPanel,fillColorFor,fillBackgroundFor,valueColorFor,paintDither,surfaceIsDark,markNoTranslate};
 });
