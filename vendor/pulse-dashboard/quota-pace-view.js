@@ -8,10 +8,10 @@ Standby|Ample|On pace|Fast|Too fast|Low|Used up|Wk|Even pace: {p} left|Pace {p}
 待機|余裕|適正|速め|速すぎ|残りわずか|使い切り|週|均等ペース目安 {p}|目安 {p}
 Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll {p}`.split('\n').map(s => s.split('|'));
  const LOCALES = ['zh-CN', 'en', 'ja', 'de'];
- const TIP_COPY = `5 小时配额|每周配额|剩余|应余|匀速用到重置时，此刻该剩这么多|重置|{e}后|比应余多 {d}，可以放心用|和应余差不多，照常用就好|比应余少 {d}，可以稍微放慢|比应余少 {d}，建议放慢或换个模型|只剩 {r}，留给要紧的任务|已用完，等重置后恢复|还没开始用，首次使用后计时|刚开始计时，稍后给出应余|已到重置时间，等官方更新
-5-hour quota|Weekly quota|Left|Pace|What would be left now at an even pace|Resets|in {e}|{d} more left than pace. Plenty of room|Right on pace. Carry on|{d} less left than pace. Ease off a little|{d} less left than pace. Slow down or switch models|Only {r} left. Save it for what matters|Used up until the next reset|Not started. The clock starts on first use|Just started. Pace appears shortly|Reset time passed. Waiting for an update
-5時間枠|週間枠|残り|目安|均等に使った場合に、今残っているはずの量|リセット|{e}後|目安より {d} 多く残っています。余裕があります|ほぼ目安どおり。このままで大丈夫です|目安より {d} 少なめ。少し抑えましょう|目安より {d} 少なめ。抑えるか別のモデルへ|残り {r}。大事な作業に残しましょう|使い切りました。リセットで回復します|未使用。最初の利用から計測します|計測を始めたばかりです。目安はまもなく表示|リセット時刻を過ぎました。更新待ちです
-5-Stunden-Kontingent|Wochenkontingent|Übrig|Soll|So viel wäre bei gleichmäßiger Nutzung jetzt übrig|Reset|in {e}|{d} über Soll. Genug Reserve|Genau im Soll. Weiter so|{d} unter Soll. Etwas langsamer|{d} unter Soll. Drosseln oder Modell wechseln|Nur noch {r}. Für Wichtiges aufheben|Aufgebraucht bis zum Reset|Unbenutzt. Zeit läuft ab der ersten Nutzung|Gerade gestartet. Soll folgt gleich|Reset-Zeit vorbei. Warte auf Aktualisierung`.split('\n').map(s => s.split('|'));
+ const TIP_COPY = `5 小时配额|每周配额|剩余|应余|重置|{e}后|比应余多 {d}，可以放心用|和应余差不多，照常用就好|比应余少 {d}，可以稍微放慢|比应余少 {d}，建议放慢或换个模型|只剩 {r}，留给要紧的任务|已用完，等重置后恢复|还没开始用，首次使用后计时|刚开始计时，稍后给出应余|已到重置时间，等官方更新
+5-hour quota|Weekly quota|Left|Pace|Resets|in {e}|{d} more left than pace. Plenty of room|Right on pace. Carry on|{d} less left than pace. Ease off a little|{d} less left than pace. Slow down or switch models|Only {r} left. Save it for what matters|Used up until the next reset|Not started. The clock starts on first use|Just started. Pace appears shortly|Reset time passed. Waiting for an update
+5時間枠|週間枠|残り|目安|リセット|{e}後|目安より {d} 多く残っています。余裕があります|ほぼ目安どおり。このままで大丈夫です|目安より {d} 少なめ。少し抑えましょう|目安より {d} 少なめ。抑えるか別のモデルへ|残り {r}。大事な作業に残しましょう|使い切りました。リセットで回復します|未使用。最初の利用から計測します|計測を始めたばかりです。目安はまもなく表示|リセット時刻を過ぎました。更新待ちです
+5-Stunden-Kontingent|Wochenkontingent|Übrig|Soll|Reset|in {e}|{d} über Soll. Genug Reserve|Genau im Soll. Weiter so|{d} unter Soll. Etwas langsamer|{d} unter Soll. Drosseln oder Modell wechseln|Nur noch {r}. Für Wichtiges aufheben|Aufgebraucht bis zum Reset|Unbenutzt. Zeit läuft ab der ersten Nutzung|Gerade gestartet. Soll folgt gleich|Reset-Zeit vorbei. Warte auf Aktualisierung`.split('\n').map(s => s.split('|'));
  const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
  const fill = (s, values) => s.replace(/{(\w)}/g, (_, k) => values[k]);
  const resetMs = value => {
@@ -55,19 +55,19 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll 
   const c = TIP_COPY[LOCALES.indexOf(lang)], left = w.resetAtMs - Date.now();
   const o = w.officialRemaining, x = w.expectedRemaining;
   let say = '';
-  if (o < .005) say = c[12];
-  else if (w.expired) say = c[15];
-  else if (x == null) say = left > 0 ? c[14] : o > .995 ? c[13] : '';
-  else if (isLow(w)) say = fill(c[11], { r: pct(o) });
-  else say = fill(c[6 + STATES.indexOf(w.paceStatus)], { d: pct(Math.abs(w.paceDelta)) });
+  if (o < .005) say = c[11];
+  else if (w.expired) say = c[14];
+  else if (x == null) say = left > 0 ? c[13] : o > .995 ? c[12] : '';
+  else if (isLow(w)) say = fill(c[10], { r: pct(o) });
+  else say = fill(c[5 + STATES.indexOf(w.paceStatus)], { d: pct(Math.abs(w.paceDelta)) });
 
   const marks = [['', c[2], pct(o)]], meta = [];
-  if (x != null) marks.push(['k', c[3], pct(x), c[4]]);
+  if (x != null) marks.push(['k', c[3], pct(x)]);
   if (left > 0) {
    const time = { hour: '2-digit', minute: '2-digit' };
    const at = w.resetApprox ? '' : ' · ' + new Date(w.resetAtMs).toLocaleString(lang,
     wk === '5h' ? time : { month: 'numeric', day: 'numeric', ...time });
-   meta.push([c[5], fill(c[6], { e: fmtEtaLocal(left, lang) }) + at]);
+   meta.push([c[4], fill(c[5], { e: fmtEtaLocal(left, lang) }) + at]);
   }
   return { sev: w.severity, title: c[wk === '5h' ? 0 : 1], status: statusWord(t, w), say, marks, meta };
  }
@@ -94,7 +94,6 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll 
 .mk b{font-size:12.5px;font-weight:600;text-align:right}
 .mk i{box-sizing:border-box;height:6px;border-radius:99px;background:var(--fill)}
 .mk i.k{justify-self:center;width:2px;height:13px;background:var(--foreground,#eef1f7)}
-.mk small{grid-column:2/-1;margin-top:-4px;font-size:10.5px;line-height:1.4;color:var(--m)}
 .mt{display:grid;gap:3px;margin-top:9px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--foreground,#eef1f7) 11%,transparent);font-size:11px}
 .r span:first-child{color:var(--m)}
 .r span:last-child{text-align:right}
@@ -271,11 +270,10 @@ Bereit|Reserve|Im Takt|Schnell|Zu schnell|Knapp|Aufgebraucht|Wo.|Soll: {p}|Soll 
   if (m.say) add(body, 'div', 'say', m.say);
   if (m.marks.length) {
    const grid = add(body, 'div', 'mk');
-   for (const [kind, label, value, note] of m.marks) {
+   for (const [kind, label, value] of m.marks) {
     add(grid, 'i', kind);
     add(grid, 'span', '', label);
     add(grid, 'b', '', value);
-    if (note) add(grid, 'small', '', note);
    }
   }
   if (m.meta.length) {

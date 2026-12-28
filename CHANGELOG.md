@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.3.0-oyatsu.8] - 2026-12-28
+
+> **Oyatsu 精选维护版 `v1.3.0-oyatsu.8`** 补齐模型选择器 Orchestrator 二级子菜单（L2 规划模型列表）内各模型推理强度标签的分级着色，并精简配额悬停提示卡的冗余说明文案。
+
+### 模型选择器与配额提示卡微调
+- **补齐 L2 规划模型行强度配色**：`vendor/effort-slider/slider-coexist.js` 新增 `tintOrchL2`，为 Orchestrator 次级菜单（`[data-testid="orchestrator-picker-row"]` / `[data-ag-cs-orch-l2="1"]`）中的独立推理强度 `<span>` 按模型族与档位同步着色（支持 `mono` 强调色回退与禁用/卸载对称清理），与一级菜单模型行保持完全一致。
+- **精简配额悬停提示卡文案**：`vendor/pulse-dashboard/quota-pace-view.js` 移除「应余」行下方的冗余解释副文（如“匀速用到重置时，此刻该剩这么多”及其多语种对应行），提示卡更紧凑直观。
+
 ## [1.3.0-oyatsu.7] - 2026-12-28
 
 > **Oyatsu 精选维护版 `v1.3.0-oyatsu.7`** 同步模型选择器「查看用量」二级浮层的匀速配额视图，收紧模型选择器尺寸并补齐 Orchestrator 行推理强度分级着色，推出全新动态「织流（Loom）」Orchestrator 推理强度滑块，同时将首页模型用量柱形图升级为按模型合并、点击展开同色系明度阶梯视图。

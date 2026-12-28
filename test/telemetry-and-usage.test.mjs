@@ -2916,7 +2916,8 @@ test('Home and Classic show official quota and update the weekly tick and toolti
   t.mock.timers.tick(120);
   const tip = doc.getElementById('ag-prism-quota-tip').shadowRoot.querySelector('.tip');
   assert.equal(tip.hidden, false);
-  assert.match(tip.textContent, /Left80%Pace70%What would be left now at an even pace.*Resetsin /);
+  assert.match(tip.textContent, /Left80%Pace70%Resetsin /);
+  assert.doesNotMatch(tip.textContent, /What would be left now at an even pace/);
   weekly.resetAt = Date.now() + 6048e5 * .72;
   draw();
   assert.equal(refs.qrows.querySelector('.qrow'), row);
@@ -3139,7 +3140,8 @@ test('Native quota tooltip waits 120ms, explains the tick and refreshes without 
   assert.ok(tip()?.hidden);
   t.mock.timers.tick(1);
   assert.equal(tip().hidden, false);
-  assert.match(tip().textContent, /充裕比应余多 10%，可以放心用.*应余90%匀速用到重置时，此刻该剩这么多/);
+  assert.match(tip().textContent, /充裕比应余多 10%，可以放心用.*应余90%/);
+  assert.doesNotMatch(tip().textContent, /匀速用到重置时/);
   assert.doesNotMatch(tip().querySelector('.mt').textContent, / · /, 'Approximate reset must omit the wall clock');
   const root = host();
   assert.equal(root.getAttribute('aria-hidden'), 'true');
@@ -3235,7 +3237,7 @@ test('Quota tooltip slides only between rows and stays still when motion is off'
   assert.ok(box.hasAttribute('data-still'), 'System reduced motion goes through the shared guard');
 });
 
-test('Quota tooltip distinguishes nine outcomes and provides all 16 entries in each locale', t => {
+test('Quota tooltip distinguishes nine outcomes and provides all 15 entries in each locale', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { doc, makeNode } = createFusionDom();
   const view = require('../vendor/pulse-dashboard/quota-pace-view.js');
@@ -3265,7 +3267,7 @@ test('Quota tooltip distinguishes nine outcomes and provides all 16 entries in e
   view.clearNativeQuotaAlerts(doc);
   const src = fs.readFileSync(path.join(ROOT, 'vendor/pulse-dashboard/quota-pace-view.js'), 'utf8');
   const copy = src.match(/const TIP_COPY = `([^`]+)`/)[1].split('\n');
-  assert.deepEqual(copy.map(line => line.split('|').length), [16, 16, 16, 16]);
+  assert.deepEqual(copy.map(line => line.split('|').length), [15, 15, 15, 15]);
   for (const line of [copy[1], copy[3]]) assert.doesNotMatch(line, /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
 });
 

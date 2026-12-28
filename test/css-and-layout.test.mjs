@@ -3896,6 +3896,55 @@ describe("model-selector-resilience", () => {
     assert.equal(model.textContent, 'Gemini Neon 中');
   });
 
+  test('Orchestrator L2 submenu tints effort spans per model and clears cleanly on teardown', () => {
+    const env = createSimEnv();
+    const { panel } = env.makePanel();
+    const sub = env.makeEl('div', { attrs: { role: 'menu', 'data-ag-cs-orch-l2': '1' } });
+    const mkL2Row = (base, effText) => {
+      const row = env.makeEl('div', { attrs: { role: 'menuitem', 'data-testid': 'orchestrator-picker-row', 'data-model-base': base, 'data-ces-orch-row': '1' } });
+      const wrap = env.makeEl('span');
+      wrap.appendChild(env.makeEl('img', { attrs: { 'data-testid': 'model-selector-icon' } }));
+      wrap.appendChild(env.makeEl('span', { text: base }));
+      const eff = env.makeEl('span', { className: 'shrink-0 opacity-70', text: effText });
+      wrap.appendChild(eff);
+      const chevron = env.makeEl('span', { attrs: { 'data-ces-has-icon': '1' } });
+      chevron.appendChild(env.makeEl('svg'));
+      row.appendChild(wrap);
+      row.appendChild(chevron);
+      sub.appendChild(row);
+      return { row, eff };
+    };
+    const neon = mkL2Row('Gemini Neon', '中');
+    const claude = mkL2Row('Claude Opus 5.5', 'High');
+    env.body.appendChild(panel);
+    env.body.appendChild(sub);
+    const ctl = sliderCoexist.createEffortSliderController({ window: env.win, document: env.doc });
+    try {
+      ctl.sync({ effortSliderModule: 'on' });
+      assert.equal(neon.eff.getAttribute('data-ces-part'), 'orch-l2-effort');
+      assert.equal(neon.eff.style.color, upstreamLib.valueColorFor('Medium', 1, 4, false, false, false));
+      assert.equal(neon.eff.style.opacity, '1');
+      assert.equal(neon.eff.style.fontWeight, '600');
+      assert.equal(claude.eff.getAttribute('data-ces-part'), 'orch-l2-effort');
+      assert.equal(claude.eff.style.color, upstreamLib.valueColorFor('High', 2, 4, false, false, true));
+
+      env.html.setAttribute('data-ag-cs-accent', 'mono');
+      ctl.sync({ effortSliderModule: 'on' });
+      assert.equal(neon.eff.style.color, '');
+      assert.equal(neon.eff.style.opacity, '');
+
+      env.html.setAttribute('data-ag-cs-accent', 'follow');
+      neon.eff.textContent = '极高';
+      ctl.sync({ effortSliderModule: 'on' });
+      assert.equal(neon.eff.style.color, '#8b5cf6');
+
+      ctl.sync({ effortSliderModule: 'off' });
+      assert.equal(neon.eff.hasAttribute('data-ces-part'), false);
+      assert.equal(neon.eff.style.color, '');
+      assert.equal(claude.eff.style.color, '');
+    } finally { ctl.destroy(); }
+  });
+
   test('Scenario 2 (Ultra 20x + v2.34.0): slug effortIndex + 无 eKa.Provider + 可调 Orchestrator 全链路正常', () => {
     const env = createSimEnv();
     const neonLow = { label: 'Gemini 4 Neon (Low)', modelId: 'gemini-4-neon-low', value: 1534 };

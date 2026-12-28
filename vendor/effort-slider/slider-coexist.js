@@ -68,8 +68,17 @@
 
   const ORCH_MODEL = '[data-testid="model-selector-orchestrator-model"]';
   const ORCH_EFFORT = '[data-ces-part="orch-effort"]';
+  const ORCH_L2_ROW = '[data-testid="orchestrator-picker-row"],[data-ces-orch-row="1"]';
+  const ORCH_L2_EFFORT = '[data-ces-part="orch-l2-effort"]';
   const orchTints = new WeakMap();
   const FALLBACK_INDEX = { off: 0, minimal: 0, low: 0, medium: 1, high: 2, xhigh: 3, max: 3 };
+  const prevElem = (el) => {
+    if (el?.previousElementSibling) return el.previousElementSibling;
+    const ch = el?.parentNode?.children;
+    if (!ch) return null;
+    for (let i = 0; i < ch.length; i += 1) if (ch[i] === el) return i > 0 ? ch[i - 1] : null;
+    return null;
+  };
 
   function clearOrchTint(doc) {
     const prev = orchTints.get(doc);
@@ -80,9 +89,9 @@
     orchTints.delete(doc);
   }
 
-  function orchColor(lib, doc, panel, base, effort) {
+  function orchColor(lib, doc, panel, base, effort, useSlider = true) {
     let index = FALLBACK_INDEX[effort], count = 4;
-    const slider = ga(panel, 'data-ces-orch-tunable') === 'true' && qs(panel, '.ces-root');
+    const slider = useSlider && ga(panel, 'data-ces-orch-tunable') === 'true' && qs(panel, '.ces-root');
     if (slider && normalizeEffortToken(ga(slider, 'aria-valuetext')) === effort) {
       const now = Number(ga(slider, 'aria-valuenow')), max = Number(ga(slider, 'aria-valuemax'));
       if (max > 0 && now >= 0 && now <= max) { index = now; count = max + 1; }
@@ -91,8 +100,44 @@
     return lib.valueColorFor(EFF_LABELS[effort], index, count, index === count - 1, false, /claude/i.test(base), accent) || '';
   }
 
+  function tintOrchL2(doc, lib, panel) {
+    if (!doc || !lib?.valueColorFor) return;
+    const seen = new Set();
+    for (const row of qa(doc, ORCH_L2_ROW)) {
+      if (!row || seen.has(row)) continue;
+      seen.add(row);
+      const baseHint = ga(row, 'data-model-base') || '';
+      const useSlider = ga(row, 'data-ces-model-selected') === 'true';
+      let hit = null;
+      for (const sp of qa(row, 'span')) {
+        const prev = prevElem(sp);
+        if (!sp || sp.children?.length || ga(sp, 'data-ces-has-icon') === '1' || !prev) continue;
+        const eff = normalizeEffortToken(sp.textContent);
+        if (eff && FALLBACK_INDEX[eff] !== undefined) {
+          const base = baseHint || String(prev.textContent || '').trim();
+          const col = orchColor(lib, doc, panel, base, eff, useSlider);
+          if (ga(sp, 'data-ces-part') !== 'orch-l2-effort') sa(sp, 'data-ces-part', 'orch-l2-effort');
+          if (sp.style) {
+            if (sp.style.color !== col) sp.style.color = col;
+            const op = col ? '1' : '', fw = col ? '600' : '';
+            if (sp.style.opacity !== op) sp.style.opacity = op;
+            if (sp.style.fontWeight !== fw) sp.style.fontWeight = fw;
+          }
+          hit = sp;
+          break;
+        }
+      }
+      for (const old of qa(row, ORCH_L2_EFFORT)) {
+        if (old === hit) continue;
+        if (old.style) old.style.color = old.style.opacity = old.style.fontWeight = '';
+        ra(old, 'data-ces-part');
+      }
+    }
+  }
+
   function tintOrch(doc, lib) {
     const panel = qs(doc, '[data-testid="model-selector-panel"]'), model = qs(panel, ORCH_MODEL);
+    tintOrchL2(doc, lib, panel);
     const text = model?.childNodes?.length === 1 && model.firstChild;
     let tint = orchTints.get(doc);
     if (tint && (tint.text !== text || text.nodeValue !== tint.base)) { clearOrchTint(doc); tint = null; }
@@ -329,13 +374,13 @@
     const HIDE_CSS_TEXT =
       '.ces-ag-section,.ces-menu-section,[data-ces-effort-row="true"],.ces-set,.ces-settings-panel{display:none!important}' +
       '[data-testid="orchestrator-effort-bar"]{display:none!important}' +
-      '[data-ces-part="trigger-effort"]{color:inherit!important;opacity:.7!important;font-weight:inherit!important}';
+      '[data-ces-part="trigger-effort"],[data-ces-part="orch-l2-effort"]{color:inherit!important;opacity:.7!important;font-weight:inherit!important}';
 
     function clrTint(doc) {
       if (!doc) return;
       clearOrchTint(doc);
       for (const badge of qa(doc, ORCH_EFFORT)) badge.remove();
-      for (const sp of qa(doc, '[data-ces-part="trigger-effort"], [data-testid="model-selector-trigger"] span[style]')) {
+      for (const sp of qa(doc, '[data-ces-part="trigger-effort"], [data-ces-part="orch-l2-effort"], [data-testid="model-selector-trigger"] span[style]')) {
         if (sp.style) sp.style.color = sp.style.opacity = sp.style.fontWeight = '';
         ra(sp, 'data-ces-part');
       }
